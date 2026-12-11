@@ -1,11 +1,12 @@
 const {chromium}=require('../../.build/browser/node_modules/playwright');
-const fs=require('node:fs'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
 (async()=>{
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   const share='smb-'+'b'.repeat(32),revision='c'.repeat(40),resolutions=[],queries=[];
-  let destination='system',job=null;
+  let destination='system',job=null,failCopy=false;
   await page.route('https://models.test/**',route=>{
    const url=new URL(route.request().url());
    if(url.pathname==='/api/catalog/search')return route.fulfill({json:[{id:'example/ngram',name:'example/ngram'}]});
@@ -19,13 +20,15 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    }
    if(url.pathname==='/api/storage/locations'){
     if(route.request().method()==='POST'){
-     const body=route.request().postDataJSON();assert.equal(body.group,'models');destination=body.destination;job={id:'move',stage:'Complete',message:'Storage verified.'};
+     const body=route.request().postDataJSON();assert.equal(body.group,'models');
+     if(failCopy)job={id:'failed-move',stage:'Failed',message:'The destination is full.'};
+     else{destination=body.destination;job={id:'move',stage:'Complete',message:'Storage verified.'};}
     }
     return route.fulfill({json:{busy:false,job,groups:[{id:'models',selection:destination,paths:['/mnt/library/models','/mnt/library/model-sets']}]}});
    }
    if(url.pathname.startsWith('/api/'))return route.fulfill({json:{topology:{links:[]}}});
    const asset=/\.(js|css|ttf|svg)$/.test(url.pathname);
-   return route.fulfill({body:fs.readFileSync(asset?'src/Xur.Control/wwwroot'+url.pathname:'.build/fast/control-panel'+url.pathname+'.html'),contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':url.pathname.endsWith('.ttf')?'font/ttf':url.pathname.endsWith('.svg')?'image/svg+xml':'text/html'});
+   return route.fulfill({body:fs.readFileSync(asset?'src/Xur.Control/wwwroot'+url.pathname:path.join(fixtures,url.pathname+'.html')),contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':url.pathname.endsWith('.ttf')?'font/ttf':url.pathname.endsWith('.svg')?'image/svg+xml':'text/html'});
   });
   for(const name of ['models','profile-edit']){
    await page.goto('https://models.test/'+name);
@@ -47,6 +50,14 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
     assert.equal(await picker.inputValue(),share);
     assert(await page.getByRole('link',{name:'/mnt/library/models',exact:true}).isVisible());
     assert.equal(await page.locator('#profile-form').evaluate(f=>new FormData(f).get('contextTokens')),'32768');
+
+    failCopy=true;await picker.selectOption('system');
+    await page.getByRole('button',{name:'Unload profile and change storage'}).click();
+    await page.getByText(/The destination is full\. Original files/).waitFor();
+    assert.equal(await picker.inputValue(),share,'A failed move restores the appliance’s current location');
+    assert(await page.getByRole('link',{name:'/mnt/library/models',exact:true}).isVisible());
+    assert.equal(await row.locator('[name=contextTokens]').inputValue(),'32768');
+    assert(await page.getByRole('button',{name:'Save profile'}).isEnabled());
 
     await row.locator('.catalog-engine').selectOption('vLLM',{force:true});
     await row.getByRole('combobox',{name:'Model',exact:true}).fill('example/ngram');
