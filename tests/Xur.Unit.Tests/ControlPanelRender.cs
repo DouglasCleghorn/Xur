@@ -129,8 +129,19 @@ static class ControlPanelRender
                 observer.Snapshot=priorSnapshot;
             }
             observer.Snapshot=observer.Snapshot with{Gpus=[gpu with{ShortId="GPU 1",Cards=["/dev/dri/card0"]}]};
-            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor))})
+            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor))})
             {
+                if(fixture=="ngram")
+                {
+                    if(documentation)continue;
+                    var hub=new HubModel("example/ngram",new string('c',40),"fixture");
+                    var recipe=new Recipe("ngram-fixture","N-gram fixture","@engine/vllm",["serve",hub.Repository,"--engram-config",ModelLaunchSettings.NgramDiskConfig],
+                        8080,"/health","NVIDIA",1,1024,"Fixture model",Engine:"vLLM",Hub:hub);
+                    File.WriteAllText(root+"/catalog/ngram.json",System.Text.Json.JsonSerializer.Serialize(recipe));
+                    var legacy=recipe with{Id="legacy-ngram",Name="Legacy n-gram fixture",Command=["serve",hub.Repository]};
+                    File.WriteAllText(root+"/catalog/legacy-ngram.json",System.Text.Json.JsonSerializer.Serialize(legacy));
+                    store.Save(new Profile("1","N-gram inference",1,[new("ngram","N-gram fixture",recipe,[gpu.Pci],"ngram")]));
+                }
                 if(fixture=="primary")store.Save(store.Get<Profile>("profile","1")! with{Workloads=[new("w1","Gaming",stationRecipe,[gpu.Pci],"desktop",Devices:new(true,["usb:"+new string('b',64),"usb:"+new string('d',64)],["controller:"+new string('a',64),"controller:"+new string('d',64)]))]});
                 var html=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync(type,ParameterView.Empty)).ToHtmlString());
                 html=html.Replace("<div id=\"workload-rows\"", "<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\"><div id=\"workload-rows\"");

@@ -23,6 +23,16 @@ capacity and a memory allowance. The editor selects unoccupied compatible GPUs
 and permits choosing different devices. Each GPU belongs to one workload per profile.
 Actual peak memory can exceed the estimate; startup failures remain visible.
 
+For vLLM checkpoints with Qwen4 n-gram embeddings, **N-gram table** defaults to
+**System RAM**. On NVIDIA CUDA and Intel XPU, **Read from model files (SSD
+recommended)** reads table rows on demand from the selected library. Local SSDs reduce latency on
+uncached reads. Both placements use the same checkpoint. Xur reads the Safetensors
+headers at the selected revision to show the table size and deduct its bytes from
+the GPU weight estimate. **Model format** shows the full weight download. On an
+older saved recipe, **Apply n-gram placement** recalculates the GPU allocation.
+Save the profile and reload it to use the new settings.
+See the [vLLM Engram guide](https://docs.vllm.ai/en/latest/features/engram/).
+
 Selecting a model resolves its repository commit, file hashes and engine channel.
 All shards of a split GGUF are downloaded and verified before launch. Cached
 weights live under `/var/lib/xur`; immutable selected recipes are stored in

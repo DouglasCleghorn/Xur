@@ -56,7 +56,7 @@ public static class ProfileEndpoints
         app.MapGet("/api/station-users",()=>Safe(()=>Relay("/station-users")));
         app.MapPost("/api/station-users",(StationUserCreate request)=>Safe(()=>Relay("/station-users",JsonContent.Create(request))));
         app.MapGet("/api/catalog/search",(string? q,string? engine)=>Safe(()=>Relay("/catalog/search?q="+Uri.EscapeDataString(q??"")+"&engine="+Uri.EscapeDataString(engine??"llama.cpp"))));
-        app.MapGet("/api/catalog/options",(string model,string? engine)=>Safe(()=>Relay("/catalog/options?model="+Uri.EscapeDataString(model)+"&engine="+Uri.EscapeDataString(engine??"llama.cpp"))));
+        app.MapGet("/api/catalog/options",(string model,string? engine,string? revision)=>Safe(()=>Relay("/catalog/options?model="+Uri.EscapeDataString(model)+"&engine="+Uri.EscapeDataString(engine??"llama.cpp")+(revision==null?"":"&revision="+Uri.EscapeDataString(revision)))));
         app.MapPost("/api/catalog/resolve",async Task<IResult>(HttpContext c)=>await Safe(async()=> {
             using var data=await System.Text.Json.JsonDocument.ParseAsync(c.Request.Body);
             return await Relay("/catalog/resolve",new StringContent(data.RootElement.GetRawText(),System.Text.Encoding.UTF8,"application/json"));

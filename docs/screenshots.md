@@ -1,5 +1,13 @@
 # Screenshot and artwork register
 
+- 2026-12-10: The two private T3 attachments named `image.png`
+  (`image_30a99ce7-ddee-46a8-a4a1-d1cc4f3beaa4` and
+  `image_0ee0548e-6ca4-4028-b5fa-c8c8973cafd7`) show the BF16 and FP8
+  Qwen4 workload editors used to design the n-gram and download location
+  controls. The capture date and installed build were unspecified. The images
+  contain live GPU assignments, network storage identifiers and an appliance
+  address. Keep both in the private conversation.
+
 - 2026-11-23: T3 Code GitHub CLI sign-in, working tree based on `372413b`.
   Private validation captures in `.build/evidence/t3-gh-auth/` include
   `sign-in.png`, `device-code.png`, `connected.png`, and `mobile-device-code.png`.

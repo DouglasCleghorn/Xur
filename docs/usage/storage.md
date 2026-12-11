@@ -37,8 +37,10 @@ library before a profile downloads its models. The choice applies to all profile
 Choose the system disk, a local data drive, or a writable SMB connection configured
 under **Storage → Network shares**. Read-only connections cannot receive downloads.
 Changing this location unloads the current profile, copies and verifies existing
-models, retains originals, then reloads the profile. Save profile edits first and
-disable T3 Code before moving storage if it is running.
+models, retains originals, then reloads the profile while the page is open.
+The profile editor opens the download location picker above the workloads and
+preserves your edits when a move finishes. Disable T3 Code before moving storage
+if it is running.
 
 Studio and vLLM share a Hugging Face cache inside the selected library. Studio's
 container path is `/shared-models/huggingface`; vLLM uses

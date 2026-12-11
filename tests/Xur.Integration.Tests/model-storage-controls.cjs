@@ -1,21 +1,42 @@
 const {chromium}=require('../../.build/browser/node_modules/playwright');
-const fs=require('node:fs'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
 (async()=>{
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const share='smb-'+'b'.repeat(32),revision='c'.repeat(40),resolutions=[],queries=[];
+  let destination='system',job=null,failCopy=false;
   await page.route('https://models.test/**',route=>{
    const url=new URL(route.request().url());
+   if(url.pathname==='/api/catalog/search')return route.fulfill({json:[{id:'example/ngram',name:'example/ngram'}]});
+   if(url.pathname==='/api/catalog/options'){
+    queries.push(url.searchParams.get('revision'));
+    return route.fulfill({json:{revision,variants:[{id:'upstream',name:'Upstream checkpoint',bytes:56*1024**3}],ngram:{bytes:19*1024**3,diskDevices:['Auto','NVIDIA']}}});
+   }
+   if(url.pathname==='/api/catalog/resolve'){
+    const selection=route.request().postDataJSON();resolutions.push(selection);
+    return route.fulfill({json:{id:'model-'+selection.ngramPlacement,name:'N-gram fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:1024}});
+   }
+   if(url.pathname==='/api/storage/locations'){
+    if(route.request().method()==='POST'){
+     const body=route.request().postDataJSON();assert.equal(body.group,'models');
+     if(failCopy)job={id:'failed-move',stage:'Failed',message:'The destination is full.'};
+     else{destination=body.destination;job={id:'move',stage:'Complete',message:'Storage verified.'};}
+    }
+    return route.fulfill({json:{busy:false,job,groups:[{id:'models',selection:destination,paths:['/mnt/library/models','/mnt/library/model-sets']}]}});
+   }
    if(url.pathname.startsWith('/api/'))return route.fulfill({json:{topology:{links:[]}}});
    const asset=/\.(js|css|ttf|svg)$/.test(url.pathname);
-   return route.fulfill({body:fs.readFileSync(asset?'src/Xur.Control/wwwroot'+url.pathname:'.build/fast/control-panel'+url.pathname+'.html'),contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':url.pathname.endsWith('.ttf')?'font/ttf':url.pathname.endsWith('.svg')?'image/svg+xml':'text/html'});
+   return route.fulfill({body:fs.readFileSync(asset?'src/Xur.Control/wwwroot'+url.pathname:path.join(fixtures,url.pathname+'.html')),contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':url.pathname.endsWith('.ttf')?'font/ttf':url.pathname.endsWith('.svg')?'image/svg+xml':'text/html'});
   });
   for(const name of ['models','profile-edit']){
    await page.goto('https://models.test/'+name);
-   await page.getByText('Model download storage',{exact:true}).click();
+   if(name==='models')await page.getByText('Model download storage',{exact:true}).click();
    const picker=page.getByLabel('Download location',{exact:true});
-   await picker.selectOption('smb-'+'b'.repeat(32));
-   assert.equal(await picker.inputValue(),'smb-'+'b'.repeat(32));
+   assert(await picker.isVisible());
+   await picker.selectOption(share);
+   assert.equal(await picker.inputValue(),share);
    assert(await picker.locator('option[value="smb-'+'a'.repeat(32)+'"]').isDisabled());
    const link=page.locator('#data-storage a').filter({hasText:'/var/lib/xur/models'});
    assert.equal(new URL(await link.getAttribute('href'),'https://models.test').searchParams.get('location'),'/var/lib/xur/models');
@@ -23,14 +44,55 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
     const row=page.locator('.workload-editor').first();
     await row.locator('.catalog-engine').selectOption('llama.cpp',{force:true});
     await row.locator('[name=contextTokens]').fill('32768');
+    await page.getByRole('button',{name:'Unload profile and change storage'}).click();
+    await page.getByText('Storage verified.',{exact:true}).waitFor();
+    assert.equal(destination,share);
+    assert.equal(await picker.inputValue(),share);
+    assert(await page.getByRole('link',{name:'/mnt/library/models',exact:true}).isVisible());
     assert.equal(await page.locator('#profile-form').evaluate(f=>new FormData(f).get('contextTokens')),'32768');
+
+    failCopy=true;await picker.selectOption('system');
+    await page.getByRole('button',{name:'Unload profile and change storage'}).click();
+    await page.getByText(/The destination is full\. Original files/).waitFor();
+    assert.equal(await picker.inputValue(),share,'A failed move restores the appliance’s current location');
+    assert(await page.getByRole('link',{name:'/mnt/library/models',exact:true}).isVisible());
+    assert.equal(await row.locator('[name=contextTokens]').inputValue(),'32768');
+    assert(await page.getByRole('button',{name:'Save profile'}).isEnabled());
+
+    await row.locator('.catalog-engine').selectOption('vLLM',{force:true});
+    await row.getByRole('combobox',{name:'Model',exact:true}).fill('example/ngram');
+    await row.getByRole('option',{name:'example/ngram',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-ram');
+    assert.equal(await row.getByLabel('N-gram table',{exact:true}).inputValue(),'ram');
+    assert.equal(resolutions[0].ngramPlacement,'ram');
+    assert(await row.getByText(/37.0 GiB of other model weights/).isVisible());
    }
   }
+  await page.goto('https://models.test/profile-edit-ngram');
+  const table=page.getByLabel('N-gram table',{exact:true});
+  await table.waitFor();assert.equal(await table.inputValue(),'disk');
+  assert.equal(queries.at(-1),revision);assert.equal(resolutions.length,1,'Opening a saved recipe preserves its selection');
+  await table.selectOption('ram');
+  await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-ram');
+  await table.selectOption('disk');
+  await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-disk');
+  assert.equal(resolutions.at(-1).ngramPlacement,'disk');assert.equal(resolutions.at(-1).revision,revision);
+  await page.getByRole('combobox',{name:'Run on',exact:true}).click();await page.getByRole('option',{name:'AMD GPUs',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-ram');
+  assert.equal(await table.inputValue(),'ram');assert(await table.evaluate(select=>select.querySelector('option[value=disk]').disabled));
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('[name=recipe]').selectOption('legacy-ngram',{force:true});
+  const apply=page.getByRole('button',{name:'Apply n-gram placement'});
+  await apply.waitFor();
+  assert.equal(await table.inputValue(),'ram');assert.equal(await page.locator('[name=recipe]').inputValue(),'legacy-ngram');
+  await apply.click();
+  await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-ram');
+  assert.equal(await apply.count(),0);assert.equal(resolutions.at(-1).revision,revision);
   await page.goto('https://models.test/storage');
   assert.equal(await page.locator('#storage-default option[value^="smb-"]').count(),0);
   assert.equal(await page.locator('#storage-unsloth option[value^="smb-"]').count(),0);
   assert.equal(await page.locator('#storage-models option[value^="smb-"]').count(),2);
   assert.deepEqual(errors,[]);
-  console.log('Model download storage offers writable shares, rejects read-only shares, links folders, and preserves serving context form values.');
+  console.log('Model placement, pinned saved recipes, and in-page download location changes passed.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

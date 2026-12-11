@@ -20,7 +20,7 @@
 @if(Device.Installer) { <p>Profiles are available after installation.</p> }
 else if(state!=null && profile!=null)
 {
-    <ModelDownloadStorage />
+    <ModelDownloadStorage Expanded="true" />
     <form method="post" action="/profiles/save" id="profile-form">
         <AntiforgeryToken />
         <input type="hidden" name="revision" value="@profile.Revision" />
@@ -49,7 +49,12 @@ else if(state!=null && profile!=null)
                     <label><span class="recipe-label">Workload</span><select name="recipe" class="searchable" data-placeholder="Search workloads…">
                         <option value="">Select workload</option>
                         @foreach(var r in Catalog.Recipes.Where(r=>!T3CodeWorkload.Is(r)).OrderBy(r=>r.Name))
-                        { var selected=w is not null && r.Id==w.Recipe.Id?w.Recipe:r; <option value="@r.Id" data-engine="@r.Engine" data-kind="@r.Kind" data-gpus="@selected.GpuCount" data-vendor="@selected.Vendor" data-memory="@selected.MemoryMiB" selected="@(r.Id==w?.Recipe.Id)">@r.Name</option> }
+                        {
+                            var selected=w is not null && r.Id==w.Recipe.Id?w.Recipe:r;
+                            var hub=selected.Engine=="vLLM"?selected.Hub:null;
+                            <option value="@r.Id" data-engine="@r.Engine" data-kind="@r.Kind" data-gpus="@selected.GpuCount" data-vendor="@selected.Vendor" data-memory="@selected.MemoryMiB"
+                                    data-repository="@hub?.Repository" data-revision="@hub?.Revision" data-ngram="@ModelLaunchSettings.NgramPlacement(selected)" selected="@(r.Id==w?.Recipe.Id)">@r.Name</option>
+                        }
                     </select></label>
                 </div>
                 <div class="station-identity-choice" hidden="@(w?.Recipe.Kind is not (null or "Workstation"))">

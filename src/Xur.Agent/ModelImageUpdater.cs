@@ -44,6 +44,26 @@ public sealed class ModelImageUpdater(Func<string,string[],int,Task<ProcessResul
         }
         // Use pull's result, rather than re-reading a shared tag that another
         // simultaneous workload could have updated after our download.
+        if(ModelLaunchSettings.NgramPlacement(workload.Recipe) is {} placement)
+        {
+            // A cached image can predate Engram or its file-backed mode. Check the
+            // actual configuration before replacing a stopped engine or loading weights.
+            const string probe="""
+                import sys
+                from vllm.config.engram import EngramConfig
+                field = sys.argv[1]
+                config = EngramConfig(**{field: True})
+                sys.exit(0 if getattr(config, field, False) else 1)
+                """;
+            var capability=placement=="disk"?"disk_offload":"cpu_offload";
+            var result=await run("podman",["run","--rm","--pull=never","--network=none","--cap-drop=ALL","--security-opt=no-new-privileges",
+                "--entrypoint","python3",image,"-c",probe,capability],90);
+            if(result.ExitCode!=0)
+            {
+                var log=Redaction.Logs(result.Output);
+                throw new InvalidOperationException("The selected vLLM image could not enable n-gram placement ("+capability+"). Check the engine update and retry. "+log[^Math.Min(600,log.Length)..]);
+            }
+        }
         if(instance==null)return new(image,false,warning,native);
         if(await StoppedImage(workload,instance)==image && (!native || await StoppedCommand(instance,new ModelImageSelection(image,false,EnforceEager:true).Command(ModelContext.Command(workload)))))return new(image,false,warning,native);
         // No force flag: a concurrently started container must not be removed.

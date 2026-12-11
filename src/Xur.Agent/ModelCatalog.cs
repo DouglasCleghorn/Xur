@@ -5,8 +5,9 @@ namespace Xur.Agent;
 
 public record ModelChoice(string Id,string Name,string Engine);
 public record ModelVariant(string Id,string Name,long Bytes);
-public record ModelOptions(string Model,string Revision,string License,string Engine,ModelVariant[] Variants);
-public record ModelSelection(string Model,string Revision,string Variant,string Engine="llama.cpp",string Device="Auto");
+public record ModelNgramOptions(long Bytes,string[] DiskDevices);
+public record ModelOptions(string Model,string Revision,string License,string Engine,ModelVariant[] Variants,ModelNgramOptions? Ngram=null);
+public record ModelSelection(string Model,string Revision,string Variant,string Engine="llama.cpp",string Device="Auto",string? NgramPlacement=null);
 
 // Discovery may change upstream. A saved choice is a separate immutable recipe;
 // catalog refresh never edits a profile or changes a running instance.
@@ -22,18 +23,25 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         if(!Regex.IsMatch(model,@"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") || revision!=null && !Regex.IsMatch(revision,@"^[0-9a-f]{40}$"))throw new InvalidOperationException("Invalid model identity.");
     }
     static void Engine(string engine) {if(engine is not ("llama.cpp" or "vLLM" or "vLLM-Omni"))throw new InvalidOperationException("Unknown model engine.");}
-    async Task<string> Cached(string url,TimeSpan age)
+    async Task<string> Cached(string url,TimeSpan age,bool tensorHeader=false)
     {
         var folder=Path.Combine(state,"catalog-cache");Directory.CreateDirectory(folder);var path=Path.Combine(folder,Canonical.Hash(url+"\n"+new HuggingFaceCredentials(state).Read())+".cache");
         if(File.Exists(path) && DateTime.UtcNow-File.GetLastWriteTimeUtc(path)<age)return await File.ReadAllTextAsync(path);
         try
         {
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using var request=new HuggingFaceCredentials(state).Request(url);using var response=await (client??http).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);response.EnsureSuccessStatusCode();
+            using var request=new HuggingFaceCredentials(state).Request(url);
+            if(tensorHeader)request.Headers.Range=new(0,7+NgramTable.MaxHeaderBytes);
+            using var response=await (client??http).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);response.EnsureSuccessStatusCode();
             await using var source=await response.Content.ReadAsStreamAsync(deadline.Token);
-            using var bytes=new MemoryStream();
-            await Xur.IO.StreamTransfer.Copy(source,bytes,8*1024*1024,TimeSpan.FromSeconds(10),deadline.Token);
-            var text=System.Text.Encoding.UTF8.GetString(bytes.ToArray());
+            string text;
+            if(tensorHeader)text=await NgramTable.ReadHeader(source,deadline.Token);
+            else
+            {
+                using var bytes=new MemoryStream();
+                await Xur.IO.StreamTransfer.Copy(source,bytes,8*1024*1024,TimeSpan.FromSeconds(10),deadline.Token);
+                text=System.Text.Encoding.UTF8.GetString(bytes.ToArray());
+            }
             var temp=path+"."+Guid.NewGuid().ToString("N");await File.WriteAllTextAsync(temp,text);File.Move(temp,path,true);return text;
         }
         catch(InvalidDataException){throw new InvalidOperationException("The catalog response is too large.");}
@@ -90,22 +98,41 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         var result=Enumerable.Range(1,count).Select(n=>files.SingleOrDefault(f=>FileName(f)==$"{match.Groups[1].Value}-{n:00000}-of-{count:00000}.gguf")).ToArray();
         if(result.Any(f=>f.ValueKind==JsonValueKind.Undefined))throw new InvalidOperationException("The upstream GGUF shard set is incomplete.");return result;
     }
-    public async Task<ModelOptions> Options(string model,string engine)
+    Task<GpuDevice[]> Hardware()=>observe?.Invoke()??GpuInventory.Observe();
+    static string AutoDevice(GpuDevice[] devices)=>devices.FirstOrDefault(g=>g.Problems.Length==0&&g.MemoryMiB>0)?.Vendor??"CPU";
+    static bool DiskNgrams(string vendor)=>vendor is "NVIDIA" or "Intel";
+    public async Task<ModelOptions> Options(string model,string engine,string? revision=null)
     {
-        Engine(engine);using var data=await Metadata(model);var root=data.RootElement;
+        Engine(engine);using var data=await Metadata(model,revision);var root=data.RootElement;
         if(root.TryGetProperty("gated",out var g) && g.ValueKind is not (JsonValueKind.False or JsonValueKind.Null) && !new HuggingFaceCredentials(state).Configured)throw new InvalidOperationException("This model requires upstream access approval. Add an authorized Hugging Face token in Settings first.");
-        var revision=root.GetProperty("sha").GetString()!;var license=License(root);
+        revision??=root.GetProperty("sha").GetString()!;Validate(model,revision);var license=License(root);
         if(engine!="llama.cpp")
         {
-            var weights=await Weights(model,revision,root);
-            return new(model,revision,license,engine,[new("upstream",weights.Format=="mistral"?"Native Mistral checkpoint":weights.Format=="pytorch"?"PyTorch checkpoint":"Upstream checkpoint",weights.Bytes)]);
+            var weights=await Weights(model,revision,root,engine=="vLLM");
+            ModelNgramOptions? ngram=null;
+            if(weights.NgramBytes>0)
+            {
+                var devices=await Hardware();
+                var vendors=devices.Where(g=>g.Problems.Length==0&&g.MemoryMiB>0&&DiskNgrams(g.Vendor)).Select(g=>g.Vendor).Distinct().ToList();
+                if(DiskNgrams(AutoDevice(devices)))vendors.Add("Auto");
+                ngram=new(weights.NgramBytes,vendors.ToArray());
+            }
+            return new(model,revision,license,engine,[new("upstream",weights.Format=="mistral"?"Native Mistral checkpoint":weights.Format=="pytorch"?"PyTorch checkpoint":"Upstream checkpoint",weights.Bytes)],ngram);
         }
         var files=Ggufs(root);
         var variants=files.Where(f=>!Path.GetFileName(FileName(f)).StartsWith("mmproj",StringComparison.OrdinalIgnoreCase) && (!Regex.IsMatch(FileName(f),@"-[0-9]{5}-of-[0-9]{5}\.gguf$") || FileName(f).Contains("-00001-of-"))).Select(f=>new ModelVariant(FileName(f),VariantName(FileName(f)),Group(files,FileName(f)).Sum(s=>s.GetProperty("size").GetInt64()))).OrderBy(v=>v.Id.Contains("Q4_K_M")?0:v.Id.Contains("Q4_K")?1:2).ThenBy(v=>v.Bytes).ToArray();
         if(variants.Length==0)throw new InvalidOperationException("No complete GGUF files were published for this model.");return new(model,revision,license,engine,variants);
     }
     Task<string> CheckpointFile(string model,string revision,string file)=>Cached("https://huggingface.co/"+model+"/raw/"+revision+"/"+file,TimeSpan.FromDays(365));
-    Task<CheckpointWeights> Weights(string model,string revision,JsonElement data)=>CheckpointWeights.Read(data,file=>CheckpointFile(model,revision,file));
+    async Task<CheckpointWeights> Weights(string model,string revision,JsonElement data,bool measureNgrams)
+    {
+        var weights=await CheckpointWeights.Read(data,file=>CheckpointFile(model,revision,file));
+        if(!measureNgrams||weights.Format!="safetensors"||!data.GetProperty("siblings").EnumerateArray().Any(f=>FileName(f)=="config.json"))return weights;
+        using var config=JsonDocument.Parse(await CheckpointFile(model,revision,"config.json"));
+        if(!NgramTable.Supported(config.RootElement))return weights;
+        Task<string> Header(string file)=>Cached($"https://huggingface.co/{model}/resolve/{revision}/{Uri.EscapeDataString(file)}",TimeSpan.FromDays(365),tensorHeader:true);
+        return weights with{NgramBytes=await NgramTable.Measure(weights,Header)};
+    }
     static string VariantName(string name){var m=Regex.Match(Path.GetFileName(name),@"(?:IQ|Q|BF|F)[0-9][A-Z0-9_]*");return m.Success?m.Value:Path.GetFileName(name);}
     async Task<(Dictionary<string,double> Values,string Source)> Sampling(string model)
     {
@@ -143,11 +170,11 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
             await ValidateCheckpoint(hub.Repository,hub.Revision,recipe.Engine,metadata.RootElement);
         }
     }
-    async Task<CheckpointWeights> ValidateCheckpoint(string model,string revision,string engine,JsonElement metadata)
+    async Task<CheckpointWeights> ValidateCheckpoint(string model,string revision,string engine,JsonElement metadata,bool measureNgrams=false)
     {
         var files=metadata.GetProperty("siblings").EnumerateArray().Select(FileName).ToHashSet(StringComparer.Ordinal);
         Task<string> Read(string file)=>CheckpointFile(model,revision,file);
-        var weights=await Weights(model,revision,metadata);
+        var weights=await Weights(model,revision,metadata,measureNgrams);
         var maxModelLength=4096;
         async Task ValidateConfig(string file,bool indexes=false)
         {
@@ -212,14 +239,18 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
                 var group=Group(Ggufs(data),variant);if(group.Length==0)throw new InvalidOperationException("Select a published GGUF file.");
                 files=group.Select(f=>new ModelFile(Path.GetFileName(FileName(f)),new("https://huggingface.co/"+selection.Model+"/resolve/"+selection.Revision+"/"+string.Join('/',FileName(f).Split('/').Select(Uri.EscapeDataString)),f.GetProperty("lfs").GetProperty("sha256").GetString()!,f.GetProperty("size").GetInt64(),license,selection.Model,selection.Revision))).ToArray();bytes=files.Sum(f=>f.Asset.Bytes);
             }
-            else {if(variant!="upstream")throw new InvalidOperationException("Select the upstream checkpoint.");checkpoint=await ValidateCheckpoint(selection.Model,selection.Revision,selection.Engine,data);bytes=checkpoint.Bytes;}
-            var hardware=await (observe?.Invoke()??GpuInventory.Observe());var vendor=selection.Device;
-            if(vendor=="Auto")vendor=hardware.FirstOrDefault(g=>g.Problems.Length==0 && g.MemoryMiB>0)?.Vendor??"CPU";
+            else {if(variant!="upstream")throw new InvalidOperationException("Select the upstream checkpoint.");checkpoint=await ValidateCheckpoint(selection.Model,selection.Revision,selection.Engine,data,selection.Engine=="vLLM");bytes=checkpoint.Bytes;}
+            var hardware=await Hardware();var vendor=selection.Device=="Auto"?AutoDevice(hardware):selection.Device;
             if(vendor is not ("CPU" or "NVIDIA" or "AMD" or "Intel"))throw new InvalidOperationException("Select a supported execution device.");
             var image=EngineImages.For(selection.Engine,vendor);
             var available=hardware.Where(g=>g.Vendor==vendor && g.Problems.Length==0).ToArray();
+            var ngramBytes=checkpoint?.NgramBytes??0;
+            var placement=selection.NgramPlacement??(ngramBytes>0?"ram":null);
+            if(placement!=null && (ngramBytes==0||placement is not ("ram" or "disk")))
+                throw new InvalidOperationException("Choose an available n-gram table placement for this checkpoint.");
+            if(placement=="disk"&&!DiskNgrams(vendor))throw new InvalidOperationException("Reading the n-gram table from model files requires NVIDIA CUDA or Intel XPU.");
             // An explicit capacity estimate, not a claim of measured peak memory.
-            long totalMiB=(bytes+1048575)/1048576+2048;int count=0;long minimum=0;
+            long totalMiB=(bytes-ngramBytes+1048575)/1048576+2048;int count=0;long minimum=0;
             if(vendor!="CPU")
             {
                 if(available.Length==0)throw new InvalidOperationException("No compatible GPU is available.");
@@ -245,6 +276,8 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
                 args.AddRange(checkpoint!.Arguments);
                 if(selection.Engine=="vLLM")args.AddRange(ModelLaunchSettings.Vllm(selection.Model,count,checkpoint.MaxModelLength));
                 else args.Add("--omni");
+                if(placement!=null)args.AddRange(["--engram-config",placement=="disk"?ModelLaunchSettings.NgramDiskConfig:ModelLaunchSettings.NgramRamConfig]);
+                if(placement=="disk")args.AddRange(["--safetensors-load-strategy","lazy"]);
             }
             var name=selection.Model.Split('/')[1]+(selection.Engine=="llama.cpp"?" · "+Regex.Match(Path.GetFileName(variant),@"(?:IQ|Q|BF|F)[0-9][A-Z0-9_]*").Value:"");if(name.Length>80)name=name[..80];
             var recipe=new Recipe("model-"+Canonical.Hash(new{selection.Model,selection.Revision,variant,vendor,count,args,image,settingsSource})[..32],name,image,args.ToArray(),8080,"/health",vendor,count,minimum,license+" · "+selection.Model,null,"Model",selection.Engine,files,hub,settingsSource);
