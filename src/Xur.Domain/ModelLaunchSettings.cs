@@ -3,6 +3,16 @@ namespace Xur.Domain;
 public static class ModelLaunchSettings
 {
     public const string QwenMtp="lued/Qwen3.8-27B-INT8-W8A16-MTP";
+    public const string NgramRamConfig="{\"cpu_offload\":true}";
+    public const string NgramDiskConfig="{\"disk_offload\":true}";
+    public static string? NgramPlacement(Recipe recipe)
+    {
+        if(recipe.Engine!="vLLM")return null;
+        var index=Array.IndexOf(recipe.Command,"--engram-config");
+        return index<0?null:recipe.Command.ElementAtOrDefault(index+1) switch {
+            NgramRamConfig=>"ram",NgramDiskConfig=>"disk",_=>null
+        };
+    }
     public static string[] Vllm(string model,int gpuCount,int maxModelLength=4096)
     {
         // Deliberately bounded defaults; concurrency is not reserved KV capacity.

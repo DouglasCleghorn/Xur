@@ -449,7 +449,7 @@ async Task<IResult> CatalogCall(Func<Task<object>> action)
     catch(Exception e) when(e is InvalidOperationException or HttpRequestException or JsonException){return Results.Conflict(new{error=Redaction.Logs(e.Message)});}
 }
 app.MapGet("/catalog/search",(string? q,string? engine)=>CatalogCall(async()=>await modelCatalog.Search(q,engine??"llama.cpp")));
-app.MapGet("/catalog/options",(string model,string? engine)=>CatalogCall(async()=>await modelCatalog.Options(model,engine??"llama.cpp")));
+app.MapGet("/catalog/options",(string model,string? engine,string? revision)=>CatalogCall(async()=>await modelCatalog.Options(model,engine??"llama.cpp",revision)));
 app.MapPost("/catalog/resolve",(ModelSelection selection)=>CatalogCall(async()=>await modelCatalog.Resolve(selection)));
 app.MapGet("/workloads",async()=>Results.Json(await workloads.Observe()));
 app.MapGet("/workloads/{id}/logs",async(string id)=>Results.Text(await workloads.Logs(id)));

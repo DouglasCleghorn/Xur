@@ -215,32 +215,69 @@
   if(station)select.value=[...select.options].find(o=>o.value==='gaming-workstation'&&!o.hidden)?.value??'';
   select.dispatchEvent(new CustomEvent('choices-changed'));
  }
- function initialize(row){filterRecipes(row);row.querySelectorAll('select').forEach(enhance);gpus(row);}
+ function savedModelOptions(row){
+  const saved=row.querySelector('[name=recipe]').selectedOptions[0];
+  if(saved?.dataset.repository)modelOptions(row,saved.dataset.repository,saved);
+ }
+ function initialize(row){filterRecipes(row);row.querySelectorAll('select').forEach(enhance);gpus(row);savedModelOptions(row);}
  rows.querySelectorAll('.workload-editor').forEach(initialize);refreshGpus();
- async function modelOptions(row,model){
+ async function modelOptions(row,model,saved){
   const select=row.querySelector('[name=recipe]'),engine=row.querySelector('.catalog-engine').value,version=String(++counter);row.dataset.request=version;
-  const group=row.querySelector('.model-options');group.replaceChildren();row.querySelector('.gpu-choices').replaceChildren();error(row,'Loading model options…');
+  const group=row.querySelector('.model-options');group.replaceChildren();
+  if(!saved){row.querySelector('.gpu-choices').replaceChildren();error(row,'Loading model options…');}
   try{
-   const options=await api('options?model='+encodeURIComponent(model)+'&engine='+encodeURIComponent(engine));if(row.dataset.request!==version)return;
+   const query=new URLSearchParams({model,engine});if(saved)query.set('revision',saved.dataset.revision);
+   const options=await api('options?'+query);if(row.dataset.request!==version)return;
+   if(saved&&!options.ngram)return;
    const variantLabel=document.createElement('label');variantLabel.append('Model format');const variant=document.createElement('select');variant.dataset.placeholder='Search formats…';
-   for(const v of options.variants)variant.add(new Option(v.name+' · '+(v.bytes/1024**3).toFixed(1)+' GiB',v.id));variantLabel.append(variant);
+   const size=bytes=>(bytes/1024**3).toFixed(1)+' GiB';
+   for(const v of options.variants)variant.add(new Option(v.name+' · '+size(v.bytes)+(options.ngram?' download':''),v.id));variantLabel.append(variant);
    const deviceLabel=document.createElement('label');deviceLabel.append('Run on');const device=document.createElement('select');device.dataset.placeholder='Search devices…';
-   for(const [value,label] of [['Auto','Automatic'],['CPU','CPU'],['NVIDIA','NVIDIA GPUs'],['AMD','AMD GPUs'],['Intel','Intel GPUs']])device.add(new Option(label,value));deviceLabel.append(device);group.append(variantLabel);enhance(variant);if(engine!=='llama.cpp'){group.append(deviceLabel);enhance(device);}
+   for(const [value,label] of [['Auto','Automatic'],['CPU','CPU'],['NVIDIA','NVIDIA GPUs'],['AMD','AMD GPUs'],['Intel','Intel GPUs']])device.add(new Option(label,value));
+   if(saved)device.value=saved.dataset.vendor;
+   deviceLabel.append(device);group.append(variantLabel);enhance(variant);if(engine!=='llama.cpp'){group.append(deviceLabel);enhance(device);}
+   let placement,detail,applyPlacement;
+   function updatePlacement(deviceChanged=false){
+    if(!placement)return;
+    const disk=placement.options[1];disk.disabled=!options.ngram.diskDevices.includes(device.value);
+    if(deviceChanged&&disk.disabled)placement.value='ram';
+    detail.textContent=size(options.ngram.bytes)+(placement.value==='disk'?' read on demand from the download location. A local SSD reduces read latency.':' in system RAM.')+
+     ' '+size(options.variants[0].bytes-options.ngram.bytes)+' of other model weights before runtime overhead.';
+   }
+   if(options.ngram){
+    const label=document.createElement('label');label.append('N-gram table');
+    placement=document.createElement('select');placement.add(new Option('System RAM (default)','ram'));placement.add(new Option('Read from model files (SSD recommended)','disk'));
+    placement.value=saved?.dataset.ngram||'ram';
+    detail=document.createElement('small');detail.id='ngram-size-'+version;placement.setAttribute('aria-label','N-gram table');placement.setAttribute('aria-describedby',detail.id);
+    label.append(placement,detail);group.append(label);updatePlacement();
+    placement.addEventListener('change',()=>{updatePlacement();resolve();});
+    if(saved&&!saved.dataset.ngram){
+     // Older recipes retain their original GPU allocation until the user applies placement.
+     applyPlacement=document.createElement('button');applyPlacement.type='button';applyPlacement.className='secondary';
+     applyPlacement.textContent='Apply n-gram placement';applyPlacement.addEventListener('click',resolve);group.append(applyPlacement);
+    }
+   }
    let resolveVersion=0;
    async function resolve(){
     const revision=++resolveVersion;row.dataset.resolving='true';error(row,'Preparing model…');
-    if(![...select.options].some(o=>o.value==='hub:'+model))select.add(new Option(model,'hub:'+model));select.value='hub:'+model;
+    if(![...select.options].some(o=>o.value==='hub:'+model)){
+     const remote=new Option(model,'hub:'+model);Object.assign(remote.dataset,{engine,remote:'true'});select.add(remote);
+    }
+    select.value='hub:'+model;
     try{
-     const recipe=await api('resolve',{model,revision:options.revision,variant:variant.value,engine,device:engine==='llama.cpp'?'CPU':device.value});if(revision!==resolveVersion||row.dataset.request!==version)return;
+     const recipe=await api('resolve',{model,revision:options.revision,variant:variant.value,engine,device:engine==='llama.cpp'?'CPU':device.value,ngramPlacement:placement?.value});if(revision!==resolveVersion||row.dataset.request!==version)return;
      let option=[...select.options].find(o=>o.value===recipe.id);if(!option){option=new Option(recipe.name,recipe.id);select.add(option);}
      const count=engine==='llama.cpp'?row.querySelectorAll('.gpu-choices select').length:recipe.gpuCount;
      Object.assign(option.dataset,{engine,kind:recipe.kind,gpus:count,vendor:recipe.vendor,memory:recipe.memoryMiB});select.value=recipe.id;
+     if(engine==='vLLM')Object.assign(option.dataset,{repository:model,revision:options.revision,ngram:placement?.value||''});
+     applyPlacement?.remove();
      // Restore the displayed selection without triggering another metadata fetch.
      select.dispatchEvent(new CustomEvent('catalog-resolved'));gpus(row);refreshGpus();error(row,'');
     }catch(e){if(revision===resolveVersion&&row.dataset.request===version)error(row,e.message);}
     finally{if(revision===resolveVersion&&row.dataset.request===version)delete row.dataset.resolving;}
    }
-   variant.addEventListener('change',resolve);device.addEventListener('change',resolve);await resolve();
+   variant.addEventListener('change',resolve);device.addEventListener('change',()=>{updatePlacement(true);resolve();});
+   if(!saved)await resolve();
   }catch(e){if(row.dataset.request===version)error(row,e.message);}
  }
  form.addEventListener('change',event=>{
@@ -266,7 +303,7 @@
   }
   if(event.target.name==='recipe'){
    if(event.target.value.startsWith('hub:'))modelOptions(row,event.target.value.slice(4));
-   else{row.dataset.request=String(++counter);delete row.dataset.resolving;row.querySelector('.model-options').replaceChildren();error(row,'');gpus(row);refreshGpus();}
+   else{row.dataset.request=String(++counter);delete row.dataset.resolving;row.querySelector('.model-options').replaceChildren();error(row,'');gpus(row);refreshGpus();savedModelOptions(row);}
   }
  });
  form.addEventListener('submit',event=>{

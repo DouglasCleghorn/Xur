@@ -7,6 +7,9 @@ namespace Xur.Agent;
 internal sealed record CheckpointWeights(string Format,long Bytes,JsonElement[] Indexes,string[] Folders)
 {
     public int MaxModelLength {get;init;}=4096;
+    public long NgramBytes {get;init;}
+    public Dictionary<string,long> RootFiles {get;init;}=[];
+    public JsonElement? RootIndex {get;init;}
     public string[] Arguments=>Format switch
     {
         "mistral"=>["--config-format","mistral","--tokenizer-mode","mistral","--load-format","mistral"],
@@ -18,6 +21,7 @@ internal sealed record CheckpointWeights(string Format,long Bytes,JsonElement[] 
     {
         var files=metadata.GetProperty("siblings").EnumerateArray().ToDictionary(f=>f.GetProperty("rfilename").GetString()!,StringComparer.Ordinal);
         var indexes=new List<JsonElement>();var selected=new HashSet<string>(StringComparer.Ordinal);var folders=new HashSet<string>(StringComparer.Ordinal);
+        JsonElement? rootIndex=null;
         bool Native(string file)=>!file.Contains('/')&&file.StartsWith("consolidated",StringComparison.Ordinal)&&file.EndsWith(".safetensors",StringComparison.Ordinal);
         var mistral=files.ContainsKey("params.json")&&files.Keys.Any(Native);
         var diffusion=!mistral&&!files.ContainsKey("config.json")&&files.ContainsKey("model_index.json");
@@ -70,6 +74,7 @@ internal sealed record CheckpointWeights(string Format,long Bytes,JsonElement[] 
                 if(!safeFormat&&!diffusion&&weights.Any(file=>!references.Contains(file)))
                     throw new InvalidOperationException("The PyTorch checkpoint publishes additional inference weights outside its shard index.");
                 weights=references.ToArray();indexes.Add(root.Clone());
+                if(folder=="")rootIndex=indexes[^1];
             }
             foreach(var file in weights)selected.Add(file);
             if(weights.Length>0)folders.Add(folder);
@@ -87,7 +92,10 @@ internal sealed record CheckpointWeights(string Format,long Bytes,JsonElement[] 
         }
         catch(OverflowException){throw new InvalidOperationException("The checkpoint weight size is invalid.");}
         if(bytes==0)throw new InvalidOperationException("The model does not publish a complete supported Safetensors or PyTorch weight set.");
-        return new(format,bytes,indexes.ToArray(),folders.ToArray());
+        return new(format,bytes,indexes.ToArray(),folders.ToArray()){
+            RootFiles=selected.Where(f=>!f.Contains('/')).ToDictionary(f=>f,f=>files[f].GetProperty("size").GetInt64()),
+            RootIndex=rootIndex
+        };
     }
     static bool Weight(string file)=>file.EndsWith(".safetensors",StringComparison.Ordinal)||file.EndsWith(".bin",StringComparison.Ordinal)
         &&Path.GetFileName(file) is not ("optimizer.bin" or "training_args.bin");

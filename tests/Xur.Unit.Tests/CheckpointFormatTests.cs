@@ -91,6 +91,55 @@ static class CheckpointFormatTests
             File("transformer/diffusion_pytorch_model.safetensors.index.json",100,"""{"weight_map":{"a":"diffusion_pytorch_model-00001-of-00002.safetensors","b":"diffusion_pytorch_model-00002-of-00002.safetensors"}}""");
             options=await Catalog("diffusion-index").Options(model,"vLLM-Omni");
             check(options.Variants.Single().Bytes==3072,"Diffusers component indexes select complete default shards without counting bin or precision alternatives");
+
+            files.Clear();
+            const long gib=1L<<30;
+            const string table="model.language_model.layers.1.ple.ple_embedding.ngram_embedding";
+            const string tensor=table+".shard_0.weight";
+            File("config.json",100,"""{"architectures":["Qwen4MoeForConditionalGeneration"],"text_config":{"ple_layer_ids":[2]}}""");
+            string Header(long end)=>JsonSerializer.Serialize(new Dictionary<string,object>{
+                [tensor]=new{data_offsets=new[]{1024L,end}},[table+".weight_scale"]=new{data_offsets=new long[]{0,2}}
+            });
+            File("mixed.safetensors",24*gib,Header(19*gib+1024));
+            File("other.safetensors",32*gib);
+            File("model.safetensors.index.json",100,JsonSerializer.Serialize(new{weight_map=new Dictionary<string,string>{
+                [tensor]="mixed.safetensors",[table+".weight_scale"]="mixed.safetensors",["attn.weight"]="mixed.safetensors",["lm_head.weight"]="other.safetensors"
+            }}));
+            GpuDevice[] cards=Enumerable.Range(1,3).Select(i=>new GpuDevice($"0000:0{i}:00.0","NVIDIA","RTX 3090","nvidia","gpu-"+i,24576,[],[])).ToArray();
+            Task<GpuDevice[]> Cards()=>Task.FromResult(cards);
+            catalog=new(Path.Combine(root,"ngram"),Cards,http);
+            options=await catalog.Options(model,"vLLM",revision);
+            check(options.Variants.Single().Bytes==56*gib&&options.Ngram?.Bytes==19*gib&&options.Ngram.DiskDevices.Contains("Auto"),
+                "Pinned Qwen4 options keep the full download size and count just table tensor spans in a mixed shard");
+            var ram=await catalog.Resolve(selection);
+            var disk=await catalog.Resolve(selection with{NgramPlacement="disk"});
+            check(ram.GpuCount==2&&ram.MemoryMiB==39*1024/2&&ram.MemoryMiB==disk.MemoryMiB&&disk.GpuCount==2,
+                "Host and disk placements fit 37 GiB of GPU weights plus headroom on two 24 GiB cards");
+            check(ModelLaunchSettings.NgramPlacement(ram)=="ram"&&ModelLaunchSettings.NgramPlacement(disk)=="disk"&&
+                ram.Id!=disk.Id&&ram.Hub==disk.Hub&&Arg(disk,"--safetensors-load-strategy")=="lazy",
+                "Both placements persist distinct launch recipes using the same checkpoint revision");
+            var recipes=new RecipeCatalog(Path.Combine(root,"empty"),Path.Combine(root,"ngram","catalog-selected"));
+            recipes.Verify(ram);recipes.Verify(disk);
+            check(handler.Requests.Count(p=>p.EndsWith("/resolve/"+revision+"/mixed.safetensors"))==1&&
+                !handler.Requests.Any(p=>p.EndsWith("/other.safetensors")),"Table sizing reuses pinned headers and skips unrelated shards");
+            cards=cards.Select(g=>g with{Vendor="AMD"}).ToArray();
+            options=await catalog.Options(model,"vLLM",revision);
+            check(options.Ngram?.DiskDevices.Length==0,"Automatic AMD selection only offers system RAM");
+            message=await Error(()=>catalog.Resolve(selection with{Device="Auto",NgramPlacement="disk"}));
+            check(message.Contains("CUDA or Intel XPU"),"Explicit disk placement is validated server-side for the resolved device");
+            cards=cards.Select(g=>g with{Vendor="Intel"}).ToArray();
+            check((await catalog.Options(model,"vLLM")).Ngram!.DiskDevices.Contains("Intel"),"Intel XPU supports file-backed n-gram tables");
+            message=await Error(()=>catalog.Resolve(selection with{NgramPlacement="gpu"}));
+            check(message.Contains("n-gram table placement"),"Unknown n-gram modes cannot produce a recipe");
+            files.Remove("model.safetensors.index.json");files.Remove("other.safetensors");
+            check((await Catalog("ngram-single-file").Options(model,"vLLM")).Ngram?.Bytes==19*gib,"Single-file checkpoints use the same tensor header measurement");
+            File("mixed.safetensors",24*gib,Header(25*gib));
+            message=await Error(()=>Catalog("ngram-out-of-bounds").Options(model,"vLLM"));
+            check(message.Contains("offsets"),"Out-of-bounds tensor offsets cannot reduce the GPU estimate");
+            File("config.json",100,"""{"architectures":["OtherModel"],"ple_layer_ids":[2]}""");
+            check((await Catalog("not-qwen").Options(model,"vLLM")).Ngram==null,"Other architectures never expose Qwen4 placement controls");
+            message=await Error(()=>Catalog("no-table").Resolve(selection with{NgramPlacement="disk"}));
+            check(message.Contains("n-gram table placement"),"An explicit placement is rejected for checkpoints without supported n-grams");
         }
         finally{Directory.Delete(root,true);}
     }
@@ -99,7 +148,17 @@ static class CheckpointFormatTests
         public List<string> Requests {get;}=[];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
-            var uri=request.RequestUri!;Requests.Add(uri.AbsoluteUri);string? text;
+            var uri=request.RequestUri!;lock(Requests)Requests.Add(uri.AbsoluteUri);string? text;
+            if(uri.AbsolutePath.StartsWith('/'+model+"/resolve/"+revision+"/",StringComparison.Ordinal))
+            {
+                var range=request.Headers.Range?.Ranges.Single();
+                if(range?.From!=0||range.To>9*1024*1024)throw new Exception("Expected a bounded header read");
+                var file=files[Path.GetFileName(uri.AbsolutePath)];
+                var header=System.Text.Encoding.UTF8.GetBytes(file.Text??throw new Exception("Unexpected weight read"));
+                var bytes=new byte[8+header.Length];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes,header.Length);header.CopyTo(bytes,8);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent){Content=new ByteArrayContent(bytes),RequestMessage=request});
+            }
             if(uri.AbsolutePath=="/api/models")text=JsonSerializer.Serialize(new[]{new{id=model}});
             else if(uri.AbsolutePath.StartsWith("/api/models/",StringComparison.Ordinal))
                 text=JsonSerializer.Serialize(new{id=model,sha=revision,siblings=files.Select(p=>new{rfilename=p.Key,size=p.Value.Bytes})});

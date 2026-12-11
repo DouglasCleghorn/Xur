@@ -10,7 +10,7 @@ static class ModelImageUpdaterTests
         var workload=new Workload("refresh","Refresh",recipe,[],"workload-refresh");
         var stopped=new RuntimeInstance(workload.Id,workload.Fingerprint,"container-id",0,"boot","","exited",[]);
         var calls=new List<string[]>();string current=old,status="exited",identity=stopped.InstanceId,fingerprint=workload.Fingerprint;
-        bool pullFails=false,removeFails=false,invalid=false,cached=false,timeout=false;
+        bool pullFails=false,removeFails=false,invalid=false,cached=false,timeout=false,ngramSupported=false;
         Task<ProcessResult> Run(string exe,string[] args,int seconds)
         {
             calls.Add(args);
@@ -20,6 +20,7 @@ static class ModelImageUpdaterTests
                 "container"=>new ProcessResult(0,JsonSerializer.Serialize(new[]{new{Id=identity,Image=current,Config=new{Labels=new Dictionary<string,string>{{"io.xur.fingerprint",fingerprint}}},State=new{Status=status,Pid=status=="running"?123:0}}})),
                 "image" when args[1]=="ls"=>new ProcessResult(0,cached?latest+" mirror.gcr.io/vllm/vllm-omni:latest\n":""),
                 "image"=>new ProcessResult(cached?0:1,cached?JsonSerializer.Serialize(new[]{new{Id=latest,Created="2026-10-01T00:00:00Z",Architecture="amd64",Os="linux"}}):""),
+                "run"=>new ProcessResult(ngramSupported?0:1,"fixture Engram capability"),
                 "rm"=>new ProcessResult(removeFails?1:0,"fixture removal"),_=>throw new Exception("Unexpected updater command")});
         }
         var updater=new ModelImageUpdater(Run);
@@ -51,6 +52,13 @@ static class ModelImageUpdaterTests
         identity="replacement";calls.Clear();check(await Rejected()&&!calls.Any(a=>a[0]=="rm"),"Engine replacement during the download is rejected");identity=stopped.InstanceId;
         fingerprint="different";calls.Clear();check(await Rejected()&&!calls.Any(a=>a[0]=="rm"),"An unrelated container cannot be removed during an engine update");fingerprint=workload.Fingerprint;
         removeFails=true;check(await Rejected(),"Removal failure prevents starting an old engine after a new image was downloaded");
+        var ngram=workload with{Recipe=recipe with{Engine="vLLM",Command=["--engram-config",ModelLaunchSettings.NgramDiskConfig]}};
+        calls.Clear();
+        try{await updater.Refresh(ngram,stopped);throw new Exception("Expected unsupported n-gram build");}
+        catch(InvalidOperationException e){check(e.Message.Contains("disk_offload")&&!calls.Any(a=>a[0]=="rm"),"An incompatible image reports the unsupported placement before replacing the stopped engine");}
+        ngramSupported=true;calls.Clear();
+        var verified=await updater.Refresh(ngram,null);
+        check(verified?.Image==latest&&calls.Last().Contains(latest)&&calls.Last()[^1]=="disk_offload","Qwen4 file-backed placement checks the exact image used for launch");
         foreach(var (engine,vendor,id) in new[]{("llama.cpp","CPU","server"),("llama.cpp","NVIDIA","server-cuda"),("llama.cpp","AMD","server-rocm"),("llama.cpp","Intel","server-vulkan"),("vLLM","NVIDIA","vllm"),("vLLM","AMD","vllm-rocm"),("vLLM","Intel","vllm-xpu"),("vLLM-Omni","NVIDIA","omni"),("vLLM-Omni","AMD","omni-rocm"),("vLLM-Omni","Intel","omni-xpu")})
             check(EngineImages.For(recipe with{Engine=engine,Vendor=vendor})==EngineImages.Image(id),"Latest startup selects the correct engine channel for "+engine+" / "+vendor);
     }
