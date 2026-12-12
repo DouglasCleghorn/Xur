@@ -301,7 +301,7 @@ app.MapPost("/storage/locations",async Task<IResult>(DataStorageRequest request)
     if(installer)return Results.Conflict();
     try
     {
-        var id=await workloads.MoveStorage(request,()=>{StationFiles.InvalidateSizes();storageUsage.Invalidate();modelLibrary.Start(false);});
+        var id=await workloads.MoveStorage(request,()=>{StationFiles.InvalidateSizes();storageUsage.Invalidate();modelLibrary.Invalidate();});
         return Results.Accepted(value:new {id});
     }
     catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}

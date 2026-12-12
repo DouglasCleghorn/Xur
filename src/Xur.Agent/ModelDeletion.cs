@@ -76,9 +76,9 @@ public sealed partial class ModelLibrary
         try
         {
             if(!request.Confirm)throw new InvalidOperationException("Confirm permanent model deletion first.");
-            if(storage!=null){await storage.Require("models");await storage.RequireItems();}
             ModelFolder model;lock(gate)model=snapshot.Models.SingleOrDefault(m=>m.Path==request.Path)
                 ??throw new InvalidOperationException("This model is no longer listed. Search storage again.");
+            if(storage!=null)await storage.RequireModelPath(model.Path);
             var target=DeleteTarget(model);
             if(target!=request.DeletePath)throw new InvalidOperationException("The model location changed. Refresh the page and confirm its new location.");
             RequireUnused(target,workloads);

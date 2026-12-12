@@ -2,6 +2,7 @@ const {chromium}=require('../../.build/browser/node_modules/playwright');
 const fs=require('node:fs'),assert=require('node:assert/strict');
 (async()=>{
  const out='.build/evidence/storage-dashboard';
+ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
  fs.mkdirSync(out,{recursive:true});
  const browser=await chromium.launch({headless:true});
  try{
@@ -49,7 +50,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    if(path.startsWith('/api/'))return route.fulfill({status:503,body:'unavailable'});
    if(path==='/storage')visits++;
    const fixture=({'/storage':'storage','/models':'models','/files':'files','/storage/network':'network-shares'})[path];
-   const file=fixture?'.build/fast/control-panel/'+fixture+'.html':path==='/vendor/ag-grid/ag-grid-community.min.js'?
+   const file=fixture?fixtures+'/'+fixture+'.html':path==='/vendor/ag-grid/ag-grid-community.min.js'?
     'src/Xur.Control/.build/libman/ag-grid/dist/ag-grid-community.min.js':'src/Xur.Control/wwwroot'+path;
    return route.fulfill({body:fs.readFileSync(file),contentType:path.endsWith('.js')?'application/javascript':path.endsWith('.css')?'text/css':path.endsWith('.ttf')?'font/ttf':path.endsWith('.svg')?'image/svg+xml':'text/html'});
   });

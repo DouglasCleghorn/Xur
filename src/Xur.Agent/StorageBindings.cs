@@ -25,6 +25,49 @@ public sealed partial class DataStorage
             ValidateLocation(key,item,config);
         }
     }
+    // Discovery can skip an unavailable placement. Workload startup still
+    // requires every binding used by the recipe.
+    internal async Task<string[]> ModelScanRoots(List<string> warnings,HashSet<string> replaced)
+    {
+        var config=Config();
+        var roots=new List<string>();
+        foreach(var drive in Required(config,null).GroupBy(p=>p.Value.Uuid))
+        {
+            // Neither a cached model on an offline drive nor an empty mount
+            // point at its old path is evidence of a usable model.
+            foreach(var (key,item) in drive)
+            {
+                replaced.Add(item.Path);
+                replaced.Add(BasePath(key,config));
+            }
+            try{if(drive.Key!=null)await Mount(drive.Key);}
+            catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {warnings.Add("Reconnect the model drive "+drive.Key+".");continue;}
+            foreach(var (key,item) in drive)
+            {
+                try
+                {
+                    ValidateLocation(key,item,config);
+                    roots.Add(Path.GetDirectoryName(item.Path)!);
+                }
+                catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {warnings.Add("Could not inspect "+key+". "+e.Message);}
+            }
+        }
+        return roots.ToArray();
+    }
+    internal async Task RequireModelPath(string path)
+    {
+        var config=Config();
+        foreach(var (key,item) in Required(config,null))
+        {
+            if(path!=item.Path&&!path.StartsWith(item.Path+"/",StringComparison.Ordinal))continue;
+            if(item.Uuid is {} uuid)await Mount(uuid);
+            ValidateLocation(key,item,config);
+            return;
+        }
+        await Require("models");
+    }
     // An unrelated offline Studio cache must neither block a GGUF download nor
     // expose a replacement filesystem mounted at the same path.
     internal async Task<string?> OptionalCache(string key)

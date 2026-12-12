@@ -174,6 +174,34 @@ static class DataStorageTests
         var snapshot=library.Status().Models.Single(m=>m.Path==repository+"/snapshots/main");
         check(snapshot.DeletePath==repository,"Model discovery follows a moved repository and preserves its deletion boundary");
         var deletion=new ModelDeleteRequest(snapshot.Path,repository,true);
+        f.Present=false;
+        await Reject(()=>library.Delete(deletion,[]),"Deletion rechecks the selected drive even when a cached model path still exists",check);
+        var local=models+"/local.gguf";
+        File.WriteAllText(local,"GGUF local");
+        library.Start(false);
+        while(library.Status().Scanning)await Task.Delay(10,timeout.Token);
+        var offline=library.Status();
+        check(offline.Warnings.Any(w=>w.Contains(Fixture.Uuid))&&offline.Models.Any(m=>m.Path==local)&&offline.Models.All(m=>m.Path!=snapshot.Path),
+            "A disconnected item drive does not hide local models or leave stale snapshots in the library");
+        await library.Delete(new(local,local,true),[]);
+        check(!File.Exists(local)&&Directory.Exists(repository),"An offline item drive does not block deletion of an unrelated local model");
+
+        var scanning=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<ProcessResult> DelayedScan(string exe,string[] args,int seconds)
+        {
+            var result=await f.Run(exe,args,seconds);
+            if(exe=="findmnt"&&scanning.TrySetResult())await release.Task.WaitAsync(timeout.Token);
+            return result;
+        }
+        library=new ModelLibrary(f.Root+"/state",new DataStorage(f.Root+"/state",DelayedScan,f.Root+"/mounts",f.Root+"/volumes"),f.Root+"/volumes");
+        library.Start(false);
+        await scanning.Task.WaitAsync(timeout.Token);
+        f.Present=true;
+        library.Invalidate();
+        release.SetResult();
+        while(library.Status().Scanning)await Task.Delay(10,timeout.Token);
+        check(library.Status().Models.Any(m=>m.Path==snapshot.Path),"A storage change during a scan queues a second pass with the new locations");
         await Reject(()=>library.Delete(deletion,[new("studio","Studio",UnslothWorkload.Recipe,[],"studio")]),"A running Studio still protects moved models",check);
         await library.Delete(deletion,[]);
         check(!loaded.Config().Items.ContainsKey(repo)&&!Directory.Exists(repository),"Deleting a moved repository forgets its binding so a future download can start");
