@@ -179,7 +179,7 @@
       "xur.control": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Bcl.Cryptography": "[10.0.16, )",
+          "Microsoft.Bcl.Cryptography": "[10.0.*, )",
           "Microsoft.Data.Sqlite": "[10.0.14, )",
           "QRCoder": "[1.8.1, )",
           "Spectre.Console": "[0.57.2, )",
