@@ -42,8 +42,9 @@ const fs=require('fs'),assert=require('assert/strict');
   for(const [key,value] of Object.entries(expected))assert.equal(destination.searchParams.get(key),value,'Link destination '+key);
   const [opened]=await Promise.all([context.waitForEvent('page',{timeout:10000}),link.click(click)]);
   try{
-   opened.on('pageerror',e=>errors.push(e.message));await opened.waitForLoadState('domcontentloaded');assert.equal(opened.url(),destination.href,'New tab destination');
+   opened.on('pageerror',e=>errors.push(e.message));
    const panel=expected.tab==='storage'?'#usage-explorer':'#file-explorer';await opened.locator(panel).waitFor();await opened.locator(panel+' .ag-root').waitFor();
+   assert.equal(opened.url(),destination.href,'New tab destination');
    assert.equal(page.url(),original,'Opening a new tab leaves the original location unchanged');
   }finally{await opened.close();}
  }
