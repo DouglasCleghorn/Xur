@@ -5,7 +5,11 @@ public sealed class StorageExplorer
 {
     public void Map(WebApplication app,bool installer)
     {
-        app.MapGet("/storage/mounts",async Task<IResult>()=>{if(installer)return Results.Conflict();try{return Results.Json(await StorageMounts.Read());}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
+        app.MapGet("/storage/mounts",async Task<IResult>(CancellationToken cancellation)=>{
+            if(installer)return Results.Conflict();
+            try{return Results.Json(await StorageMounts.Read(cancellation:cancellation));}
+            catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}
+        });
         // Compatibility for older clients. Never retain file listings between requests.
         // The Files page uses fresh /storage/files/list and scalar /storage/files/size.
         app.MapGet("/storage/explore",async Task<IResult>(string id,string? path)=>

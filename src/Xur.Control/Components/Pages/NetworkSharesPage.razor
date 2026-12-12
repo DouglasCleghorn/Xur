@@ -37,17 +37,18 @@ else
                 <button>Save connection</button>
             </fieldset>
         </form>
-        <div class="connection-grid share-columns" aria-hidden="true"><span>Network share</span><span>Status</span><span>Access</span></div>
+        <div class="connection-grid share-columns" aria-hidden="true"><span>Network share</span><span>Status</span><span>Space</span><span>Access</span></div>
         @foreach(var item in status.Connections)
         {
             var c=item.Connection;
-            <article class="share-row">
+            <article class="share-row" style="@StorageDrive.ShareColorStyle(c.Id)">
                 <div class="connection-grid">
                     <div class="share-name">
                         <StorageIcon Name="shares" />
-                        <div><h3>@c.Name</h3><code>//@c.Server/@c.Share</code></div>
+                        <div><h3>@c.Name</h3><code>//@c.Server/<wbr />@c.Share</code></div>
                     </div>
                     <span class="storage-state" data-state="@(item.Mounted?"on":"")">@(item.Mounted?"Mounted":"Not mounted")</span>
+                    <ShareSpace Share="StorageShare.For(item,mounts)" />
                     <div class="share-access">@(c.ReadOnly?"Read only":"Read/write")<small>@(c.Encrypt?"Encryption required":"Encryption negotiated")</small></div>
                     <div class="share-actions">
                         <button type="button" class="secondary" data-connection="@c.Id" data-action="test">Test access</button>
@@ -119,12 +120,13 @@ else
         @if(status.Server.Enabled){<p class="share-note">Stop hosting to edit folders or allowed systems. Stopping disconnects active sessions.</p>}
         @foreach(var share in status.Hosted)
         {
-            <article class="share-row">
+            <article class="share-row" style="@StorageDrive.ShareColorStyle(share.Id)">
                 <div class="hosted-grid">
                     <div class="share-name">
                         <StorageIcon Name="folder" />
                         <div><h3>@share.Name</h3><a href="@StorageFiles.Url(share.Path)"><code>@share.Path</code></a></div>
                     </div>
+                    <ShareSpace Share="StorageShare.For(share,mounts)" />
                     <div class="share-access">@share.Username · @(share.ReadOnly?"Read only":"Read/write")<small>UID @share.Uid · GID @share.Gid</small></div>
                     <label class="share-address">Connection address
                         <input readonly value="@("smb://"+(status.Server.Address.Length>0?status.Server.Address:"HOST")+"/"+share.Name)" />
@@ -143,6 +145,7 @@ else
             </article>
         }
         @if(status.Hosted.Length==0) { <p>No hosted folders. Add a local folder to make it available over encrypted SMB3.</p> }
+        else { <p class="share-note">Usage includes the whole filesystem. Folders on the same filesystem share its free space.</p> }
         <p class="share-note">Hosting uses encrypted SMB3 on the selected address and TCP port 445. Shares stay available across profile changes.</p>
         <details class="storage-help"><summary>Folder requirements</summary>
             <p>Choose an existing local ext4, XFS or Btrfs folder. Symlinks and network shares are excluded. Each SMB account needs a UID and GID with access to the folder. Xur leaves ownership unchanged.</p>
@@ -165,8 +168,15 @@ else
 }
 @code {
     NetworkSharesStatus? status;
+    StorageMount[] mounts=[];
     protected override async Task OnInitializedAsync()
     {
-        if(!Device.Installer)try{status=await Device.Agent.GetFromJsonAsync<NetworkSharesStatus>("/storage/network");}catch{}
+        if(Device.Installer)return;
+        try{status=await Device.Agent.GetFromJsonAsync<NetworkSharesStatus>("/storage/network");}catch{return;}
+        if(status==null || (status.Hosted.Length==0 && !status.Connections.Any(c=>c.Mounted)))return;
+        // Keep the share controls usable even when a filesystem stops responding.
+        using var timeout=new CancellationTokenSource(StorageUsagePage.MountTimeout);
+        try{mounts=await Device.Agent.GetFromJsonAsync<StorageMount[]>("/storage/mounts",timeout.Token)??[];}
+        catch(Exception e) when(e is HttpRequestException or IOException or OperationCanceledException or JsonException){}
     }
 }

@@ -197,7 +197,7 @@
     }
     static bool IsWorkspace(StorageItem item)=>item.Keys.Any(k=>k.StartsWith(StorageItem.WorkspacePrefix,StringComparison.Ordinal));
     long? Free(string drive)=>drive=="system"?Locations.SystemAvailable:Locations.Drives.FirstOrDefault(d=>d.Uuid==drive)?.Available;
-    string? DriveStyle(string drive)=>byId.GetValueOrDefault(drive)?.ColorStyle;
+    string? DriveStyle(string drive)=>drive.StartsWith("smb-",StringComparison.Ordinal)?StorageDrive.ShareColorStyle(drive):byId.GetValueOrDefault(drive)?.ColorStyle;
     string DriveName(string drive)=>byId.GetValueOrDefault(drive)?.Name??(drive=="system"?"System disk":
         Locations.Drives.FirstOrDefault(d=>d.Uuid==drive)?.Source??"Unavailable drive");
 }

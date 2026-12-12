@@ -3,14 +3,14 @@ const fs=require('fs'),assert=require('assert/strict');
 (async()=>{
  const browser=await chromium.launch({headless:true});
  try{
- const context=await browser.newContext();const page=await context.newPage();const errors=[],mutations=[],sizes=[];let listingCalls=0,usageScenario=false,mountScans=0;
+ const context=await browser.newContext();const page=await context.newPage();const errors=[],mutations=[],sizes=[];let listingCalls=0,usageScenario=false,mountScans=0,shareFirst=false;
  page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.copied.push(value)}});});
  const initial=[{name:'.local',kind:'folder',modified:1700000000},{name:'steam-123.log',kind:'file',bytes:128,modified:1700000000},{name:'archive.zip',kind:'file',bytes:256,modified:1700000000},{name:'<script>alert(1)</script>',kind:'link',modified:1700000000}];let items=structuredClone(initial);
  await context.route('http://files.test/**',async r=>{
   const u=new URL(r.request().url());
   if(u.pathname==='/api/storage/usage')return r.fulfill({status:503,json:{error:'Snapshot temporarily unavailable'}});
-  if(usageScenario&&u.pathname==='/api/storage/mounts')return r.fulfill({json:[['ssd','/var'],['etc','/etc'],['broken','/unreadable']].map(([id,path])=>({id,path,source:'/dev/nvme0n1p2',uuid:'shared-fixture',bytes:2000000000000,available:600000000000,readOnly:false}))});
+  if(usageScenario&&u.pathname==='/api/storage/mounts')return r.fulfill({json:[['ssd','/var'],['etc','/etc'],['broken','/unreadable']].map(([id,path])=>({id,path,source:'/dev/nvme0n1p2',uuid:'shared-fixture',bytes:2000000000000,available:id==='broken'?0:600000000000,usageAvailable:id!=='broken',readOnly:false}))});
   if(usageScenario&&u.pathname==='/api/storage/files/size'){
    sizes.push(u.href);const id=u.searchParams.get('id'),path=u.searchParams.get('path');
    if(id==='broken'||path==='folder-18')return r.fulfill({status:503,json:{error:'Permission denied.'}});
@@ -20,7 +20,11 @@ const fs=require('fs'),assert=require('assert/strict');
    return r.fulfill({json:{bytes:scanning?null:bytes,partial:id==='etc'||path==='folder-17',scanning,capturedAt:'2026-10-31T18:00:00Z',children}});
   }
   if(usageScenario&&u.pathname==='/api/storage/files/list')return r.fulfill({json:{ok:true,entries:u.searchParams.get('path')?[{name:'payload',kind:'file',bytes:512000000,allocated:512000000}]:[...Array.from({length:20},(_,i)=>({name:'folder-'+String(i).padStart(2,'0'),kind:'folder',bytes:null})),{name:'sparse',kind:'file',bytes:128000000,allocated:0}],truncated:false}});
-  if(u.pathname==='/api/storage/mounts')return r.fulfill({json:[{id:'ssd',path:'/var',source:'/dev/nvme0n1p2',type:'btrfs',bytes:1000000000,used:400000000,available:600000000,readOnly:false}]});
+  if(u.pathname==='/api/storage/mounts'){
+   const mounts=[{id:'ssd',path:'/var',source:'/dev/nvme0n1p2',type:'btrfs',bytes:1000000000,used:400000000,available:600000000,readOnly:false}];
+   if(shareFirst)mounts.unshift({...mounts[0],id:'remote',path:'/var/mnt/xur-smb/smb-'+'b'.repeat(32),source:'//nas.example/models',type:'cifs'});
+   return r.fulfill({json:mounts});
+  }
   if(u.pathname==='/api/files/roots')return r.fulfill({json:[{username:'station',name:'Gaming workstation',home:'/var/home/station'}]});
   if(u.pathname.endsWith('/size')){sizes.push(u.href);return r.fulfill({json:{bytes:290000000,partial:false,scanning:false,capturedAt:'2026-09-20T18:00:00Z',children:{models:{bytes:290000000,partial:false,scanning:false}}}});}
   if(u.pathname==='/api/storage/files/list')return r.fulfill({json:{ok:true,entries:[{name:'models',kind:'folder',bytes:null,modified:1700000000},{name:'<script>bad</script>',kind:'link',bytes:null,modified:1700000000}],truncated:false}});
@@ -38,8 +42,9 @@ const fs=require('fs'),assert=require('assert/strict');
   for(const [key,value] of Object.entries(expected))assert.equal(destination.searchParams.get(key),value,'Link destination '+key);
   const [opened]=await Promise.all([context.waitForEvent('page',{timeout:10000}),link.click(click)]);
   try{
-   opened.on('pageerror',e=>errors.push(e.message));await opened.waitForLoadState('domcontentloaded');assert.equal(opened.url(),destination.href,'New tab destination');
+   opened.on('pageerror',e=>errors.push(e.message));
    const panel=expected.tab==='storage'?'#usage-explorer':'#file-explorer';await opened.locator(panel).waitFor();await opened.locator(panel+' .ag-root').waitFor();
+   assert.equal(opened.url(),destination.href,'New tab destination');
    assert.equal(page.url(),original,'Opening a new tab leaves the original location unchanged');
   }finally{await opened.close();}
  }
@@ -103,6 +108,12 @@ const fs=require('fs'),assert=require('assert/strict');
   const bounds=await page.locator('.file-menu').boundingBox();assert(bounds.x>=0&&bounds.x+bounds.width<=width+1);
   fs.mkdirSync('.build/evidence/files-grid',{recursive:true});await page.screenshot({path:'.build/evidence/files-grid/files-'+width+'.png',fullPage:true});
  }
+ const localColor=()=>page.locator('#usage-list').getByRole('link',{name:'/var',exact:true}).evaluate(link=>getComputedStyle(link.closest('.file-cell').querySelector('svg')).color);
+ await page.goto('http://files.test/files');
+ const beforeShare=await localColor();
+ shareFirst=true;
+ await page.reload();
+ assert.equal(await localColor(),beforeShare,'Inserting a managed SMB mount leaves the local fallback palette unchanged');
  usageScenario=true;
  await page.addInitScript({path:'src/Xur.Control/wwwroot/live.js'});
  const orderedNames=()=>page.locator('#usage-list .ag-row').evaluateAll(rs=>rs.filter(r=>r.querySelector('[col-id=name]')).sort((a,b)=>Number(a.getAttribute('row-index'))-Number(b.getAttribute('row-index'))).map(r=>r.querySelector('[col-id=name] .file-label').textContent));
@@ -119,6 +130,7 @@ const fs=require('fs'),assert=require('assert/strict');
   assert.match(await page.locator('#usage-list').textContent(),/≥ 15.3 MiB/);
   assert.match(await page.locator('#usage-list').textContent(),/Unavailable/);
   assert.match(await page.locator('#usage-list').getByRole('link',{name:'/var',exact:true}).getAttribute('title'),/Shares filesystem with/);
+  assert.match(await page.locator('#usage-list').getByRole('link',{name:'/unreadable',exact:true}).getAttribute('title'),/Free space unavailable/);
   await page.getByRole('button',{name:'Actions for /var',exact:true}).click();
   await page.getByRole('menuitem',{name:'Details',exact:true}).click();
   const info=page.getByRole('dialog',{name:'/var',exact:true});
