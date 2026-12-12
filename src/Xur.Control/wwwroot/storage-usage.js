@@ -4,6 +4,9 @@
  if(overview){
   const list=overview.querySelector('.drive-list'),strip=overview.querySelector('.capacity-strip');
   const rows=[...overview.querySelectorAll('.drive-rail')];
+  const scale=overview.querySelector('.drive-scale');
+  const shares=overview.querySelector('.overview-shares'),shareList=shares?.querySelector('.overview-share-list');
+  const shareRows=[...overview.querySelectorAll('.overview-share')];
   const views=[...overview.querySelectorAll('[data-view]')];
   const sort=document.getElementById('drive-sort');
   const segments=new Map([...overview.querySelectorAll('.drive-segment')].map(link=>[link.dataset.color,link]));
@@ -13,15 +16,18 @@
    document.getElementById('drive-rows').hidden=folders;
    document.getElementById('drive-categories').hidden=!folders;
    sort.parentElement.hidden=folders;
-   for(const row of rows)row.hidden=mode==='low'&&!row.classList.contains('drive-low');
-   document.getElementById('no-low-drives').hidden=mode!=='low'||rows.length===0||rows.some(r=>!r.hidden);
+   const entries=[...rows,...shareRows];
+   for(const row of entries)row.hidden=mode==='low'&&!row.classList.contains('drive-low');
+   if(scale)scale.hidden=!rows.some(r=>!r.hidden);
+   if(shares)shares.hidden=!shareRows.some(r=>!r.hidden);
+   document.getElementById('no-low-drives').hidden=mode!=='low'||entries.length===0||entries.some(r=>!r.hidden);
   }
   for(const button of views)button.addEventListener('click',()=>view(button.dataset.view));
   sort.addEventListener('change',()=>{
    const key=sort.value;
-   rows.sort((a,b)=>key==='name'?a.dataset.name.localeCompare(b.dataset.name):
-     parseFloat(b.dataset[key])-parseFloat(a.dataset[key])||a.dataset.name.localeCompare(b.dataset.name));
-   for(const row of rows){
+   const compare=(a,b)=>(key==='name'?0:parseFloat(b.dataset[key]??'-1')-parseFloat(a.dataset[key]??'-1'))||a.dataset.name.localeCompare(b.dataset.name);
+   for(const row of shareRows.sort(compare))shareList.append(row);
+   for(const row of rows.sort(compare)){
     list.append(row);
     const segment=segments.get(row.dataset.color);
     if(segment)strip.insertBefore(segment,strip.querySelector('.reserved-space'));

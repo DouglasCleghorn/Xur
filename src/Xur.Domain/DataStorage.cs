@@ -31,5 +31,5 @@ public record StorageApproval(DataStorageRequest Request,string Digest);
 public record StorageTransfer(string Id,string Stage,string Message,bool Busy,string? JobId=null);
 public record DataStorageJob(string Id,string Stage,string Message,DateTimeOffset Updated,string[] RetainedPaths,bool ItemMove=false,string? CopyPath=null);
 public record DataStorageGroup(string Id,string Name,string Selection,string[] Paths,long? Available,string? Error);
-public record DataStorageStatus(string DefaultSelection,StorageMount[] Drives,DataStorageGroup[] Groups,bool Busy,DataStorageJob? Job,SmbConnectionStatus[]? NetworkShares=null,long? SystemAvailable=null,bool PersistedBusy=false);
+public record DataStorageStatus(string DefaultSelection,StorageMount[] Drives,DataStorageGroup[] Groups,bool Busy,DataStorageJob? Job,SmbConnectionStatus[]? NetworkShares=null,long? SystemAvailable=null,bool PersistedBusy=false,StorageShare[]? ShareUsage=null);
 public record StorageMoveState(bool Busy,DataStorageJob? Job);

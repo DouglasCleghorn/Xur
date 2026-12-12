@@ -6,7 +6,7 @@ browser’s Back and Forward buttons.
 
 | Tab | What you can do |
 | --- | --- |
-| **Overview** | Compare drives, find low space and check folder or container volume usage under **Categories**. |
+| **Overview** | Compare local drives and network shares, find low space and check folder or container volume usage under **Categories**. |
 | **Files** | [Browse and download files](files.md) on a mounted disk or in a workstation home. |
 | **Models** | [Find downloaded models](workstations-and-models.md), scan attached storage, [move an external model into Xur](workstations-and-models.md#move-an-external-model-into-xur) or delete a copy. |
 | **Move files** | [Move selected models or workspace items](#move-selected-items) between drives while keeping profile paths stable. |
@@ -21,7 +21,12 @@ The top bar in **Overview** combines local mounted filesystems. Each color shows
 space one drive uses. Stripes show free space. Gray marks space reserved by
 the filesystem. Select a colored segment to find its drive in the list.
 
-**All drives** starts with the fullest drives. Each row shows the percentage
+When you have saved shares, **All storage** lists them below the local drives.
+The top bar keeps local totals separate because shares can use the same disk.
+Sorting and **Low space** apply to both lists. Select a mounted share to browse
+its files or **Manage shares** to connect a saved folder.
+
+**All drives** (or **All storage**) starts with the fullest drives. Each row shows the percentage
 used on that drive and how much space is available. Sort by free space to
 find a destination, or choose **Low space** to see drives below 10% available.
 Select a drive name to browse it in **Files**. When another drive is available,
@@ -312,7 +317,19 @@ install software. The host also needs `mount.cifs` from `cifs-utils` (included i
 the upstream Bazzite images); a missing helper is reported before saving a
 connection.
 
+**Space** shows used space, total capacity, the percentage used and free space
+reported by the mounted share. Choose **Refresh status** for a new reading.
+Checking space leaves disconnected shares unmounted. If a reading is
+unavailable, you can still test or disconnect the share.
+
+Each saved share has a stable icon color that matches its usage bar. The same
+color identifies the connection in **Overview**, **Files** and **Defaults**. Removing and
+recreating a connection gives it a new ID and may change its color.
+
 ### Hosting a folder
+
+**Hosted here** shows space on the local filesystem that contains each folder.
+Two folders on the same filesystem draw from the same free space.
 
 1. Select **Hosted here → Add hosted folder**. Choose an existing local ext4, XFS or Btrfs data folder beneath `/var/home`,
    `/var/mnt`, `/var/srv`, `/mnt` or `/srv`. Symlink paths and network re-exports are rejected.

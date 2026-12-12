@@ -132,21 +132,23 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
                 :"The move was interrupted. Originals and any partial copies were retained. Check the selected locations before retrying."};
         }
     }
-    public async Task<DataStorageStatus> Status()
+    public async Task<DataStorageStatus> Status(CancellationToken cancellation=default)
     {
-        var config=Config();var mounts=await StorageMounts.Read(run);var network=(await NetworkShares.Status()).Connections;var rows=new List<DataStorageGroup>();
+        var config=Config();var mounts=await StorageMounts.Read(execute,cancellation);var network=await NetworkShares.Status();var rows=new List<DataStorageGroup>();
+        var shares=StorageShare.Build(network,mounts);
         foreach(var group in groups)
         {
             var paths=Parts(group).Select(p=>PathFor(group,p,config)).ToArray();string? error=null;long? free=null;
             var mount=mounts.Where(m=>paths[0]==m.Path||paths[0].StartsWith(m.Path.TrimEnd('/')+"/",StringComparison.Ordinal)).OrderByDescending(m=>m.Path.Length).FirstOrDefault();
-            if(config.Locations.TryGetValue(group,out var remote) && remote.ConnectionId is {} connection && !network.Any(c=>c.Connection.Id==connection&&c.Mounted&&!c.Connection.ReadOnly))error="Selected network storage is unavailable or read only. Startup will reconnect it; system storage will not be used as a fallback.";
+            if(config.Locations.TryGetValue(group,out var remote) && remote.ConnectionId is {} connection && !network.Connections.Any(c=>c.Connection.Id==connection&&c.Mounted&&!c.Connection.ReadOnly))error="Selected network storage is unavailable or read only. Startup will reconnect it; system storage will not be used as a fallback.";
             else if(config.Locations.TryGetValue(group,out var location) && location.Uuid!=null && (mount?.Uuid!=location.Uuid || mount.Path!=Path.Combine(mountRoot,location.Uuid)))error="Selected drive is not mounted. Workload startup will try its UUID and fail if it is unavailable.";
             else if(mount?.ReadOnly==true)error="Selected storage is read only.";
             else if(config.Locations.ContainsKey(group)&&paths.Any(p=>!Directory.Exists(p)))error="Selected storage folders are missing. Inspect the retained migration copy.";
-            else if(mount!=null)free=mount.Available;
+            else if(remote?.ConnectionId is {} id)free=shares.FirstOrDefault(s=>s.Id==id)?.Space?.Available;
+            else if(mount is {UsageAvailable:true})free=mount.Available;
             rows.Add(new(group,group=="models"?"Xur model library":"Unsloth workspace and Studio",config.Overrides.GetValueOrDefault(group,"inherit"),paths,free,error));
         }
-        return new(config.DefaultUuid??"system",DataDrives(mounts),rows.ToArray(),Busy,LastJob,network,Free(state));
+        return new(config.DefaultUuid??"system",DataDrives(mounts),rows.ToArray(),Busy,LastJob,network.Connections,Free(state),ShareUsage:shares);
     }
     public async Task Move(DataStorageRequest request,Guid? jobId=null)
     {

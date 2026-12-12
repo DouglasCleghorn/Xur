@@ -11,6 +11,13 @@ public sealed record StorageDrive(StorageFilesystem Filesystem,string Name,strin
     public bool Low=>Filesystem.Available<Filesystem.Bytes/10m;
     public string ColorStyle=>$"--drive:var(--drive-{Color%12})";
 
+    // Use the random suffix of the saved GUID, just as Files does for SMB mount paths.
+    public static string ShareColorStyle(string id)
+    {
+        var key=id.Length==36 && Guid.TryParseExact(id.AsSpan(4),"N",out _)?id[^8..]:Canonical.Hash(id)[..8];
+        return $"--drive:var(--drive-{Convert.ToUInt32(key,16)%12})";
+    }
+
     public static StorageDrive[] Build(StorageUsageSnapshot usage,DataStorageStatus? locations)
     {
         var rows=StorageUsageRow.Build(usage).Where(row=>row.Filesystem is {Bytes:>0}).ToArray();
