@@ -39,6 +39,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
     }
     async Task Checked(string exe,string[] args,int timeout,string failure)
     {var result=await run(exe,args,timeout);if(result.ExitCode!=0)throw new InvalidOperationException(failure+" "+Redaction.Logs(result.Output));}
+    internal Task FlushCopy(string path)=>Checked("sync",["-f",path],300,"Could not flush the copied data.");
     async Task Save<T>(string path,T value)
     {
         Directory.CreateDirectory(state);
@@ -112,7 +113,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
             foreach(var part in Parts(group)){NoLinks(PathFor(group,part));if(!Directory.Exists(PathFor(group,part)))throw new InvalidOperationException("Selected storage data is missing. Restore the drive or inspect the retained migration copy.");}
         }
     }
-    static void NoLinks(string path)
+    internal static void NoLinks(string path)
     {
         for(var d=new DirectoryInfo(path);d!=null;d=d.Parent)
             if(d.LinkTarget!=null)throw new InvalidOperationException("Managed storage directories cannot be symbolic links.");
@@ -233,7 +234,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
                     await Checked("cp",["--archive","--reflink=auto","--",sources[i],Path.Combine(destination,Parts(group)[i])],86400,"Storage copy failed; original data remains selected.");
                 await Report("Verifying","Verifying every file in "+group+" before switching storage.");
                 for(int i=0;i<sources.Length;i++)await Verify(sources[i],Path.Combine(destination,Parts(group)[i]),connection==null);
-                await Checked("sync",["-f",destination],300,"Could not flush the copied data.");
+                await FlushCopy(destination);
                 next.Locations[group]=new(uuid,destination,connection);
             }
             await Save(ConfigPath,next);
@@ -242,7 +243,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
         catch(Exception e){await Report("Failed",Redaction.Logs(e.Message));throw;}
         finally{lock(sync)busy=false;}
     }
-    long Free(string path)=>available?.Invoke(path)??new DriveInfo(path).AvailableFreeSpace;
+    internal long Free(string path)=>available?.Invoke(path)??new DriveInfo(path).AvailableFreeSpace;
     public static void CheckCapacity(string path,long bytes)
     {
         CheckAvailable(new DriveInfo(path).AvailableFreeSpace,bytes);

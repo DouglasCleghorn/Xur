@@ -7,8 +7,10 @@
 else if(status==null) { <p role="alert">Model storage is unavailable.</p> }
 else
 {
+    var busy=status.Scanning||status.Import?.Busy==true;
     @if(!string.IsNullOrEmpty(Error)) { <p class="notice error" role="alert">@Error</p> }
     @if(Deleted==true) { <p class="notice" role="status">Model deleted. Shared copies at other locations may still use disk space.</p> }
+    @if(status.Import is {} move) { <p class="notice model-import-status @(move.Error?"error":"")" role="@(move.Error?"alert":"status")">@move.Message</p> }
     <section class="model-browser" aria-labelledby="model-heading">
         <div class="storage-toolbar">
             <div class="storage-switch" role="group" aria-label="Filter model locations">
@@ -25,9 +27,10 @@ else
         <div class="section-heading models-heading">
             <h2 id="model-heading">Downloaded models</h2>
             <span id="model-count" role="status"></span>
-            <form method="post" action="/models/scan"><AntiforgeryToken /><button class="secondary" disabled="@status.Scanning" aria-label="Search attached storage" title="Search attached storage">Scan storage</button></form>
+            <form method="post" action="/models/scan"><AntiforgeryToken /><button class="secondary" disabled="@busy" aria-label="Search attached storage" title="Search attached storage">Scan storage</button></form>
         </div>
-        @if(status.Scanning) { <p role="status">Searching model folders…</p><script src="/page-poll.js" data-path="/api/page-state/models" data-version="@PagePolling.Models(status)" defer></script> }
+        @if(status.Scanning) { <p role="status">Searching model folders…</p> }
+        @if(busy) { <script src="/page-poll.js" data-path="/api/page-state/models" data-version="@PagePolling.Models(status)" defer></script> }
         <div class="model-columns" aria-hidden="true"><span>Model</span><span>Storage</span><span>Size</span></div>
         <div id="model-list" data-avatars-pending="@(status.AvatarsPending?"true":null)">
         @foreach(var model in status.Models.OrderByDescending(m=>m.Bytes))
@@ -42,7 +45,11 @@ else
                 <strong class="model-bytes">@Size(model.Bytes)</strong>
                 <div class="model-actions">
                     <a class="model-change" hidden><StorageIcon Name="move" /> Change drive</a>
-                    <button type="button" class="quiet" aria-label="Delete model @model.Name" title="@(model.DeleteUnavailableReason??"Delete model")" data-delete-model="@model.Path" data-delete-path="@model.DeletePath" data-delete-name="@model.Name" disabled="@(status.Scanning||model.DeletePath==null)">
+                    @if(model.External&&model.DeletePath!=null)
+                    {
+                        <button type="button" class="model-import secondary" aria-label="Move @model.Name to Xur" disabled="@busy"><StorageIcon Name="move" /> Move to Xur</button>
+                    }
+                    <button type="button" class="quiet" aria-label="Delete model @model.Name" title="@(model.DeleteUnavailableReason??"Delete model")" data-delete-model="@model.Path" data-delete-path="@model.DeletePath" data-delete-name="@model.Name" data-external="@(model.External?"true":"false")" disabled="@(busy||model.DeletePath==null)">
                         <StorageIcon Name="delete" />
                     </button>
                 </div>
@@ -57,15 +64,20 @@ else
         <details class="storage-help">
             <summary>Scan details</summary>
             <p>Search checks mounted filesystems and opens supported unmounted partitions read-only. Mount encrypted or unsupported filesystems first. A scan leaves files and profile assignments unchanged.</p>
-            <p>Use <a href="/storage?view=move">Move files</a> to change drives. Moving a cached repository includes its downloaded revisions.</p>
+            <p>Choose <strong>Move to Xur</strong> to bring external weights into the selected model library. Review the files and destinations first. Use <a href="/storage?view=move">Move files</a> to change drives for managed items.</p>
             @foreach(var root in status.Searched) { <p><code>@root</code></p> }
             @foreach(var warning in status.Warnings) { <p>@warning</p> }
         </details>
     </section>
-    <dialog id="delete-model-dialog" aria-labelledby="delete-model-heading" aria-describedby="delete-model-description"><form method="post" action="/models/delete"><AntiforgeryToken /><input type="hidden" name="path" /><input type="hidden" name="deletePath" /><input type="hidden" name="confirm" value="true" />
+    <dialog id="delete-model-dialog" aria-labelledby="delete-model-heading" aria-describedby="delete-model-description"><form method="post" action="/models/delete"><AntiforgeryToken /><input type="hidden" name="path" /><input type="hidden" name="deletePath" /><input type="hidden" name="confirm" value="true" /><input type="hidden" name="reviewDigest" />
+        <input type="hidden" name="destination" disabled />
         <h2 id="delete-model-heading">Delete model?</h2><p id="delete-model-description">Permanently delete this model location and all its contents? This cannot be undone.</p>
-        <p><code id="delete-model-path"></code></p><p id="delete-model-repository" hidden>This deletes the entire cached Hugging Face repository, including its weight files and all downloaded revisions.</p>
-        <p>Saved profiles stay. Loading a workload that needs these files will download them again. Shared copies at other locations may still use disk space.</p>
+        <p><code id="delete-model-path"></code></p><p id="delete-model-repository" hidden>This deletes the entire cached Hugging Face repository, including all downloaded revisions, weight files and any other files in it.</p>
+        <p id="delete-model-managed">Saved profiles stay. Loading a workload that needs these files will download them again. Shared copies at other locations may still use disk space.</p>
+        <div id="delete-model-review" hidden>
+            <p id="delete-model-status" role="status"></p>
+            <ul id="delete-model-entries" aria-label="Items to delete permanently" tabindex="0" hidden></ul>
+        </div>
         <div class="actions"><button type="button" class="secondary" id="cancel-model-delete" autofocus>Cancel</button><button class="danger">Delete model</button></div></form>
     </dialog>
     <script src="/storage-inventory.js" defer></script>

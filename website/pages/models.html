@@ -14,7 +14,10 @@
 <h2 id="model-storage">Choose where your models live</h2>
 <p>Under <strong>Model download storage</strong> on Models or in the profile editor, choose a system disk, a local data drive or a writable SMB share. All profiles use that library. Unsloth Studio and vLLM can reuse compatible downloads in its shared Hugging Face cache.</p>
 <p>Save profile edits and disable T3 Code before moving the library. Xur unloads the current profile, copies and verifies the models, keeps the originals and reloads the profile.</p>
+<h3>Move an external model into Xur</h3>
+<p>Mount the source drive with write access, choose <strong>Scan storage</strong> on Models and select <strong>Move to Xur</strong>. Review each source and destination. A Hugging Face cache moves as a whole, including every revision and any extra files. For loose checkpoints, check the listed weights and companion files.</p>
+<p>Xur verifies the copies in the selected model library before removing originals. Existing files are never overwritten. Check progress on Models. Matching recipes can reuse imported GGUF files. The move leaves your profiles unchanged.</p>
 <h3>Remove a downloaded model</h3>
-<p>Open <strong>Models</strong> to see downloaded locations and their sizes. Finish any scan and stop workloads using the files, including Unsloth if it is running. T3 Code can stay running. Select <strong>Delete</strong> beside a managed location and review the exact path before confirming. Deleting a cached Hugging Face repository removes all downloaded revisions at that location.</p>
-<p>Saved profiles can download the files again. Models discovered outside Xur-managed storage are listed for reference.</p>
+<p>Open <strong>Models</strong> to see downloaded locations and their sizes. Finish any scan and stop workloads using the files, including Unsloth if it is running. T3 Code can stay running. Select <strong>Delete</strong> beside a location and review the path before confirming. Saved profiles can download missing managed files again.</p>
+<p>For an external model, mount the drive with write access and choose <strong>Scan storage</strong>. Review every listed path before confirming. Xur removes a standalone GGUF file or the listed Safetensors and PyTorch weights in a folder. Deleting a cached Hugging Face repository removes all revisions, blobs and any extra files in that repository. Xur cannot restore external files.</p>
 </article></div>

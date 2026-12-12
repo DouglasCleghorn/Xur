@@ -4,12 +4,17 @@ namespace Xur.Agent;
 public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataStorage? storage=null,string volumes="/var/lib/containers/storage/volumes",ModelAvatarCache? avatars=null)
 {
     readonly object gate=new();ModelScanStatus snapshot=new(null,false,[],[],[]);bool deleting,refreshPending;
+    ModelImportStatus? import;
     ModelAvatarCache.Scan? avatarScan;
     public ModelScanStatus Status()
     {
         lock(gate)return snapshot with{
-            AvatarsPending=avatarScan?.Pending==true,
+            Import=import,AvatarsPending=avatarScan?.Pending==true,
             Models=snapshot.Models.Select(m=>DeletionInfo(m) with{AvatarPublisher=avatarScan?.Publisher(m.Path)}).ToArray()};
+    }
+    void RequireIdle()
+    {
+        if(snapshot.Scanning||deleting||import?.Busy==true||storage?.Busy==true)throw new InvalidOperationException("Wait for the current model scan, deletion or move to finish.");
     }
     public void Invalidate()
     {
@@ -31,7 +36,12 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
     public void Start(bool allStorage)
     {
         ModelScanStatus previous;
-        lock(gate){if(snapshot.Scanning||deleting)return;previous=snapshot;snapshot=snapshot with{Scanning=true};}
+        lock(gate)
+        {
+            if(snapshot.Scanning||deleting||import?.Busy==true)return;
+            if(allStorage)import=null;
+            previous=snapshot;snapshot=snapshot with{Scanning=true};
+        }
         _=Task.Run(async()=>{
             var models=new Dictionary<string,ModelFolder>();var roots=new List<string>();var warnings=new List<string>();
             try
@@ -66,8 +76,19 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
                     }
                 }
                 var seen=new HashSet<string>();var count=0;var deadline=DateTimeOffset.UtcNow.AddMinutes(5);
-                foreach(var root in roots.Distinct())Scan(root,root.StartsWith(directory)?"Xur model storage":root.StartsWith(volumes)?"Persistent engine cache":"Attached storage",models,seen,warnings,ref count,deadline);
+                foreach(var root in roots.Distinct())Scan(root,caches.Contains(root)||root.StartsWith(directory)?"Xur model storage":root.StartsWith(volumes)?"Persistent engine cache":"Attached storage",models,seen,warnings,ref count,deadline);
                 if(allStorage)await ScanUnmounted(models,seen,roots,warnings,count,deadline);
+                // The managed filename is a checksum. Keep the original display
+                // name of an imported GGUF unless a matching recipe names it.
+                var placements=storage?.Config().Items;
+                foreach(var prior in previous.Models.Where(m=>m.Format=="GGUF"))
+                {
+                    var file=Path.GetFileName(prior.Path);
+                    if(file==prior.Name||!ManagedGgufName(file)||prior.Source!="Xur model storage"&&Path.GetDirectoryName(prior.Path)!=caches[0])continue;
+                    var path=placements?.GetValueOrDefault("models/"+file)?.Path??Path.Combine(caches[0],file);
+                    if(models.TryGetValue(path,out var current)&&current.Bytes==prior.Bytes)
+                        models[path]=current with{Name=prior.Name,Source="Xur model storage"};
+                }
                 var assets=CatalogAssets(models,warnings);
                 var value=new ModelScanStatus(DateTimeOffset.UtcNow,false,models.Values.OrderBy(m=>m.Name).ToArray(),roots.Distinct().ToArray(),warnings.Distinct().ToArray());
                 Directory.CreateDirectory(directory);using(var f=new FileStream(directory+"/model-library.json.tmp",FileMode.Create,FileAccess.Write)){JsonSerializer.Serialize(f,value);f.Flush(true);}File.Move(directory+"/model-library.json.tmp",directory+"/model-library.json",true);
@@ -114,7 +135,9 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
     {try{if(File.Exists(directory+"/model-library.json"))snapshot=JsonSerializer.Deserialize<ModelScanStatus>(File.ReadAllText(directory+"/model-library.json"))! with{Scanning=false};}catch{}Start(false);}
     static long Size(FileInfo f)=>f.LinkTarget!=null&&f.ResolveLinkTarget(true) is FileInfo target?target.Length:f.Length;
     static bool IsGguf(FileInfo f){try{if(Size(f)<4)return false;using var stream=f.OpenRead();Span<byte> magic=stackalloc byte[4];return stream.Read(magic)==4&&magic.SequenceEqual("GGUF"u8);}catch{return false;}}
-    public static void Scan(string root,string source,Dictionary<string,ModelFolder> result,HashSet<string> seen,List<string> warnings,ref int count,DateTimeOffset deadline)
+    static bool TensorName(string name)=>name.EndsWith(".safetensors",StringComparison.OrdinalIgnoreCase)||
+        name=="pytorch_model.bin"||name.StartsWith("pytorch_model-",StringComparison.Ordinal)&&name.EndsWith(".bin",StringComparison.Ordinal);
+    public static void Scan(string root,string source,Dictionary<string,ModelFolder> result,HashSet<string> seen,List<string> warnings,ref int count,DateTimeOffset deadline,bool recursive=true)
     {
         var pending=new Stack<string>();pending.Push(root);
         while(pending.TryPop(out var path))
@@ -125,7 +148,7 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
             try
             {
                 var directoryInfo=new DirectoryInfo(path);if(directoryInfo.LinkTarget!=null)continue;
-                var files=directoryInfo.GetFiles();var weights=files.Where(f=>f.Name.EndsWith(".gguf",StringComparison.OrdinalIgnoreCase)&&IsGguf(f)||f.Name.EndsWith(".safetensors",StringComparison.OrdinalIgnoreCase)||f.Name=="pytorch_model.bin"||f.Name.StartsWith("pytorch_model-")&&f.Name.EndsWith(".bin")).ToArray();
+                var files=directoryInfo.GetFiles();var weights=files.Where(f=>f.Name.EndsWith(".gguf",StringComparison.OrdinalIgnoreCase)&&IsGguf(f)||TensorName(f.Name)).ToArray();
                 if(weights.Length>0)
                 {
                     var name=directoryInfo.Name;var hf=path.Split('/').LastOrDefault(n=>n.StartsWith("models--"));if(hf!=null)name=hf[8..].Replace("--","/");
@@ -134,7 +157,8 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
                     var tensors=weights.Where(w=>!w.Extension.Equals(".gguf",StringComparison.OrdinalIgnoreCase)).ToArray();
                     if(tensors.Length>0)result[path]=new(name,path,tensors.Any(w=>w.Extension==".safetensors")?"Safetensors":"PyTorch",tensors.Sum(Size),tensors.Length,source);
                 }
-                foreach(var child in directoryInfo.GetDirectories())if(child.LinkTarget==null)pending.Push(child.FullName);
+                if(recursive)foreach(var child in directoryInfo.GetDirectories())if(child.LinkTarget==null&&
+                    !(child.Name.StartsWith(".xur-import-",StringComparison.Ordinal)&&child.Name.EndsWith(".partial",StringComparison.Ordinal)))pending.Push(child.FullName);
             }catch(UnauthorizedAccessException){warnings.Add("Permission denied: "+path);}catch(IOException){warnings.Add("Unavailable folder: "+path);}
         }
     }

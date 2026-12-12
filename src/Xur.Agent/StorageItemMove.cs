@@ -72,7 +72,7 @@ public sealed partial class DataStorage
                 next.Items[tree.Key]=new(plan.Uuid,target,IsDirectory:copy.Nodes[0].Stat.Kind=="folder");
             }
         }
-        await Checked("sync",["-f",generation],300,"Could not flush the copied data.");
+        await FlushCopy(generation);
         // Recheck the mount and the complete source manifest just before the one
         // durable commit. Never remount a missing destination over a partial copy.
         var mounts=await StorageMounts.Read(run);
@@ -101,18 +101,7 @@ public sealed partial class DataStorage
         {
             try
             {
-                using var rootFolder=new DirectoryTree(Path.GetDirectoryName(tree.Path)!);
-                foreach(var node in tree.Nodes.AsEnumerable().Reverse())
-                {
-                    var (parent,name)=rootFolder.Parent(Path.Combine(Path.GetFileName(tree.Path),node.Relative));
-                    using(parent)
-                    {
-                        var now=DirectoryTree.Inspect(parent,name);
-                        if(!node.Stat.SameFile(now)||node.Stat.Kind!="folder"&&!node.Stat.Unchanged(now))
-                            throw new IOException("The source changed.");
-                        DirectoryTree.Delete(parent,name,node.Stat.Kind=="folder");
-                    }
-                }
+                RemoveTree(tree);
                 retained.Remove(tree.Path);
             }
             catch(Exception e) when(e is IOException or UnauthorizedAccessException){ /* List any remaining source paths for inspection. */ }

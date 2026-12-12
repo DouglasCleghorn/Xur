@@ -99,6 +99,9 @@ static class ModelAvatarTests
             var scanning=status with{Scanning=true};
             var refreshing=scanning with{AvatarsPending=true,Models=status.Models.Select(m=>m with{AvatarPublisher=null}).ToArray()};
             check(PagePolling.Models(refreshing)==PagePolling.Models(scanning)&&PagePolling.Models(scanning)!=PagePolling.Models(status),"Only scan completion triggers a page reload when avatars finish during a scan");
+            var moving=status with{Import=new("Checking files",true)};
+            check(PagePolling.Models(moving)!=PagePolling.Models(moving with{Import=new("Originals kept",false,true)}),
+                "An import failure refreshes the Models page even when the inventory timestamp stays unchanged");
             string? Publisher(string path)=>status.Models.Single(m=>m.Path==path).AvatarPublisher;
             check(Publisher(blob)=="Qwen"&&Publisher(set)=="Qwen"&&Publisher(Snapshot("Qwen--model"))=="Qwen","Blob, set and Hub snapshot share the original developer avatar");
             check(Publisher(Snapshot("unsloth--cached")+"/model.gguf")=="deepseek-ai"&&source.Requests.All(r=>!r.Contains("unsloth/cached")),"Pinned catalog metadata supplies a string base_model without another request");

@@ -47,8 +47,11 @@ public sealed class ModelAvatarCache(string state,HttpClient? client=null)
 
     internal sealed record Scan(ConcurrentDictionary<string,string> Publishers,Task Work)
     {
+        // A cache can move while this scan is still fetching its publisher.
+        readonly Dictionary<string,string> origins=new();
+        internal void Relocate(string source,string destination)=>origins[destination]=source;
         internal bool Pending=>!Work.IsCompleted;
-        internal string? Publisher(string path)=>Publishers.GetValueOrDefault(path);
+        internal string? Publisher(string path)=>Publishers.GetValueOrDefault(origins.GetValueOrDefault(path,path));
     }
     internal Scan Refresh(ModelFolder[] models,Dictionary<string,ModelAsset> assets)
     {

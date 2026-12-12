@@ -568,16 +568,7 @@ app.MapGet("/models",()=>installer?Results.Conflict():Results.Json(modelLibrary.
 app.MapGet("/models/avatars/{publisher}",IResult(string publisher)=>
     !installer&&modelAvatars.Read(publisher) is {} image?Results.File(image.Bytes,image.Type):Results.NotFound());
 app.MapPost("/models/scan",()=>{if(installer)return Results.Conflict();modelLibrary.Start(true);return Results.Accepted();});
-app.MapPost("/models/delete",async Task<IResult>(ModelDeleteRequest request)=>{
-    if(installer)return Results.Conflict();
-    try{await workloads.DeleteModel(modelLibrary,request);return Results.Ok();}
-    catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
-    catch(Exception error) when(error is IOException or UnauthorizedAccessException)
-    {
-        app.Logger.LogError(error,"Model deletion failed");
-        return Results.Conflict(new{error="Could not finish deleting this model. Check storage permissions and search storage again before retrying."});
-    }
-});
+app.MapModelStorage(modelLibrary,workloads,installer,()=>{StationFiles.InvalidateSizes();storageUsage.Invalidate();});
 var networkUsage=new NetworkUsage(metrics);if(!installer)_=Task.Run(()=>networkUsage.Run(app.Lifetime.ApplicationStopping));
 app.MapGet("/network-usage",async(int? minutes,CancellationToken ct)=>Results.Json(await networkUsage.Read(minutes??15,ct)));
 var monitor=new SystemMonitor();

@@ -12,7 +12,7 @@ public sealed partial class DataStorage
 {
     static bool Workspace(string key)=>key.StartsWith(WorkspacePrefix,StringComparison.Ordinal);
     static string GroupFor(string key)=>Workspace(key)?"unsloth":"models";
-    static bool Supported(string key)
+    internal static bool Supported(string key)
     {
         var name=Path.GetFileName(key);
         if(name.Length==0 || name[0]=='.' || name.Contains(':') || name.Contains(',') || name.Any(char.IsControl) ||
@@ -55,8 +55,8 @@ public sealed partial class DataStorage
 
     // Read only ordinary managed roots. Never mount a drive, scan a remote library,
     // or accept a path supplied by the browser during discovery.
-    sealed record Node(string Relative,DirectoryTree.Metadata Stat,string? Link);
-    sealed record Tree(string Key,string Path,string Drive,List<Node> Nodes);
+    internal sealed record Node(string Relative,DirectoryTree.Metadata Stat,string? Link);
+    internal sealed record Tree(string Key,string Path,string Drive,List<Node> Nodes);
     sealed record Bundle(StorageItem Item,Tree[] Trees);
     public async Task<StorageInventory> Inventory()
     {
@@ -133,7 +133,7 @@ public sealed partial class DataStorage
         }
         return Enumerable.Range(0,trees.Count).GroupBy(Root).Select(g=>Describe(g.Select(i=>trees[i]).OrderBy(t=>t.Key,StringComparer.Ordinal).ToArray())).ToArray();
     }
-    static Tree ReadTree(string key,string path,string drive,ref int budget)
+    internal static Tree ReadTree(string key,string path,string drive,ref int budget)
     {
         using var parent=new DirectoryTree(Path.GetDirectoryName(path)!);
         var nodes=new List<Node>();
@@ -141,7 +141,7 @@ public sealed partial class DataStorage
         {
             if(--remaining<0||depth>128)throw new InvalidOperationException("Folder scan limit reached.");
             var stat=DirectoryTree.Inspect(folder,name);
-            if(!parent.Within(stat)||stat.Kind=="special")throw new InvalidOperationException("Nested mounts and special files cannot be moved.");
+            if(!parent.Within(stat)||stat.Kind=="special")throw new InvalidOperationException("This item contains a nested mount or special file.");
             string? link=null;
             if(stat.Kind=="link")
             {
@@ -177,16 +177,36 @@ public sealed partial class DataStorage
         var folders=trees.Where(t=>t.Nodes[0].Stat.Kind=="folder").Select(t=>t.Path).ToArray();
         return new(new(ManifestId(trees),name,kind,first.Drive,trees.Select(t=>t.Key).ToArray(),trees.Select(t=>t.Path).ToArray(),files.Sum(n=>checked((long)n.Stat.Size)),files.Length,folders),trees);
     }
-    static string ManifestId(IEnumerable<Tree> trees)
+    internal static string ManifestId(IEnumerable<Tree> trees)
     {
         // Stream the metadata so a large dataset does not need a second full
         // in-memory copy of the manifest as a UTF-8 buffer.
         using var hash=SHA256.Create();
         using var output=new CryptoStream(Stream.Null,hash,CryptoStreamMode.Write);
         JsonSerializer.Serialize(output,trees.Select(t=>new{t.Key,t.Path,t.Drive,
-            Entries=t.Nodes.Select(n=>new{n.Relative,n.Link,n.Stat.Mount,n.Stat.Inode,n.Stat.Mode,n.Stat.Uid,n.Stat.Gid,
+            Entries=t.Nodes.Select(n=>new{n.Relative,n.Link,n.Stat.Mount,n.Stat.DeviceMajor,n.Stat.DeviceMinor,n.Stat.Inode,n.Stat.Mode,n.Stat.Uid,n.Stat.Gid,
                 n.Stat.Size,n.Stat.ModifiedSeconds,n.Stat.ModifiedNanoseconds,n.Stat.ChangedSeconds,n.Stat.ChangedNanoseconds})}));
         output.FlushFinalBlock();
         return Convert.ToHexStringLower(hash.Hash!);
+    }
+
+    // Unlink only entries in the reviewed manifest, children first. A new
+    // child will prevent rmdir instead of being swept up in a recursive delete.
+    internal static void RemoveTree(Tree tree,Action? removed=null)
+    {
+        using var rootFolder=new DirectoryTree(Path.GetDirectoryName(tree.Path)!);
+        foreach(var node in tree.Nodes.AsEnumerable().Reverse())
+        {
+            var (parent,name)=rootFolder.Parent(Path.Combine(Path.GetFileName(tree.Path),node.Relative));
+            using(parent)
+            {
+                var now=DirectoryTree.Inspect(parent,name);
+                if(!rootFolder.Within(now)||!node.Stat.SameFile(now)||node.Stat.Kind!=now.Kind||
+                    now.Kind!="folder"&&!node.Stat.Unchanged(now))
+                    throw new IOException("The source changed.");
+                DirectoryTree.Delete(parent,name,now.Kind=="folder");
+                removed?.Invoke();
+            }
+        }
     }
 }

@@ -27,7 +27,7 @@ public static class LiveSources
                         case "/storage/refresh" or "/api/storage/usage/refresh": feed.Refresh("storage"); break;
                         case "/storage/trim": feed.Refresh("trim"); break;
                         case "/api/storage/network/runtime": feed.Refresh("shares"); break;
-                        case "/models/scan" or "/api/models/scan" or "/models/delete": feed.Refresh("models"); break;
+                        case "/models/scan" or "/api/models/scan" or "/models/delete" or "/models/import": feed.Refresh("models"); break;
                         case "/settings/network/apply" or "/settings/network/keep" or "/settings/network/revert":
                         case "/api/network/settings" or "/api/network/keep" or "/api/network/revert":
                         case "/local/network/settings" or "/local/network/keep" or "/local/network/revert":
@@ -74,8 +74,8 @@ public static class LiveSources
         feed.Add("models", TimeSpan.FromSeconds(2), async stop =>
         {
             var status = await device.Agent.GetFromJsonAsync<ModelScanStatus>("/models", stop) ?? throw new IOException();
-            // Publisher changes update tiles in place. Only a scan change should
-            // invalidate the version embedded in the server-rendered page.
+            // Publisher changes update tiles in place. Scans and model moves
+            // change the version embedded in the server-rendered page.
             return new
             {
                 version = PagePolling.Models(status),

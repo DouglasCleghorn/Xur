@@ -74,7 +74,10 @@ static class ControlPanelRender
             new("Qwen/Qwen4-32B","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B/snapshots/example","Safetensors",62L<<30,18,"Xur model storage","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B",AvatarPublisher:"Qwen"),
             new("GGUF fixture <safe>","/var/lib/xur/models/fixture.gguf","GGUF",1L<<30,1,"Xur model storage","/var/lib/xur/models/fixture.gguf"),
             new("owner/fixture","/var/lib/containers/storage/volumes/xur-cache-fixture/_data/huggingface/hub/models--owner--fixture/snapshots/revision","Safetensors",2L<<30,1,"Persistent engine cache","/var/lib/containers/storage/volumes/xur-cache-fixture/_data/huggingface/hub/models--owner--fixture",AvatarPublisher:"owner"),
-            new("External fixture","/mnt/archive/external.gguf","GGUF",3L<<30,1,"Attached storage",DeleteUnavailableReason:"Only models in Xur-managed storage can be deleted here.")
+            new("External fixture","/mnt/archive/external.gguf","GGUF",3L<<30,1,"Attached storage","/mnt/archive/external.gguf",External:true),
+            new("External weights","/mnt/archive/weights","Safetensors",2L<<30,2,"Attached storage","/mnt/archive/weights",External:true),
+            new("External repository","/mnt/hub/models--example--cache/snapshots/main","Safetensors",1L<<30,1,"Attached storage","/mnt/hub/models--example--cache",External:true),
+            new("Unmounted fixture","/dev/sdb1:/data/other","Safetensors",1L<<30,1,"Attached storage",DeleteUnavailableReason:"Mount this drive with write access and scan storage again.")
         ],[],[],AvatarsPending:true));
         agent.MapGet("/storage/trim",()=>new TrimStatus(false,"ActiveState=active\nNextElapseUSecRealtime=Mon 2026-12-14 00:30:00 MST","Result=success\nExecMainExitTimestamp=Mon 2026-12-07 00:31:16 MST",[new("ssd","/etc","/dev/nvme0n1p2[/ostree/deploy/default/deploy/"+new string('a',64)+".0/etc]","btrfs",1000,400,500,true,true,false),new("readonly","/boot","/dev/nvme1n1p1","ext4",1000,400,500,true,false,true)],[]));
         agent.MapGet("/updates/window",()=>new UpdateNotice(null));
