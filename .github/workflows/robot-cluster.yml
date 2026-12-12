@@ -19,13 +19,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '11.0.x'
+          global-json-file: global.json
       - name: Check snapshot preservation and verification
         run: dotnet run --project tests/Xur.Robot.Backup.Tests -c Release
       - name: Build Native AOT robot cluster container
@@ -58,7 +58,7 @@ jobs:
   publish:
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: nightly
     permissions:

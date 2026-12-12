@@ -9,6 +9,7 @@ if [ "${XUR_PUBLISH_LOCKED:-0}" != 1 ]; then
 fi
 sdk="$(python3 eng/dotnet_sdk.py)"
 export XUR_DOTNET="$sdk"
+export RestoreLockedMode=true
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 command -v clang >/dev/null || { echo 'xurutil Native AOT publishing requires clang and zlib development headers; see docs/development/build.md.' >&2; exit 1; }
 python3 - <<'PY'

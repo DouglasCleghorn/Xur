@@ -1,0 +1,66 @@
+name: Refresh NuGet lockfiles
+on:
+  schedule:
+    - cron: '17 11 * * 3'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nuget-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Refresh, audit and verify all NuGet lockfiles
+        run: python3 -B eng/nuget-locks.py --refresh
+      - id: diff
+        run: |
+          git diff --output="$RUNNER_TEMP/nuget.patch" -- ':(glob)**/packages.lock.json'
+          if [[ -s "$RUNNER_TEMP/nuget.patch" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Exercise the refreshed dependencies in locked mode
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          for project in Xur.Unit.Tests Xur.Util.Tests Xur.Robot.Tests Xur.Robot.Backup.Tests; do
+            dotnet run --project "tests/$project" -c Release
+          done
+      - uses: actions/upload-artifact@v7
+        if: steps.diff.outputs.changed == 'true'
+        with:
+          name: nuget-locks
+          path: ${{ runner.temp }}/nuget.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  propose:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Open or update the lockfile PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name nuget-locks --dir "$RUNNER_TEMP/nuget"
+          bash eng/propose-nuget-locks.sh "$RUNNER_TEMP/nuget/nuget.patch"

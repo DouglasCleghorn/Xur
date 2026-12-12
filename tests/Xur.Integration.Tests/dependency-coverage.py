@@ -42,10 +42,16 @@ with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
         assert any('image channel must match global.json' in e for e in module.check(root, config))
         write('containers/robot/Containerfile', f'FROM mcr.microsoft.com/dotnet/{image}:11.0-resolute AS build\n')
         assert not any('image channel must match global.json' in e for e in module.check(root, config))
-    write('.github/workflows/checks.yml', "  dotnet-version: '10.0.x'\n")
+    def sdk_step(inputs):
+        write('.github/workflows/checks.yml', yaml.safe_dump({'jobs': {'build': {'steps': [
+            {'uses': 'actions/setup-dotnet@v6', 'with': inputs}
+        ]}}}))
+        return any('setup-dotnet must use global.json' in e for e in module.check(root, config))
+    assert sdk_step({'dotnet-version': '11.0.x'})
+    assert sdk_step({'global-json-file': 'global.json', 'dotnet-version': '11.0.x'})
+    assert not sdk_step({'global-json-file': 'global.json'})
     write('Directory.Build.props', '<Project><TargetFramework>net10.0</TargetFramework></Project>')
     errors = module.check(root, config)
-    assert any('workflow SDK channel must match global.json' in e for e in errors)
     assert any('target framework must match global.json' in e for e in errors)
     # Neither a preview SDK nor a corrupt archive may replace a working SDK.
     import dotnet_sdk

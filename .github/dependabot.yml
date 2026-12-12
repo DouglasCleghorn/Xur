@@ -63,7 +63,7 @@ updates:
     patterns: ["*"]
     multi-ecosystem-group: weekly-dependencies
 
-  # global.json sets the stable channel. CI checks workflow and image alignment.
+  # Local builds and GitHub Actions read the stable SDK channel from global.json.
   - package-ecosystem: dotnet-sdk
     directory: /
     patterns: ["*"]

@@ -19,7 +19,7 @@ jobs:
     uses: ./.github/workflows/checks.yml
   build:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release'
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
@@ -34,7 +34,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '11.0.x'
+          global-json-file: global.json
       - id: identity
         shell: bash
         run: |

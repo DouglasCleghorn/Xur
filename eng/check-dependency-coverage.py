@@ -72,9 +72,13 @@ def check(root, config):
                         errors.append(f'{path.relative_to(root)}: local image {dependency} needs an unconditional Docker Dependabot ignore')
         elif path.parent.name == 'workflows' and path.suffix in ('.yml', '.yaml'):
             require('github-actions', root / 'workflow.yml')
-            for version in re.findall(r"^ +dotnet-version: ['\"]?([\d.x]+)", path.read_text(), re.M):
-                if channel and version != channel + '.x':
-                    errors.append(f'{path.name}: workflow SDK channel must match global.json')
+            workflow = yaml.safe_load(path.read_text())
+            for job in workflow.get('jobs', {}).values():
+                for step in job.get('steps', []):
+                    if step.get('uses', '').startswith('actions/setup-dotnet@'):
+                        inputs = step.get('with', {})
+                        if inputs.get('global-json-file') != 'global.json' or 'dotnet-version' in inputs:
+                            errors.append(f'{path.name}: setup-dotnet must use global.json as its only SDK selector')
     if (root / 'global.json').exists():
         require('dotnet-sdk', root / 'global.json')
     manual = (root / 'docs/development/dependencies.md').read_text()

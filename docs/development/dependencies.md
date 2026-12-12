@@ -16,7 +16,7 @@ source/package pins and matching local tags require the manual review below.
 | Dependencies | Authoritative files | Dependabot ecosystem |
 | --- | --- | --- |
 | NuGet packages | Project files and `packages.lock.json` in all configured project directories | `nuget` |
-| .NET SDK | `global.json` selects the stable channel. Source checks compare project targets, workflow selectors and container tags. | `dotnet-sdk` |
+| .NET SDK | Build scripts and GitHub Actions read the stable channel from `global.json`. Source checks enforce that selector and check project targets and container tags. | `dotnet-sdk` |
 | GitHub Actions | `.github/workflows/*.yml` | `github-actions` |
 | llama.cpp and audio.cpp variants, vLLM and Omni | `catalog/engines/Containerfile`, embedded by `EngineImages`; rolling channels refresh on start, with a pinned Omni ROCm release | `docker` |
 | Intel Omni layer | `catalog/engines/omni-xpu.Containerfile`, embedded by the agent; builds on the mirrored, matching vLLM XPU release | `docker` for the base; manual source/package pins |
@@ -67,6 +67,41 @@ backs off for a minute after startup failures. It waits for manual transitions,
 pauses during application maintenance, and respects intentional unloads. Saved
 profiles alone do not grant automatic startup. Generic prepared containers retain
 their selected image and restart policy.
+
+## NuGet updates and reproducible restores
+
+Dependabot proposes updates to package references on Mondays. Its security
+updates run independently. On Wednesdays at 11:17 UTC, **Refresh NuGet
+lockfiles** reevaluates floating versions and SDK dependencies on the default
+branch. You can also run the workflow manually on that branch after SDK
+servicing updates. Ordinary restores reuse the committed versions and hashes.
+
+The workflow verifies every lock with a second, locked restore. If the graph
+changed, it runs the unit, utility, robot and backup suites before a separate
+job opens or updates one PR from `automation/nuget-locks`. Only existing
+`packages.lock.json` files can change. A run with no changes creates no PR.
+The workflow never approves or merges changes. GitHub may require a writer to
+[approve the PR workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+for PRs created with the repository token.
+
+CI audits direct and transitive dependencies. High and critical advisories
+(`NU1903` and `NU1904`) and unavailable audit data (`NU1900` and `NU1905`)
+fail CI. Fix a vulnerable dependency in the manifest or update the dependency
+that brings it in, then regenerate and review the affected locks in the same PR.
+Self-contained applications receive runtime fixes when rebuilt and distributed.
+
+Run the same lock checks from the repository root. The second command also
+updates the lockfiles, so use it only when preparing a dependency change.
+
+```sh
+export XUR_DOTNET="$(python3 eng/dotnet_sdk.py)"
+python3 -B eng/nuget-locks.py
+python3 -B eng/nuget-locks.py --refresh
+```
+
+The standalone T3 MCP tool retains its own update process. The file-based
+USB updater declares package references in its source. Neither uses a
+committed NuGet lockfile.
 
 ## Manual checks
 

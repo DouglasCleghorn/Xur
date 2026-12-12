@@ -117,6 +117,10 @@ stable SDK channel. The build scripts honor `XUR_DOTNET` or resolve the latest
 SDK in that channel from Microsoft, verify its SHA-512 digest and keep each
 version under `$XUR_BUILD_ROOT/sdks/` (default `~/.local/share/xur-build/sdks/`).
 Set `XUR_DOTNET` to an installed SDK executable to reuse it offline.
+CI and application publishing enforce the committed NuGet locks, including
+the Linux x64 targets for self-contained builds. See the
+[dependency guide](dependencies.md#nuget-updates-and-reproducible-restores)
+to refresh them after a package or SDK change.
 
 For a focused check of the direct HTTPS endpoint on Linux x64, run the following
 from the repository root. The manager loads MsQuic from its own directory.

@@ -6,12 +6,16 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '11.0.x'
+          global-json-file: global.json
+      - name: Audit and verify committed NuGet locks
+        run: |
+          python3 -B eng/nuget-locks.py
+          python3 -B tests/Xur.Integration.Tests/nuget-locks.py
       - name: Native AOT prerequisites
         timeout-minutes: 10
         run: |
@@ -72,12 +76,12 @@ jobs:
           XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/station-identity-ui.cjs
           XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures XUR_BROWSER_TOUCH=1 node tests/Xur.Integration.Tests/station-identity-ui.cjs
   installer-usb:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '11.0.x'
+          global-json-file: global.json
       - name: Install FAT32 fixture tools
         run: |
           sudo apt-get update
