@@ -2,27 +2,32 @@
  const page=document.querySelector('#t3-code-page');if(!page)return;
  const find=id=>document.getElementById('t3-'+id),error=find('error'),message=find('message'),pair=find('pair');
  const csrf=page.querySelector('[name=__RequestVerificationToken]').value;
- let expires=0,running=false,pairing=false,changing=false,enabled=false,serviceError=false,statusSequence=0,runtimeBusy=false,runtimeLoaded=false,runtimeDirty=false,runtimeSequence=0;
+ let expiryTimer,running=false,pairing=false,changing=false,enabled=false,serviceError=false,statusSequence=0,runtimeBusy=false,runtimeLoaded=false,runtimeDirty=false,runtimeSequence=0;
  const toggle=find('enabled'),retry=find('retry');
  async function api(path,body){
   const response=await (window.xurFetch??window.fetch)('/api/t3-code/'+path,body?{method:'POST',headers:{'Content-Type':'application/json','RequestVerificationToken':csrf},body:JSON.stringify(body)}:{});
   const data=await response.json();if(!response.ok)throw Error(data.error||'T3 Code is unavailable. Retry after checking the workload.');return data;
  }
- function clearPair(){expires=0;find('pairing').hidden=true;find('link').value='';find('qr').replaceChildren();}
+ function clearPair(){clearTimeout(expiryTimer);find('pairing').hidden=true;find('link').value='';find('qr').replaceChildren();}
  function fail(e){serviceError=false;error.textContent=e.message;error.hidden=false;}
- async function status(){
+ async function status(snapshot){
   const sequence=++statusSequence;
   try{
-   await loadRuntime();
-   const data=await api('status');if(sequence!==statusSequence)return;running=data.state==='Running';find('status').textContent=data.state;
+   if(snapshot===undefined)await loadRuntime();
+   const data=snapshot===undefined?await api('status'):snapshot;if(!data)throw Error('T3 status unavailable.');if(sequence!==statusSequence)return;running=data.state==='Running';find('status').textContent=data.state;
    enabled=data.enabled;
    if(!changing){toggle.checked=enabled;toggle.disabled=!data.installed||!data.workloadId;}
    retry.hidden=data.state!=='Failed';
    find('stopped').textContent=data.state==='Failed'?'T3 Code needs attention.':enabled?'T3 Code is starting.':'T3 Code is disabled.';
    if(data.error){error.textContent=data.error;error.hidden=false;serviceError=true;}else if(serviceError){error.hidden=true;serviceError=false;}
    find('running').hidden=!running;find('stopped').hidden=running;pair.disabled=!running||pairing;
-   if(!running&&!runtimeBusy)clearPair();
-  }catch(e){toggle.disabled=true;running=false;pair.disabled=true;find('status').textContent='Status unavailable';find('running').hidden=true;if(!runtimeBusy)clearPair();fail(e);}
+   // The stopped frame may beat the runtime-switch frame in a second tab.
+   // Confirm the runtime only when there is a live pairing link to lose.
+   if(!running&&!runtimeBusy&&find('link').value){
+    if(snapshot!==undefined&&!await loadRuntime())return;
+    if(sequence===statusSequence&&!runtimeBusy)clearPair();
+   }
+  }catch(e){if(sequence!==statusSequence)return;toggle.disabled=true;running=false;pair.disabled=true;find('status').textContent='Status unavailable';find('running').hidden=true;fail(e);serviceError=true;}
  }
  async function setEnabled(value){
   changing=true;statusSequence++;toggle.disabled=true;retry.disabled=true;error.hidden=true;
@@ -44,10 +49,10 @@
   runtimeError.textContent=data.error??'';runtimeError.hidden=!data.error;
   if(storageLoaded)storageSave.disabled=runtimeBusy;
  }
- async function loadRuntime(){
+ async function loadRuntime(snapshot){
   const sequence=++runtimeSequence;
-  try{const data=await api('runtime');if(sequence===runtimeSequence)renderRuntime(data);}
-  catch(e){runtimeError.textContent=e.message;runtimeError.hidden=false;}
+  try{const data=snapshot===undefined?await api('runtime'):snapshot;if(!data)throw Error('Runtime status unavailable.');if(sequence!==runtimeSequence)return false;renderRuntime(data);return true;}
+  catch(e){if(sequence===runtimeSequence){runtimeError.textContent=e.message;runtimeError.hidden=false;}return false;}
  }
  runtimeMode.addEventListener('change',()=>{runtimeDirty=true;runtimeSave.disabled=runtimeBusy||runtimeMode.value===savedRuntime;});
  find('runtime-form').addEventListener('submit',async event=>{
@@ -83,7 +88,10 @@
   pairing=true;pair.disabled=true;error.hidden=true;message.textContent='';clearPair();
   try{
    const data=await api('pair',{});if(!running)return;
-   expires=Date.parse(data.expiresAt);find('link').value=data.url;
+   const expires=Date.parse(data.expiresAt);find('link').value=data.url;
+   expiryTimer=setTimeout(()=>{
+    clearPair();message.textContent='Pairing link expired. Create a new one to connect another device.';
+   },Math.max(0,expires-Date.now()));
    // The QR is generated locally by Xur's QRCoder library, never a remote service.
    find('qr').innerHTML=data.qr;find('expiry').textContent='One use · Expires at '+new Date(expires).toLocaleTimeString();find('pairing').hidden=false;
   }catch(e){fail(e);}finally{pairing=false;pair.disabled=!running;}
@@ -97,7 +105,9 @@
   try{const data=await api('mcp/connect',{});result.textContent=data.message;}
   catch(e){result.textContent=e.message;}finally{button.disabled=false;}
  });
- status();setInterval(()=>{if(!document.hidden)status();},5000);
- setInterval(()=>{if(expires && Date.now()>=expires){clearPair();message.textContent='Pairing link expired. Create a new one to connect another device.';}},1000);
+ if(window.xurLive){
+  window.xurLive.watch('t3-runtime',loadRuntime);
+  window.xurLive.watch('t3',status);
+ }else status();
  window.addEventListener('pagehide',clearPair);
 })();

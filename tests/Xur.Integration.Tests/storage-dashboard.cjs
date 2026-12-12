@@ -12,6 +12,16 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   page.setDefaultTimeout(5000);
   let fail=false,visits=0,coldScan=false,canMove=true;
   let storageFixture='storage';
+  const inventory=()=>({scanning:false,
+    filesystems:['/dev/nvme0n1p2','/dev/nvme2n1p1','/dev/sdb1','/dev/sdc1','/dev/mapper/data'].map(source=>({source,bytes:2**40})),
+    inventory:{canMove,items:[{id:'1'.repeat(64),name:'Qwen/Qwen4-32B',paths:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B'],folders:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B']},{id:'2'.repeat(64),paths:['/data/training/Studio training set']}]}
+   });
+  await page.addInitScript(()=>{
+   if(location.pathname==='/files')window.xurLive={localTime(){},watch(topic,receive){
+    if(topic==='storage')window.finishScan=receive;
+    return ()=>{delete window.finishScan;};
+   }};
+  });
   await page.route('https://storage.test/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
    if(req.method()==='POST')assert.equal(req.headers().requestverificationtoken,'fixture-only');
@@ -33,10 +43,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
     coldScan=false;
     return route.fulfill({json:{scanning:true,filesystems:[],inventory:null}});
    }
-   if(path==='/api/storage/usage')return route.fulfill({json:{scanning:false,
-    filesystems:['/dev/nvme0n1p2','/dev/nvme2n1p1','/dev/sdb1','/dev/sdc1','/dev/mapper/data'].map(source=>({source,bytes:2**40})),
-    inventory:{canMove,items:[{id:'1'.repeat(64),name:'Qwen/Qwen4-32B',paths:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B'],folders:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B']},{id:'2'.repeat(64),paths:['/data/training/Studio training set']}]}
-   }});
+   if(path==='/api/storage/usage')return route.fulfill({json:inventory()});
    if(path==='/api/files/roots')return route.fulfill({json:[]});
    if(path==='/api/storage/mounts')return route.fulfill({json:[
     ['system','/var','/dev/nvme0n1p2',500,24],['projects','/projects','/dev/nvme2n1p1',1024,128],
@@ -320,6 +327,10 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    await page.locator('#usage-list').getByText('25 GiB',{exact:true}).waitFor();
    assert(await page.locator('#usage-list').getByText('Studio training set',{exact:true}).isVisible());
    const changeDrive=page.getByRole('link',{name:'Change drive for Studio training set'});
+   if(width===320){
+    await page.waitForFunction(()=>window.finishScan!==undefined);
+    await page.evaluate(data=>window.finishScan(data),inventory());
+   }
    await changeDrive.waitFor({timeout:10000});
    assert.equal(await page.locator('#usage-list .file-transfer').count(),1);
    assert(await changeDrive.evaluate(e=>e.getBoundingClientRect().right<=e.closest('.ag-cell').getBoundingClientRect().right),'Drive link fits at '+width);

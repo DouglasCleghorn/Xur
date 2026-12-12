@@ -170,29 +170,23 @@
    notice.querySelector('[data-copy-path]')?.remove();
    status(result.stage,result.message,true);
    notice.scrollIntoView({block:'nearest'});
-   poll(result.id);
+   follow(result.id);
   }catch(e){
    panel.dataset.moving='false';
    error(e.message);
    picker.disabled=request.group!=='items';
   }finally{find('move-cancel').disabled=false;}
  });
- async function poll(id){
-  try{
-   if(id){
-    const result=await api('moves');
-    if(result?.id!==id){location.reload();return;}
-    status(result.stage,result.message,result.busy);
-    if(!result.busy){location.reload();return;}
-   }else{
-    const storage=await api('locations');
-    if(!storage.busy){location.reload();return;}
-    status(storage.job?.stage,storage.job?.message||'Preparing storage…',true);
-   }
-  }catch(e){
-   status('Unknown',e.message+' Reconnecting…',true);
+ function follow(id){
+  const topic=id?'moves':'locations';
+  function receive(data,failed){
+   if(failed){status('Unknown','Storage status unavailable. Reconnecting…',true);return;}
+   if(!data||!data.busy||(id&&data.id!==id)){location.reload();return;}
+   const job=id?data:data.job;
+   status(job?.stage,job?.message||'Preparing storage…',true);
   }
-  setTimeout(()=>poll(id),2000);
+  if(window.xurLive)window.xurLive.watch(topic,receive);
+  else api(topic).then(receive).catch(()=>receive(null,true));
  }
  if(tools){
   // Carry only opaque IDs across full-page tool tabs. Never restore a destination or approval.
@@ -242,5 +236,5 @@
   form.addEventListener('submit',event=>{event.preventDefault();open([],form);});
  }
  update();
- if(moving())poll(panel.dataset.operation);
+ if(moving())follow(panel.dataset.operation);
 })();

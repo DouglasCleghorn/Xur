@@ -10,6 +10,7 @@ public static class StationFiles
     record Root(string User,string Home,bool ReadOnly,string Scope);
     public static void Map(WebApplication app,bool installer)
     {
+        app.MapGet("/files/size-revision",()=>installer?Results.Conflict():Results.Json(Sizes.Revision));
         app.MapGet("/files/roots",()=>installer?Results.Conflict():Results.Json(StationAccounts.Read(includeTemporary:true)));
         foreach(var storage in new[]{false,true})
         {

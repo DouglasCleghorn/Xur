@@ -1,6 +1,6 @@
 (()=>{
  const range=document.querySelector('#gpu-history-range'),updated=document.querySelector('#gpu-updated'),error=document.querySelector('#gpu-error');if(!updated)return;
- let current=null,timer,request=0;
+ let current=null,unsubscribe;
  const units={utilization:'%',memoryUsedMiB:' GiB',memoryTotalMiB:' GiB',memoryFreeMiB:' GiB',powerWatts:' W',powerLimitWatts:' W',temperatureC:' °C',fanPercent:'%',fanRpm:' RPM',graphicsClockMHz:' MHz',memoryClockMHz:' MHz'};
  function format(value,key){if(value==null)return 'Not reported';if(key==='performanceState')return value;return (key.startsWith('memory')&&key.endsWith('MiB')?(value/1024).toFixed(1):Number(value.toFixed(1)).toString())+(units[key]??'');}
  function draw(figure,telemetry){
@@ -43,6 +43,13 @@
    if(!t.processes.length){const p=document.createElement('p');p.className='secondary-text';p.textContent='No device processes observed';processes.append(p);}
   }
  }
- async function refresh(){const version=++request;clearTimeout(timer);try{const url='/api/gpus?minutes='+range.value;const data=window.xurTelemetry?await window.xurTelemetry(url):await (await (window.xurFetch ?? window.fetch)(url)).json();if(version!==request)return;current=data;render(data);}catch(e){if(version===request){error.hidden=false;error.textContent=e.message;}}finally{if(version===request&&!document.hidden)timer=setTimeout(refresh,15000);}}
- range.addEventListener('change',refresh);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refresh();else{++request;clearTimeout(timer);}});refresh();
+ function subscribe(){
+  unsubscribe?.();
+  const path='/api/gpus?minutes='+range.value;
+  unsubscribe=window.xurLive?.watch('gpu:'+range.value,(data,failed,delta)=>{
+   if(failed){error.hidden=false;error.textContent='Could not refresh GPU monitoring.';return;}
+   current=window.xurMergeTelemetry(path,data,delta);render(current);
+  });
+ }
+ range.addEventListener('change',subscribe);subscribe();
 })();

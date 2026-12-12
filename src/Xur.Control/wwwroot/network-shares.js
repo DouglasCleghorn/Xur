@@ -68,5 +68,5 @@
   else act('/connections/action',body,body.action!=='test');
  });
  for(const button of panel.querySelectorAll('[data-remove-share]'))button.addEventListener('click',()=>remove(button,'/hosted/remove',{id:button.dataset.removeShare,action:'remove'}));
- if(panel.dataset.busy==='true')setTimeout(()=>location.reload(),5000);
+ if(panel.dataset.busy==='true')window.xurLive?.watch('shares',data=>{if(data&&!data.busy)location.reload();});
 })();

@@ -24,16 +24,16 @@
    const environment={};for(const line of form.elements.environment.value.split('\n').filter(l=>l.trim())){const at=line.indexOf('=');if(at<1)throw Error('Environment needs NAME=value on each line.');environment[line.slice(0,at).trim()]=line.slice(at+1);}
    const files=[];for(const file of form.elements.files.files)files.push({name:file.name,content:await file.text()});
    const body={name:form.elements.name.value, image:form.elements.source.value==='image'?form.elements.image.value:null,dockerfile:form.elements.source.value==='build'?form.elements.dockerfile.value:null,files:form.elements.source.value==='build'?files:[],vendor:form.elements.vendor.value,gpuCount:form.elements.vendor.value==='CPU'?0:Number(form.elements.gpuCount.value),port:Number(form.elements.port.value),healthPath:form.elements.healthPath.value,command,environment,volumes:[...volumeRows.children].map(row=>({volume:row.querySelector('.volume-choice').value||null,name:row.querySelector('.volume-name').value,destination:row.querySelector('.volume-destination').value}))};
-   await api('container-jobs',body);jobs.parentElement.open=true;await poll();jobs.scrollIntoView({block:'nearest'});
+   await api('container-jobs',body);jobs.parentElement.open=true;if(!window.xurLive)await showJobs();jobs.scrollIntoView({block:'nearest'});
   }catch(e){error.textContent=e.message;error.hidden=false;submit.disabled=false;}
  });
- async function poll(){
+ async function showJobs(snapshot){
   try{
-   const list=await api('container-jobs');submit.disabled=list.some(j=>['Preparing','Building','Pulling'].includes(j.stage));
+   const list=snapshot===undefined?await api('container-jobs'):snapshot;if(!list)throw Error('Container status unavailable.');submit.disabled=list.some(j=>['Preparing','Building','Pulling'].includes(j.stage));
    if(loaded && list.some(j=>j.stage==='Ready'&&!observedReady.has(j.id))){location.reload();return;}
    observedReady=new Set(list.filter(j=>j.stage==='Ready').map(j=>j.id));loaded=true;jobs.replaceChildren();
    for(const job of list){const article=e('article');article.className='panel container-job';article.append(e('h3',job.stage));const details=e('details');details.open=!['Ready'].includes(job.stage);details.append(e('summary','Logs'),e('pre',job.log));article.append(details);if(job.stage==='Ready'){const link=e('a','Select in a profile');link.href='/profiles';article.append(link);}jobs.append(article);}
   }catch(e){error.textContent=e.message;error.hidden=false;}
  }
- poll();setInterval(()=>{if(!document.hidden)poll();},5000);
+ if(window.xurLive)window.xurLive.watch('jobs',showJobs);else showJobs();
 })();

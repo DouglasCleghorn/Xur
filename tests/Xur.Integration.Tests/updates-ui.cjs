@@ -28,13 +28,14 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
    const file=url.pathname==='/setup.css'?'src/Xur.Control/wwwroot/setup.css':(url.pathname.startsWith('/fonts/')||url.pathname.startsWith('/icons/'))?'src/Xur.Control/wwwroot'+url.pathname:path.join(out,'updates.html');
    return route.fulfill({body:fs.readFileSync(file),contentType:url.pathname.endsWith('.css')?'text/css':url.pathname.endsWith('.ttf')?'font/ttf':url.pathname.endsWith('.svg')?'image/svg+xml':'text/html'});
   });
+  await page.addInitScript({path:'src/Xur.Control/wwwroot/live.js'});
   await page.clock.install();
   await page.goto('http://updates.test/');
   assert.equal(queries.length,0,'The first notice comes from static Razor rendering');
-  const status=page.waitForResponse(r=>r.url().endsWith('/api/page-state/updates'));
-  const unchanged=page.waitForResponse(r=>r.url().endsWith('/updates/notice?shown=123'));
-  await page.clock.fastForward(5500);await Promise.all([status,unchanged]);
-  assert.equal(progress.length,1);
+  await page.evaluate(()=>window.xurLive.push('updates',{current:'current',busy:false,osBusy:false}));
+  await page.clock.fastForward(31000);
+  assert.deepEqual(progress,[],'The page receives progress over the circuit');
+  assert.deepEqual(queries,[],'The notice has no browser refresh loop');
   assert.deepEqual(full,[],'Progress must not fetch complete update payloads');
   assert.equal(await page.locator('.tool-update-row').count(),21);
   assert.equal(await page.locator('.tool-update-row form, .tool-update-row button, .tool-update-row a').count(),0);

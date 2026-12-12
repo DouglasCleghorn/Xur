@@ -4,7 +4,8 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const assert=require('assert/strict');
 (async()=>{
  const evidence=path.resolve('.build/evidence');fs.mkdirSync(evidence,{recursive:true});
- const root=fs.mkdtempSync(path.join(evidence,'https-'));
+ // Keep the switcher socket below the Unix path length limit in worktrees.
+ const root=fs.mkdtempSync(path.resolve('.build/h-'));
  fs.mkdirSync(path.join(root,"bin"));fs.writeFileSync(path.join(root,"bin/tailscale"),"#!/bin/sh\necho '{\"BackendState\":\"NeedsLogin\"}'\n",{mode:0o700});
  let process,browser,agent;const tls='https://127.0.0.1:19063',plain='http://127.0.0.1:18700';
  const local=(socket,url,headers={})=>new Promise((resolve,reject)=>{http.get({socketPath:path.join(root,socket),path:url,headers},r=>{let body='';r.on('data',x=>body+=x);r.on('end',()=>resolve({status:r.statusCode,body,headers:r.headers}));}).on('error',reject);});
@@ -13,12 +14,49 @@ const assert=require('assert/strict');
   for(let n=0;n<100;n++){try{if((await request.get(tls+'/health')).ok())return;}catch{}await new Promise(r=>setTimeout(r,100));}
   throw Error('HTTPS host did not start');
  };
- const stop=async()=>{if(process&&process.exitCode===null){const ended=new Promise(r=>process.once('exit',r));global.process.kill(-process.pid,'SIGTERM');await ended;}process=null;};
+ const stop=async(signal='SIGTERM')=>{if(process&&process.exitCode===null){const ended=new Promise(r=>process.once('exit',r));global.process.kill(-process.pid,signal);await ended;}process=null;};
  try{
   browser=await chromium.launch({headless:true});const context=await browser.newContext({ignoreHTTPSErrors:true});const request=context.request;
   const logBody='Synthetic workload log line without credentials.\n'.repeat(6000);
   const wifiRequests=[];
+  let windowNotice=null,noticeReads=0,networkRead=0,networkOutage=true;
+  const setupReads=[];
+  const library={capturedAt:null,scanning:true,avatarsPending:true,searched:[],warnings:[],
+   models:[{name:'Fixture',path:'/models/fixture.gguf',format:'GGUF',files:1,bytes:42,source:'Test'}]};
   agent=http.createServer(async(req,res)=>{
+   if(req.url==='/models'){
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify(library));
+   }
+   if(req.url==='/models/avatars/fixture'){
+    res.setHeader('Content-Type','image/png');
+    return res.end(fs.readFileSync('src/Xur.Control/wwwroot/icons/xur-icon-32.png'));
+   }
+   if(req.url.startsWith('/network-usage?minutes=')){
+    // Hold the outage across the Agent client's transient GET retries.
+    if(networkRead===2&&networkOutage){res.statusCode=503;return res.end('{}');}
+    const tick=++networkRead;
+    const history=Array.from({length:tick},(_,i)=>({at:new Date(1700000000000+i*1000).toISOString(),receivedBytes:i,sentBytes:i}));
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({capturedAt:history.at(-1).at,adapters:[{name:'test',state:'up',reading:history.at(-1),history}]}));
+   }
+   if(req.url==='/t3-code/setup'){
+    let body='';for await(const chunk of req)body+=chunk;
+    const {action,provider,flowId}=JSON.parse(body);
+    setupReads.push({action,provider,flowId});
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({state:'Waiting',message:'Test',flowId,deviceCode:'code-'+flowId}));
+   }
+   if(req.url==='/updates'&&req.method==='POST'){
+    let body='';for await(const chunk of req)body+=chunk;
+    const action=JSON.parse(body);
+    assert.equal(action.action,'skip');assert.equal(action.windowId,windowNotice.id);
+    windowNotice=null;res.statusCode=202;return res.end('{}');
+   }
+   if(req.url==='/updates/window'){
+    noticeReads++;res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({ready:true,window:windowNotice}));
+   }
    if(req.url==='/logs'){res.setHeader('Content-Type','text/plain');return res.end(logBody);}
    if(req.url.startsWith('/network/wifi')){
     let body='';for await(const chunk of req)body+=chunk;
@@ -81,8 +119,141 @@ const assert=require('assert/strict');
   assert.equal((await staleSetup.request.get(tls+'/setup-account/logs',{maxRedirects:0})).status(),302);await staleSetup.close();
 
   assert.equal((await request.post(tls+'/api/bootstrap',{data:{token:code}})).status(),401);
+  // Two independent manager circuits share a single Agent sampler. No browser
+  // status fetches, even when an update arrives after the initial render.
+  assert.equal((await request.post(tls+'/_blazor/negotiate?negotiateVersion=1')).status(),400);
+  assert.equal((await request.post(tls+'/_blazor/negotiate?negotiateVersion=1',{headers:{Origin:'https://evil.example'}})).status(),403);
+  const disconnect=tls+'/_blazor/disconnect';
+  assert.equal((await request.post(disconnect,{form:{circuitId:'invalid'}})).status(),400);
+  assert.equal((await request.post(disconnect,{headers:{Origin:'https://evil.example'},form:{circuitId:'invalid'}})).status(),403);
+  const tabs=[signup,await context.newPage()],reads=[],sockets=[];
+  await signup.addInitScript(()=>{
+   window.WebSocket=class extends WebSocket {
+    constructor(...args){super(...args);window.managerSocket=this;}
+   };
+  });
+  for(const tab of tabs){
+   tab.on('request',req=>{if(/\/(updates\/notice|api\/monitoring\/http|api\/page-state)/.test(req.url()))reads.push(req.url());});
+   tab.on('websocket',ws=>sockets.push(new URL(ws.url()).pathname));
+   await tab.goto(tls+'/monitoring/http');
+   await tab.locator('#http-error').waitFor({state:'visible'}); // No metrics service in this fixture.
+   await tab.evaluate(()=>{window.noticeRegion=document.getElementById('update-window-notice');});
+  }
+  assert.deepEqual(sockets, ['/_blazor','/_blazor']);
+  const before=noticeReads;
+  windowNotice={id:'later',scheduledAt:1800000000,startsAt:1800000600,version:'test-live',state:'Waiting'};
+  await Promise.all(tabs.map(tab=>tab.getByText(/OS update test-live/).waitFor({timeout:12000})));
+  assert.equal(noticeReads-before,1,'Both visible tabs receive the same read');
+  for(const tab of tabs)assert(await tab.evaluate(()=>window.noticeRegion===document.getElementById('update-window-notice')));
+  assert.deepEqual(reads,[]);
+  // A dropped connection must resubscribe without losing unsaved page input.
+  await signup.locator('#http-filter').fill('unsaved');
+  await signup.evaluate(()=>window.managerSocket.close(4001,'test connection loss'));
+  await signup.waitForFunction(()=>window.managerSocket.readyState===WebSocket.OPEN);
+  await tabs[1].getByRole('button',{name:'Skip this window'}).click();
+  await signup.locator('#update-window-notice').waitFor({state:'hidden',timeout:4000});
+  assert.equal(await signup.locator('#http-filter').inputValue(),'unsaved');
+  assert.equal(sockets.length,3);
+  const leaving=await context.newPage();
+  await leaving.goto(tls+'/monitoring/http');
+  await leaving.locator('#http-error').waitFor({state:'visible'});
+  const receipt=leaving.waitForResponse(disconnect);
+  await leaving.evaluate(()=>Blazor.disconnect());
+  assert((await receipt).ok(),'The framework must be able to dispose a circuit on navigation');
+  await leaving.close();
+  // Both consumers share the models feed. Only the scan finishing reloads the page.
+  const models=await context.newPage();
+  let loads=0;
+  models.on('domcontentloaded',()=>loads++);
+  await models.goto(tls+'/models');
+  await models.getByText('Searching model folders…').waitFor();
+  library.models[0].avatarPublisher='fixture';
+  library.avatarsPending=false;
+  await models.locator('.model-icon img').waitFor({timeout:8000});
+  assert.equal(loads,1,'Publisher changes must not reload the model library');
+  const scanFinished=models.waitForEvent('domcontentloaded',{timeout:8000});
+  library.scanning=false;
+  await scanFinished;
+  await models.getByText('Searching model folders…').waitFor({state:'hidden',timeout:8000});
+  await models.locator('.model-icon img').waitFor({timeout:8000});
+  assert.equal(loads,2,'The completed scan must refresh the model list exactly once');
+  await models.close();
+  // Live telemetry sends deltas, then resets its cursor after an outage or range change.
+  await signup.evaluate(()=>{
+   window.historyFrames=[];
+   window.recordHistory=(data,failed,delta)=>historyFrames.push(failed?'outage':[delta,data.adapters[0].history.length]);
+   window.stopHistory=xurLive.watch('network:15',recordHistory);
+  });
+  // Each circuit may follow one existing private setup ID per supported provider.
+  for(const [index,tab] of tabs.entries()){
+   const flowId=String(index+1).repeat(32);
+   await tab.evaluate(flow=>{
+    window.setupCodes=[];
+    const record=data=>setupCodes.push(data?.deviceCode);
+    window.stopSetup=xurLive.watch('setup:codex:'+flow,record);
+    xurLive.watch('setup:gh:invalid',record);
+    xurLive.watch('setup:unsupported:'+flow,record);
+   },flowId);
+   await tab.waitForFunction(()=>window.setupCodes.length>0);
+   assert.deepEqual(await tab.evaluate(()=>setupCodes),['code-'+flowId]);
+   await tab.evaluate(()=>stopSetup());
+  }
+  assert.deepEqual(setupReads,['1','2'].map(d=>({action:'status',provider:'codex',flowId:d.repeat(32)})));
+  await signup.waitForFunction(()=>historyFrames.includes('outage'),null,{timeout:20000});
+  networkOutage=false;
+  await signup.waitForFunction(()=>historyFrames.length>=4);
+  assert.deepEqual(await signup.evaluate(()=>historyFrames.slice(0,4)),[[false,1],[true,1],'outage',[false,3]]);
+  await signup.evaluate(()=>{stopHistory();window.stopHistory=xurLive.watch('network:60',recordHistory);});
+  await signup.waitForFunction(()=>historyFrames.length>=5);
+  assert.deepEqual(await signup.evaluate(()=>historyFrames[4]),[false,4]);
+  await signup.evaluate(()=>stopHistory());
+  // A graceful restart pauses the circuit and resumes in the existing document.
+  await signup.locator('#http-filter').blur();
+  const cleanTab=tabs[1];
+  await cleanTab.locator('#http-filter').fill('restart edit');
+  await cleanTab.evaluate(()=>document.getElementById('components-reconnect-modal').addEventListener('components-reconnect-state-changed',e=>{
+   if(e.detail.state==='paused')window.paused=true;
+  }));
+  await stop();
+  assert(await cleanTab.evaluate(()=>window.paused),'Manager must request pause before exiting');
+  windowNotice={id:'resumed',scheduledAt:1800000000,startsAt:1800000600,version:'after-restart',state:'Waiting'};
+  await start(request);
+  await cleanTab.getByText(/OS update after-restart/).waitFor({timeout:15000});
+  await signup.getByText(/OS update after-restart/).waitFor({timeout:15000});
+  assert(await cleanTab.evaluate(()=>window.paused),'Resume keeps the document alive');
+  assert.equal(await cleanTab.locator('#http-filter').inputValue(),'restart edit');
+  await cleanTab.locator('#http-filter').blur();
+  windowNotice=null;
+  // A hard stop cannot checkpoint. Both tabs must then load a fresh circuit.
+  const reloaded=tabs.map(tab=>tab.waitForEvent('domcontentloaded',{timeout:20000}));
+  await stop('SIGKILL');await start(request);
+  await Promise.all(reloaded);
+  for(const tab of tabs)await tab.locator('#http-error').waitFor({state:'visible'});
+  const independent=await browser.newContext({ignoreHTTPSErrors:true});
+  const negotiation=tls+'/_blazor/negotiate?negotiateVersion=1';
+  assert.equal((await independent.request.post(negotiation)).status(),401);
+  assert.equal((await independent.request.get(tls+'/_blazor',{maxRedirects:0})).status(),401);
+  const credentials={username:'owner@example.test',password};
+  const bearer=await (await independent.request.post(tls+'/api/auth/login',{data:credentials})).json();
+  assert(bearer.accessToken);
+  const authHeaders={Authorization:'Bearer '+bearer.accessToken};
+  assert.equal((await independent.request.post(negotiation,{headers:authHeaders})).status(),403);
+  assert.equal((await independent.request.get(tls+'/_blazor',{headers:authHeaders})).status(),403);
+  const other=await independent.newPage();
+  await other.goto(tls+'/login');
+  const token=await other.locator('meta[name=xur-csrf]').getAttribute('content');
+  assert((await independent.request.post(tls+'/auth/login',{form:credentials,headers:{RequestVerificationToken:token,Accept:'application/json'}})).ok());
+  await other.goto(tls+'/monitoring/http');
+  await other.locator('#http-error').waitFor({state:'visible'});
   const logoutToken=await signup.locator('meta[name=xur-csrf]').getAttribute('content');
-  await request.post(tls+'/auth/logout',{headers:{RequestVerificationToken:logoutToken}});await signup.close();
+  await signup.evaluate(()=>window.managerSocket.close(4001,'sign-out while disconnected'));
+  await signup.locator('#components-reconnect-modal').waitFor({state:'visible'});
+  await request.post(tls+'/auth/logout',{headers:{RequestVerificationToken:logoutToken}});
+  for(const tab of tabs){await tab.waitForURL(tls+'/login',{timeout:10000});await tab.close();}
+  windowNotice={id:'other',scheduledAt:1800000000,startsAt:1800000600,version:'other-session',state:'Waiting'};
+  await other.getByText(/OS update other-session/).waitFor({timeout:12000});
+  await independent.close();
+  windowNotice=null;
   let passwordSaves=0;
   const page=await context.newPage();
   await page.exposeFunction('verifyPasswordSave',async credential=>{
@@ -197,6 +368,6 @@ const assert=require('assert/strict');
   assert.equal((await context.cookies()).find(c=>c.name==='xur.session').sameSite,'Lax');
   assert.equal(passwordSaves,explicitSave?1:0,'Returning through an external link never submits credentials again');
   await returnPage.close();
-  console.log(JSON.stringify({suite:'HttpsLogin',result:'Passed',httpRedirect:true,plaintextMutationsDenied:true,oldFormSurvivesRestart:true,secureCookies:true,staleFormRecovery:true,privateServeSocket:true,loginSurvivesRestart:true,externalLinkPersistence:true,legacyStrictCookieRecovery:true,cancelRedirect:true,validatedCompression:true,conditionalPolling:true,privateLargeResponseSpool:true,precompressedStaticAssets:true,crossOriginDenied:true}));
+  console.log(JSON.stringify({suite:'HttpsLogin',result:'Passed',httpRedirect:true,plaintextMutationsDenied:true,oldFormSurvivesRestart:true,secureCookies:true,staleFormRecovery:true,privateServeSocket:true,loginSurvivesRestart:true,externalLinkPersistence:true,legacyStrictCookieRecovery:true,cancelRedirect:true,validatedCompression:true,conditionalPolling:true,liveNotice:true,sharedAgentReads:true,circuitReconnect:true,circuitLogout:true,circuitRestart:true,circuitIsolation:true,liveDeltas:true,privateSetup:true,privateLargeResponseSpool:true,precompressedStaticAssets:true,crossOriginDenied:true}));
  }finally{await stop();agent?.closeAllConnections();if(agent)await new Promise(resolve=>agent.close(resolve));await browser?.close();fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e.message);process.exitCode=1;});

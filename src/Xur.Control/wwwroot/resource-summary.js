@@ -8,13 +8,18 @@
    for(const f of files){const line=el('div','','control-disk-fs'),label=el('span',f.mounts[0]||f.source),meter=document.createElement('meter');label.title=f.mounts.join(', ');meter.min=0;meter.max=f.bytes;meter.value=f.used;meter.setAttribute('aria-label','Used space on '+f.source);line.append(label,meter,el('span',size(f.used)+' / '+size(f.bytes)));row.append(line);}root.append(row);
   }if(!snapshot.disks.length)root.textContent=snapshot.scanning?'Reading storage devices…':'No storage devices detected';document.querySelector('#control-storage-status').textContent=snapshot.error||('Filesystem usage '+(snapshot.capturedAt?'as of '+new Date(snapshot.capturedAt).toLocaleTimeString():'is loading')+'. Shared filesystems can appear under more than one device.');
  }
- async function refreshStorage(){try{const r=await (window.xurFetch ?? window.fetch)('/api/storage/usage');if(!r.ok)throw Error();storageRows(await r.json());}catch{document.querySelector('#control-storage-status').textContent='Storage refresh unavailable. Last readings shown.';}}
- let timer;async function refresh(){clearTimeout(timer);await refreshStorage();try{
-  const [s,g]=await Promise.all([(window.xurFetch ?? window.fetch)('/api/system'),(window.xurFetch ?? window.fetch)('/api/gpus')]);if(!s.ok||!g.ok)throw Error('Usage unavailable. Last readings shown.');
-  const [system,gpus]=await Promise.all([s.json(),g.json()]);set('ram',system.memoryUsedBytes,system.memoryTotalBytes);
+ window.xurLive?.watch('storage',data=>{
+  if(data)storageRows(data);
+  else document.querySelector('#control-storage-status').textContent='Storage refresh unavailable. Last readings shown.';
+ });
+ window.xurLive?.watch('system',system=>{
+  if(system)set('ram',system.memoryUsedBytes,system.memoryTotalBytes);
+  else status.textContent='Memory usage unavailable. Last readings shown.';
+ });
+ window.xurLive?.watch('gpu-sample',sample=>{
+  if(!sample){status.textContent='GPU usage unavailable. Last readings shown.';return;}
   for(const row of document.querySelectorAll('[data-usage]'))if(!['storage','ram'].includes(row.dataset.usage))set(row.dataset.usage,null,null);
-  for(const card of gpus.cards){const r=card.telemetry.reading;set(card.telemetry.device.pci,r.memoryUsedMiB==null?null:r.memoryUsedMiB*1048576,r.memoryTotalMiB==null?null:r.memoryTotalMiB*1048576);}
-  status.textContent='Updated '+new Date().toLocaleTimeString();
- }catch(e){status.textContent=e.message;}finally{if(!document.hidden)timer=setTimeout(refresh,10000);}}
- document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else refresh();});timer=setTimeout(refresh,10000);
+  for(const gpu of sample.gpus){const r=gpu.reading;set(gpu.device.pci,r.memoryUsedMiB==null?null:r.memoryUsedMiB*1048576,r.memoryTotalMiB==null?null:r.memoryTotalMiB*1048576);}
+  status.textContent=sample.error||'Updated '+new Date().toLocaleTimeString();
+ });
 })();

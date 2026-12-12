@@ -19,11 +19,26 @@
             </div></details>
         </nav>
     </aside>
-    <main id="main-content">@if(!Device.Installer) { <UpdateWindowNotice /> }@Body</main>
+    <main id="main-content">
+        @if(!Device.Installer)
+        {
+            @if(Context != null)
+            {
+                <script src="/live.js"></script>
+                <script src="/@Assets["_framework/blazor.web.js"]" autostart="false"></script>
+                <p id="components-reconnect-modal" role="status" hidden>Reconnecting to Xur…</p>
+                <LivePanel @rendermode="RenderMode.InteractiveServer" />
+                <script src="/update-window.js" defer></script>
+            }
+            else { <UpdateWindowNotice /> }
+        }
+        @Body
+    </main>
 </div>
 @if(!Device.Installer) { <ProfileSwitcher /><script src="/profile-switcher.js" defer></script> }
 
 @code {
+    [CascadingParameter] HttpContext? Context { get; set; }
     bool InStorage=>new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/') is "/storage" or "/storage/network" or "/files" or "/models";
 
     RenderFragment SecondaryLinks=>@<text>

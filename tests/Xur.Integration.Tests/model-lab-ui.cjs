@@ -55,6 +55,17 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
   slow=true;await page.locator('#chat-prompt').fill('Slow request');await page.locator('#chat-send').click();await page.locator('#chat-stop').click();await page.getByText('Stopped. The partial response is not included in the next message.').waitFor();slow=false;
   await page.locator('#chat-clear').click();assert.equal(await page.locator('#chat-messages article').count(),0);
  }
+ run.state='Running';
+ await page.addInitScript({path:'src/Xur.Control/wwwroot/live.js'});
+ await page.goto('http://lab.test/model-lab');
+ await page.locator('#bench-cancel:not([hidden])').waitFor();
+ await page.evaluate(()=>xurLive.push('benchmark',null,true));
+ await page.getByText(/Could not refresh benchmark/).waitFor();
+ run.state='Interrupted';
+ await page.evaluate(()=>xurLive.push('benchmark',null,false));
+ await page.getByText('Interrupted · 1/2 requests',{exact:true}).waitFor();
+ assert(await page.locator('#bench-cancel').isHidden());
+ assert.equal(await page.locator('#bench-status').textContent(),'');
  assert.deepEqual(errors,[]);console.log(JSON.stringify({suite:'ModelLabUi',result:'Passed',desktopAndMobile:true,savedContextAndExport:true,cancellation:true,multiTurnChat:true,stopChat:true,untrustedOutputIsText:true}));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e.stack||e);process.exitCode=1;});

@@ -37,9 +37,16 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     {
         await gate.WaitAsync();try{return store.List<Profile>("profile");}finally{gate.Release();}
     }
-    public async Task<ProfileState> State()
+    public async Task<Transition?> Progress(CancellationToken stop=default)
     {
-        await gate.WaitAsync();try { return new(store.List<Profile>("profile").Select(StationNames).ToArray(),store.Get<Profile>("active","current") is {} active?StationNames(active):null,await runtime.Observe(),View(store.Get<Journal>("journal","current"))); }
+        await gate.WaitAsync(stop);
+        try { return View(store.Get<Journal>("journal","current")); }
+        finally { gate.Release(); }
+    }
+    public Task<ProfileState> State()=>State(default);
+    public async Task<ProfileState> State(CancellationToken stop)
+    {
+        await gate.WaitAsync(stop);try { return new(store.List<Profile>("profile").Select(StationNames).ToArray(),store.Get<Profile>("active","current") is {} active?StationNames(active):null,await runtime.Observe(stop),View(store.Get<Journal>("journal","current"))); }
         finally { gate.Release(); }
     }
     public async Task<Profile> Save(Profile profile)
@@ -201,8 +208,8 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         var active=store.Get<Profile>("active","current");
         return active==null ? plan.Target.Id=="unload" && plan.Target.Revision==0 : active.Id==plan.Target.Id && active.Revision==plan.Target.Revision;
     }
-    public async Task<ProfilePlan?> Plan(string id)
-    {await gate.WaitAsync();try{return store.Get<ProfilePlan>("plan",id);}finally{gate.Release();}}
+    public async Task<ProfilePlan?> Plan(string id,CancellationToken stop=default)
+    {await gate.WaitAsync(stop);try{return store.Get<ProfilePlan>("plan",id);}finally{gate.Release();}}
     public Task<Transition> Apply(Approval approval,ProfileSwitchOrigin? origin=null)=>Apply(approval,origin,false);
     async Task<Transition> Apply(Approval approval,ProfileSwitchOrigin? origin,bool storage)
     {
@@ -271,7 +278,8 @@ public record WorkloadSelection(string? Id,string Recipe,string[] Gpus,StationUs
 public sealed class AgentWorkloadRuntime(HttpClient client):IWorkloadRuntime
 {
     public async Task Prepare(Workload[] workloads)=>await Ensure(await client.PostAsJsonAsync("/workloads/prepare",workloads));
-    public async Task<RuntimeObservation> Observe()=>await client.GetFromJsonAsync<RuntimeObservation>("/workloads") ?? throw new IOException();
+    public Task<RuntimeObservation> Observe()=>Observe(default);
+    public async Task<RuntimeObservation> Observe(CancellationToken stop)=>await client.GetFromJsonAsync<RuntimeObservation>("/workloads",stop) ?? throw new IOException();
     public async Task<RuntimeInstance> Start(Workload w)
     {var r=await client.PostAsJsonAsync("/workloads/start",new RuntimeStart(w));await Ensure(r);return (await r.Content.ReadFromJsonAsync<RuntimeInstance>())!;}
     public async Task Stop(RuntimeStop request)=>await Ensure(await client.PostAsJsonAsync("/workloads/stop",request));
