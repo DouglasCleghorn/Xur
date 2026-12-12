@@ -1,10 +1,16 @@
 using System.Text.Json;
 using Xur.Domain;
 namespace Xur.Agent;
-public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataStorage? storage=null,string volumes="/var/lib/containers/storage/volumes")
+public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataStorage? storage=null,string volumes="/var/lib/containers/storage/volumes",ModelAvatarCache? avatars=null)
 {
     readonly object gate=new();ModelScanStatus snapshot=new(null,false,[],[],[]);bool deleting,refreshPending;
-    public ModelScanStatus Status(){lock(gate)return snapshot with{Models=snapshot.Models.Select(DeletionInfo).ToArray()};}
+    ModelAvatarCache.Scan? avatarScan;
+    public ModelScanStatus Status()
+    {
+        lock(gate)return snapshot with{
+            AvatarsPending=avatarScan?.Pending==true,
+            Models=snapshot.Models.Select(m=>DeletionInfo(m) with{AvatarPublisher=avatarScan?.Publisher(m.Path)}).ToArray()};
+    }
     public void Invalidate()
     {
         lock(gate)
@@ -13,11 +19,12 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
             else Start(false);
         }
     }
-    void Finish(ModelScanStatus value)
+    void Finish(ModelScanStatus value,Dictionary<string,ModelAsset>? assets=null)
     {
         lock(gate)
         {
             snapshot=value;
+            if(assets!=null&&avatars!=null)avatarScan=avatars.Refresh(value.Models,assets);
             if(refreshPending){refreshPending=false;Start(false);}
         }
     }
@@ -61,16 +68,47 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
                 var seen=new HashSet<string>();var count=0;var deadline=DateTimeOffset.UtcNow.AddMinutes(5);
                 foreach(var root in roots.Distinct())Scan(root,root.StartsWith(directory)?"Xur model storage":root.StartsWith(volumes)?"Persistent engine cache":"Attached storage",models,seen,warnings,ref count,deadline);
                 if(allStorage)await ScanUnmounted(models,seen,roots,warnings,count,deadline);
-                try { var catalog=new RecipeCatalog(Environment.GetEnvironmentVariable("XUR_CATALOG")??"/usr/share/xur/catalog",directory+"/catalog-selected");
-                foreach(var recipe in catalog.Recipes)
-                    foreach(var asset in (recipe.Model==null?Array.Empty<ModelAsset>():[recipe.Model]).Concat(recipe.Files?.Select(f=>f.Asset)??[]))
-                        foreach(var key in models.Keys.Where(k=>Path.GetFileName(k)==asset.Sha256+".gguf").ToArray())models[key]=models[key] with{Name=recipe.Name};
-                } catch(IOException) { warnings.Add("Catalog names could not be loaded; model paths are still listed."); }
+                var assets=CatalogAssets(models,warnings);
                 var value=new ModelScanStatus(DateTimeOffset.UtcNow,false,models.Values.OrderBy(m=>m.Name).ToArray(),roots.Distinct().ToArray(),warnings.Distinct().ToArray());
                 Directory.CreateDirectory(directory);using(var f=new FileStream(directory+"/model-library.json.tmp",FileMode.Create,FileAccess.Write)){JsonSerializer.Serialize(f,value);f.Flush(true);}File.Move(directory+"/model-library.json.tmp",directory+"/model-library.json",true);
-                Finish(value);
+                Finish(value,assets);
             }catch(Exception e){Finish(previous with{Scanning=false,Warnings=["Model scan could not finish: "+e.Message]});}
         });
+    }
+    Dictionary<string,ModelAsset> CatalogAssets(Dictionary<string,ModelFolder> models,List<string> warnings)
+    {
+        var assets=new Dictionary<string,ModelAsset>();
+        try
+        {
+            var catalog=new RecipeCatalog(Environment.GetEnvironmentVariable("XUR_CATALOG")??"/usr/share/xur/catalog",directory+"/catalog-selected");
+            var blobs=new Dictionary<string,(string Name,ModelAsset Asset)>();
+            var sets=new Dictionary<(string Folder,string Name),ModelAsset>();
+            foreach(var recipe in catalog.Recipes)
+            {
+                if(recipe.Model is {} model)blobs[model.Sha256+".gguf"]=(recipe.Name,model);
+                if(recipe.Files is not {} files)continue;
+                var folder=Canonical.Hash(files);
+                foreach(var file in files)
+                {
+                    blobs[file.Asset.Sha256+".gguf"]=(recipe.Name,file.Asset);
+                    sets[(folder,file.Name)]=file.Asset;
+                }
+            }
+            // Moved blobs and sets keep these names even when their storage roots change.
+            foreach(var path in models.Keys)
+            {
+                if(models[path].Format!="GGUF")continue;
+                var name=Path.GetFileName(path);
+                if(blobs.TryGetValue(name,out var blob))
+                {
+                    models[path]=models[path] with{Name=blob.Name};
+                    assets[path]=blob.Asset;
+                }
+                else if(sets.TryGetValue((Path.GetFileName(Path.GetDirectoryName(path))!,name),out var asset))assets[path]=asset;
+            }
+        }
+        catch(IOException) { warnings.Add("Catalog names could not be loaded; model paths are still listed."); }
+        return assets;
     }
     public void Load()
     {try{if(File.Exists(directory+"/model-library.json"))snapshot=JsonSerializer.Deserialize<ModelScanStatus>(File.ReadAllText(directory+"/model-library.json"))! with{Scanning=false};}catch{}Start(false);}

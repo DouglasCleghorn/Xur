@@ -71,8 +71,19 @@ public static class LiveSources
 
         feed.Add("moves", TimeSpan.FromSeconds(2), _ => Task.FromResult<object?>(profiles.Transfer));
         feed.Add("profile", TimeSpan.FromSeconds(3), async stop => await profiles.Progress(stop));
-        feed.Add("models", TimeSpan.FromSeconds(5), async stop =>
-            new { version = Canonical.Hash(await device.Agent.GetFromJsonAsync<ModelScanStatus>("/models", stop)) });
+        feed.Add("models", TimeSpan.FromSeconds(2), async stop =>
+        {
+            var status = await device.Agent.GetFromJsonAsync<ModelScanStatus>("/models", stop) ?? throw new IOException();
+            // Publisher changes update tiles in place. Only a scan change should
+            // invalidate the version embedded in the server-rendered page.
+            return new
+            {
+                version = PagePolling.Models(status),
+                status.AvatarsPending,
+                publishers = status.Models.Where(m => m.AvatarPublisher != null)
+                    .Select(m => new { m.Path, m.AvatarPublisher }).ToArray()
+            };
+        });
         // The console already refreshes enrollment independently of web viewers.
         feed.Add("tailscale", TimeSpan.FromSeconds(5), _ =>
             Task.FromResult<object?>(new { version = PagePolling.Tailscale(device) }));

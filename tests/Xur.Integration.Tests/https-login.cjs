@@ -21,7 +21,17 @@ const assert=require('assert/strict');
   const wifiRequests=[];
   let windowNotice=null,noticeReads=0,networkRead=0,networkOutage=true;
   const setupReads=[];
+  const library={capturedAt:null,scanning:true,avatarsPending:true,searched:[],warnings:[],
+   models:[{name:'Fixture',path:'/models/fixture.gguf',format:'GGUF',files:1,bytes:42,source:'Test'}]};
   agent=http.createServer(async(req,res)=>{
+   if(req.url==='/models'){
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify(library));
+   }
+   if(req.url==='/models/avatars/fixture'){
+    res.setHeader('Content-Type','image/png');
+    return res.end(fs.readFileSync('src/Xur.Control/wwwroot/icons/xur-icon-32.png'));
+   }
    if(req.url.startsWith('/network-usage?minutes=')){
     // Hold the outage across the Agent client's transient GET retries.
     if(networkRead===2&&networkOutage){res.statusCode=503;return res.end('{}');}
@@ -151,6 +161,23 @@ const assert=require('assert/strict');
   await leaving.evaluate(()=>Blazor.disconnect());
   assert((await receipt).ok(),'The framework must be able to dispose a circuit on navigation');
   await leaving.close();
+  // Both consumers share the models feed. Only the scan finishing reloads the page.
+  const models=await context.newPage();
+  let loads=0;
+  models.on('domcontentloaded',()=>loads++);
+  await models.goto(tls+'/models');
+  await models.getByText('Searching model folders…').waitFor();
+  library.models[0].avatarPublisher='fixture';
+  library.avatarsPending=false;
+  await models.locator('.model-icon img').waitFor({timeout:8000});
+  assert.equal(loads,1,'Publisher changes must not reload the model library');
+  const scanFinished=models.waitForEvent('domcontentloaded',{timeout:8000});
+  library.scanning=false;
+  await scanFinished;
+  await models.getByText('Searching model folders…').waitFor({state:'hidden',timeout:8000});
+  await models.locator('.model-icon img').waitFor({timeout:8000});
+  assert.equal(loads,2,'The completed scan must refresh the model list exactly once');
+  await models.close();
   // Live telemetry sends deltas, then resets its cursor after an outage or range change.
   await signup.evaluate(()=>{
    window.historyFrames=[];

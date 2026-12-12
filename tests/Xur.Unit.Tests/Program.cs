@@ -42,6 +42,7 @@ if(args is ["--profile-gpus"]){await RecipeGpuSelectionTests.Run(Check);Console.
 if(args is ["--network-shares"]){await NetworkSharesTests.Run(Check);await NetworkShareMcpTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="NetworkShares",passed=results}));return;}
 if(args is ["--data-storage"]){await DataStorageTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="DataStorage",passed=results}));return;}
 if(args is ["--model-deletion"]){await ModelDeletionTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="ModelDeletion",passed=results}));return;}
+if(args is ["--model-avatars"]){await ModelAvatarTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="ModelAvatars",passed=results}));return;}
 if(args is ["--unsloth"]){await UnslothTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Unsloth",passed=results}));return;}
 if(args is ["--t3-mcp"]){await T3McpTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="T3Mcp",passed=results}));return;}
 if(args is ["--t3-code"]){await T3CodeTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="T3Code",passed=results}));return;}
@@ -50,6 +51,7 @@ await DataStorageTests.Run(Check);
 await NetworkSharesTests.Run(Check);
 await NetworkShareMcpTests.Run(Check);
 await ModelDeletionTests.Run(Check);
+await ModelAvatarTests.Run(Check);
 await UnslothTests.Run(Check);
 await RecipeGpuSelectionTests.Run(Check);
 await TelemetryTests.Run(Check);
