@@ -12,12 +12,14 @@ Directory.CreateDirectory(run);
 File.SetUnixFileMode(run, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 var socket = Path.Combine(run, "agent.sock"); File.Delete(socket);
 builder.WebHost.ConfigureKestrel(k => k.ListenUnixSocket(socket));
+bool installer = File.ReadAllText("/proc/cmdline").Split(' ').Contains("xur.installer=1");
+var metrics=VictoriaMetrics.Local();
+if(!installer)builder.Services.AddHostedService(_=>new HttpRequestMetrics("agent",metrics,applicationLog));
 var app = builder.Build();
 _=ApplicationIdentity.Id;
 var storage = new Storage();
 var bootDisplayHistory=new BootDisplayHistory();
 app.MapGet("/diagnostics/display-history",()=>Results.Json(bootDisplayHistory.Read()));
-bool installer = File.ReadAllText("/proc/cmdline").Split(' ').Contains("xur.installer=1");
 if(!installer && File.Exists("/var/lib/xur/installed"))await HostFilesystem.RequireBtrfs();
 // New agent startup is reached by the previous updater on the first upgrade.
 // Keep this repair before health readiness; do not rely on a new updater hook.
@@ -285,7 +287,6 @@ if(!installer)
             "Robotics container setup requires inspection; gamepads remain reserved. "+Redaction.Logs(error.Message));
     }
 }
-var metrics=VictoriaMetrics.Local();
 var storageUsage=new StorageUsage(metrics,storage:dataStorage);
 var modelLibrary=new ModelLibrary(stateDir,dataStorage);
 app.MapGet("/storage/move",()=>installer?Results.Conflict():Results.Json(new StorageMoveState(workloads.StorageMoveBusy,dataStorage.LastJob)));

@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Xur.Domain;
 
 // One raw-sample codec for all Xur telemetry. No resampling, interpolation or JSON history files.
-public sealed class VictoriaMetrics(HttpClient http)
+public sealed partial class VictoriaMetrics(HttpClient http)
 {
     public static VictoriaMetrics Local() => new(Xur.IO.HttpClients.Unix(
         Environment.GetEnvironmentVariable("XUR_METRICS_SOCKET") ?? "/run/xur-metrics/metrics.sock", TimeSpan.FromSeconds(10)));
@@ -88,6 +88,11 @@ public sealed class VictoriaMetrics(HttpClient http)
             foreach(var (key,points) in series)
             {
                 var labels=new Dictionary<string,string>{{"__name__","xur_"+kind+"_"+key.Field},{"entity",key.Entity},{"kind",kind},{"run",run}};
+                if(kind=="http" && key.Field.StartsWith("bucket:",StringComparison.Ordinal))
+                {
+                    labels["__name__"]="xur_http_duration_seconds_bucket";
+                    labels["vmrange"]=key.Field["bucket:".Length..];
+                }
                 if(key.State!=null)labels["state"]=key.State;
                 body.AppendLine(JsonSerializer.Serialize(new Series(labels,points.Select(p=>p.Value).ToArray(),points.Select(p=>p.At).ToArray())));
             }
@@ -112,6 +117,7 @@ public sealed class VictoriaMetrics(HttpClient http)
             var entity=s.metric["entity"];var prefix="xur_"+kind+"_";var name=s.metric["__name__"];
             if(!name.StartsWith(prefix,StringComparison.Ordinal))continue;
             var field=name[prefix.Length..];
+            if(kind=="http" && field=="duration_seconds_bucket")field="bucket:"+s.metric["vmrange"];
             for(var i=0;i<s.timestamps.Length;i++)
             {
                 var key=(entity,s.timestamps[i]);

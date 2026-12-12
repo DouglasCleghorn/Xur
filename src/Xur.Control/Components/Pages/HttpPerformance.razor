@@ -1,0 +1,61 @@
+@page "/monitoring/http"
+@inject Appliance Device
+<PageTitle>HTTP performance · Xur</PageTitle>
+<HeadContent><link rel="stylesheet" href="/http-performance.css" /></HeadContent>
+<h1>Monitoring</h1>
+@if(Device.Installer) { <p>Monitoring is available after installation.</p> }
+else
+{
+    <MonitoringLinks Http="true" />
+    <div id="http-performance">
+        <div class="http-controls">
+            <label>Service
+                <select id="http-service">
+                    <option value="control">Control</option>
+                    <option value="agent">Agent</option>
+                    <option value="gateway">Gateway</option>
+                </select>
+            </label>
+            <label>Time range
+                <select id="http-minutes">
+                    <option value="15">Last 15 minutes</option>
+                    <option value="60">Last hour</option>
+                    <option value="1440">Last 24 hours</option>
+                </select>
+            </label>
+            <label>Filter routes<input id="http-filter" type="search" placeholder="Method or template" /></label>
+        </div>
+        <p class="notice error" id="http-error" role="alert" hidden></p>
+        <p id="http-status" class="secondary-text" role="status">Loading HTTP history…</p>
+        <section class="panel" id="http-chart" aria-labelledby="http-template" hidden>
+            <div class="section-heading">
+                <h2 id="http-template"></h2>
+                <strong id="http-p99"></strong>
+            </div>
+            <div class="http-axis"><span id="http-scale"></span><span id="http-interval"></span></div>
+            <div id="http-bars" tabindex="0" role="slider" aria-label="P99 by interval" aria-valuemin="1"></div>
+            <div class="http-axis"><span id="http-start"></span><span id="http-end"></span></div>
+            <p id="http-reading"></p>
+        </section>
+        <section class="panel" id="http-results" aria-labelledby="http-routes" hidden>
+            <h2 id="http-routes">Routes by p99</h2>
+            <div class="http-scroll">
+                <table>
+                    <thead><tr>
+                        <th scope="col">Method and template</th>
+                        <th scope="col" aria-sort="descending">p99 ↓</th>
+                        <th scope="col">Requests</th>
+                        <th scope="col">p95</th>
+                        <th scope="col">p50</th>
+                        <th scope="col">4xx</th>
+                        <th scope="col">5xx</th>
+                    </tr></thead>
+                    <tbody id="http-rows"></tbody>
+                </table>
+            </div>
+            <p class="secondary-text">Select a route to see its history. With fewer than 100 requests, p99 can reflect a single slow response.</p>
+        </section>
+        <p class="secondary-text">Times estimate how long the server took to complete each response, including the full duration of streams. For time to first token, use <a href="/model-lab">Model lab</a>.</p>
+    </div>
+    <script src="/http-performance.js" defer></script>
+}

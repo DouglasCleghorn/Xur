@@ -1,0 +1,7 @@
+<div class="file-tabs" role="group" aria-label="Monitoring views">
+    <a class="button @(Http ? "quiet" : "")" href="/monitoring" aria-current="@(Http ? null : "page")">System</a>
+    <a class="button @(Http ? "" : "quiet")" href="/monitoring/http" aria-current="@(Http ? "page" : null)">HTTP performance</a>
+</div>
+@code {
+    [Parameter] public bool Http { get; set; }
+}

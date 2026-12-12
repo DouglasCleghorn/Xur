@@ -114,6 +114,9 @@ async Task StartHost()
         if(!appliance.Installer)k.ListenUnixSocket(serveSocket,l=>l.Use(next=>connection=>{connection.Features.Set(new EndpointIdentity("serve"));return next(connection);}));
         if(!appliance.Installer)k.ListenUnixSocket(unslothSocket,l=>l.Use(next=>connection=>{connection.Features.Set(new EndpointIdentity("unsloth"));return next(connection);}));
     });
+    var httpStore=VictoriaMetrics.Local();
+    var httpMetrics=new HttpRequestMetrics("control",httpStore,applicationLog);
+    if(!appliance.Installer)builder.Services.AddHostedService(_=>httpMetrics);
     var app = builder.Build();
     T3CodeEndpoints.MapEndpoints(app,appliance);
     T3Mcp.Map(app,appliance,apiKeys);
@@ -425,6 +428,7 @@ async Task StartHost()
         return Results.Content(await result.Content.ReadAsStringAsync(),"application/json",statusCode:(int)result.StatusCode);
     });
     app.MapPost("/local/{action}",async(string action)=>{ if(action is not ("reboot" or "poweroff")) return Results.BadRequest(); return Results.StatusCode((int)(await appliance.Agent.PostAsync("/power/"+action,null)).StatusCode); });
+    if(!appliance.Installer)app.MapHttpPerformance(httpStore,httpMetrics);
     app.MapProfiles(appliance,profileManager,catalog);
     app.MapNetworkShares(appliance);
     app.MapRobotProxy(appliance);
