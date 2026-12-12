@@ -1,5 +1,5 @@
 /* Color belongs to the filesystem across the capacity strip, comparison rows and item list. */
-.storage-overview,div#data-storage,.file-browser,.storage-devices,.trim-panel,.model-browser{
+.storage-overview,div#data-storage,.file-browser,.storage-devices,.trim-panel,.model-browser,#network-shares{
  --drive-0:#ff7e78;--drive-1:#f2ce72;--drive-2:#b09df8;--drive-3:#83cea0;
  --drive-4:#74cadd;--drive-5:#e399c5;--drive-6:#7dacf1;--drive-7:#ebaf71;
  --drive-8:#71d1bc;--drive-9:#c2cd80;--drive-10:#98a5ff;--drive-11:#ff9db0;
@@ -307,6 +307,25 @@
 .storage-space meter::-webkit-meter-optimum-value{background:var(--drive,var(--accent))}
 .storage-space meter::-moz-meter-bar{background:var(--drive,var(--accent))}
 .storage-space .drive-free{text-align:left;font-size:13px}
+.share-space{font-size:13px}
+.share-space.storage-space{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.share-space meter{grid-column:1/-1;grid-row:2;margin:0}
+.share-space strong{font-size:14px;font-weight:550}
+.share-space meter::-webkit-meter-bar{height:100%}
+.share-remaining{display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+.share-space.drive-low .drive-free{color:var(--amber)}
+.overview-shares{border-top:1px solid var(--rule);padding-top:18px;margin-top:18px}
+.overview-shares .section-heading{margin-bottom:6px;font-size:14px}
+.overview-share{display:grid;grid-template-columns:minmax(160px,19%) minmax(0,1fr);gap:var(--gap);align-items:center;font-size:14px;padding:11px 0}
+.overview-share .storage-device a{color:var(--text);font-weight:500}
+@media(max-width:830px){
+ .overview-share{grid-template-columns:minmax(0,1fr);gap:7px}
+ .overview-share+.overview-share{border-top:1px solid var(--rule)}
+ .overview-shares .section-heading h2{font-size:16px}
+}
+@media(max-width:410px){
+ .share-space.storage-space{grid-template-columns:minmax(0,1fr)}
+}
 .storage-endurance strong{white-space:nowrap}
 .storage-state{display:inline-flex;gap:8px;align-items:center;color:var(--muted);font-size:14px}
 .storage-state::before{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:var(--muted)}

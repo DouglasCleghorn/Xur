@@ -23,7 +23,12 @@
   const colors=new Map();
   let managed=new Map(),canMove=false;
   const source=m=>m.source.split('[')[0];
-  const driveColor=m=>m&&colors.has(source(m))?'var(--drive-'+(colors.get(source(m))%12)+')':'var(--accent)';
+  function driveColor(m){
+   // Managed CIFS mount paths end in the saved share ID. Match StorageDrive.ShareColorStyle.
+   const share=m?.type==='cifs'&&m.path.match(/^\/var\/mnt\/xur-smb\/smb-[a-f0-9]{24}([a-f0-9]{8})$/);
+   if(share)return 'var(--drive-'+(parseInt(share[1],16)%12)+')';
+   return m&&colors.has(source(m))?'var(--drive-'+(colors.get(source(m))%12)+')':'var(--accent)';
+  }
   const lowSpace=mount=>mount.available<mount.bytes/10;
   const kind=d=>({root:'Mount point',folder:'Folder',file:/\.zip$/i.test(d.name)?'ZIP archive':'File',link:'Link',mount:'Nested mount',special:'Special file'})[d.kind]||d.kind;
   const fullPath=row=>row.mount?.path??absolute(target(row));

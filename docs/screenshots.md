@@ -1,5 +1,20 @@
 # Screenshot and artwork register
 
+- 2026-12-12. The private T3 conversation about network share capacity
+  contains desktop and phone previews of an inline usage chart. They show
+  the share's display name and live space readings from an unspecified
+  appliance version. Privacy review found no credentials, IDs or mount paths.
+  Keep these previews in the conversation.
+
+- 2026-12-12. Private Storage manager captures from the working tree based on
+  `a3e728a` are in `.build/evidence/storage-dashboard/*.png`. The Overview,
+  Shares, Hosted here and Files views check capacity, free space, low-space
+  filtering, disconnected shares and matching icon colors at widths from
+  320 to 1440 pixels. The related
+  Files regression captures are in `.build/evidence/files-grid/*.png`.
+  Privacy review confirmed synthetic paths, accounts, addresses and usage
+  figures. Keep these test captures local and regenerate after layout changes.
+
 - On 2026-12-12 we reviewed `image.png` in the private T3 conversation about
   profile switch performance. The Profiles page capture shows repeated update
   requests in the DevTools Network panel. The capture date and installed

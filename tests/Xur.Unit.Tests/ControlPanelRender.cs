@@ -41,7 +41,18 @@ static class ControlPanelRender
                 new(new string('3',64),"Aurora-22B-Q5_K_M.gguf","GGUF set","system",["model-sets/"+new string('e',64)],["/var/lib/xur/model-sets/"+new string('e',64)],15L<<30,3),
                 new(new string('4',64),"Studio export <April>.zip","Workspace","system",["workspace/Studio export <April>.zip"],["/var/lib/containers/storage/volumes/example/_data/Studio export <April>.zip"],6L<<30,1)
             ],[])));
-        agent.MapGet("/storage/network",()=>new NetworkSharesStatus(new("192.0.2.10",false),[new("smb-host","datasets","/srv/datasets","reader",1000,1000,true,"fixture-uuid")],[new(new("smb-"+new string('a',32),"NAS datasets","nas.example","datasets","reader","",1000,1000),"/var/mnt/xur-smb/fixture",false,"Not mounted. Connect or start an assigned workload.")],false,true,false,null));
+        var datasetsId="smb-"+new string('a',32);
+        var modelsId="smb-"+new string('b',32);
+        var shares=new NetworkSharesStatus(new("192.0.2.10",false),
+            [new("smb-"+new string('c',32),"datasets","/srv/datasets","reader",1000,1000,true,"fixture-uuid")],
+            [new(new(modelsId,"NAS models","nas.example","models","writer","",1000,1000,ReadOnly:false),"/var/mnt/xur-smb/"+modelsId,true,null),
+             new(new(datasetsId,"NAS datasets","nas.example","datasets","reader","",1000,1000),"/var/mnt/xur-smb/"+datasetsId,false,"Not mounted. Connect or start an assigned workload.")],
+            false,true,false,null);
+        StorageMount[] mounts=[
+            new("remote","/var/mnt/xur-smb/"+modelsId,"//nas.example/models","cifs",8L<<40,5L<<40,3L<<40,false,false,false),
+            new("local","/srv","/dev/sda1","ext4",500L<<30,465L<<30,30L<<30,true,true,false,"fixture-uuid")];
+        agent.MapGet("/storage/network",()=>shares);
+        agent.MapGet("/storage/mounts",()=>mounts);
         agent.MapGet("/timezone",()=>new TimezoneStatus("America/Denver",["UTC","America/Denver"],true));
         agent.MapGet("/network/settings",()=>new NetworkSettingsStatus([new("eno1","02:00:00:00:00:10","Connected",["192.0.2.10/24"],"uuid",new("manual",["192.0.2.10/24"],"192.0.2.1",["192.0.2.53"]),new("auto"),true)],null));
         WifiStatus? wifi=new(true,true,[new("wlan0","02:00:00:00:00:30","disconnected",null,"/device/1","Example Wi-Fi adapter","example_wifi","1.0"),new("wlan1","02:00:00:00:00:31","disconnected",null,"/device/2","USB Wi-Fi adapter","example_usb","1.0")]);
@@ -50,7 +61,7 @@ static class ControlPanelRender
         DiagnosticSshStatus diagnosticSsh=new();
         agent.MapGet("/diagnostics/ssh",()=>diagnosticSsh);
         agent.MapGet("/storage/locations",()=>new DataStorageStatus("system",[new("data","/data","/dev/mapper/data","xfs",1L<<40,200L<<30,824L<<30,true,true,false,"a111-b222"),
-            new("projects","/projects","/dev/nvme2n1p1","ext4",1L<<40,890L<<30,128L<<30,true,true,false,"a222-c333")],[new("models","Xur model library","inherit",["/var/lib/xur/models","/var/lib/xur/model-sets"],24L<<30,null),new("unsloth","Unsloth workspace and Studio","inherit",["/var/lib/containers/storage/volumes/example/_data"],24L<<30,null)],false,null,[new(new("smb-"+new string('b',32),"NAS models","nas.example","models","writer","",1000,1000,ReadOnly:false),"/var/mnt/xur-smb/models",true,null),new(new("smb-"+new string('a',32),"NAS archive","nas.example","archive","reader","",1000,1000),"/var/mnt/xur-smb/archive",true,null)],24L<<30));
+            new("projects","/projects","/dev/nvme2n1p1","ext4",1L<<40,890L<<30,128L<<30,true,true,false,"a222-c333")],[new("models","Xur model library","inherit",["/var/lib/xur/models","/var/lib/xur/model-sets"],24L<<30,null),new("unsloth","Unsloth workspace and Studio","inherit",["/var/lib/containers/storage/volumes/example/_data"],24L<<30,null)],false,null,shares.Connections,24L<<30,ShareUsage:StorageShare.Build(shares,mounts)));
         agent.MapGet("/models",()=>new ModelScanStatus(DateTimeOffset.UtcNow,false,[
             new("Qwen/Qwen4-32B","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B/snapshots/example","Safetensors",62L<<30,18,"Xur model storage","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B"),
             new("GGUF fixture <safe>","/var/lib/xur/models/fixture.gguf","GGUF",1L<<30,1,"Xur model storage","/var/lib/xur/models/fixture.gguf"),

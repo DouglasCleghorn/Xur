@@ -35,7 +35,7 @@ else
         @if(usage.Error!=null) { <p class="notice error" role="alert">@usage.Error</p> }
         @if(usage.TelemetryError!=null) { <p class="notice error" role="alert">@usage.TelemetryError</p> }
         <div data-storage-panel="overview" hidden="@(Active!="overview")">
-            <StorageOverview Usage="usage" Drives="drives" State="profiles" CanMove="@(locations?.Drives.Length>0)" />
+            <StorageOverview Usage="usage" Drives="drives" Shares="@(locations?.ShareUsage??[])" State="profiles" CanMove="@(locations?.Drives.Length>0)" />
         </div>
         @if(locations==null)
         {
