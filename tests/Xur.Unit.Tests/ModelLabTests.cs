@@ -55,7 +55,7 @@ static class ModelLabTests
             Task<GpuTelemetrySnapshot> Sample(CancellationToken ct)=>Task.FromResult(new GpuTelemetrySnapshot(DateTimeOffset.UtcNow,[new(gpu,"driver",new(DateTimeOffset.UtcNow,MemoryUsedMiB:1000+100*Interlocked.Increment(ref sampleCount)),[],[])]));
             Task<BackendRoute[]> Routes()=>Task.FromResult(new[]{new BackendRoute(work.Route,work.Id,instance.Endpoint)});
             var metricHandler=new TelemetryTests.Handler();using var metricHttp=new HttpClient(metricHandler){BaseAddress=new Uri("http://metrics")};
-            ModelLab New(VictoriaMetrics? storage=null)=>new(root,()=>Task.FromResult(state),Routes,Sample,client,maintenance,metrics:storage??real??new(metricHttp));
+            ModelLab New(VictoriaMetrics? storage=null)=>new(root,_=>Task.FromResult(state),_=>Routes(),Sample,client,maintenance,metrics:storage??real??new(metricHttp));
             var lab=New();var run=await lab.Start(new("1","hello",4,2,128));
             var denied=false;try{await lab.Start(new("1","hello"));}catch(InvalidOperationException){denied=true;}
             check(denied,"Only one benchmark may run at a time");

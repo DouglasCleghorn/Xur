@@ -36,7 +36,7 @@ static class T3ModelTests
             if(!fail){configured=r.Model;storagePresent=true;}
             return Task.FromResult(new T3SetupState(fail?"Failed":"Succeeded",fail?"Tool check failed":"Connected"));
         }
-        T3Models New()=>new(directory,()=>Task.FromResult(state),()=>Task.FromResult(routes),gateway,keys,Setup,()=>"public certificate only");
+        T3Models New()=>new(directory,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,keys,Setup,()=>"public certificate only");
         try
         {
             var models=New();var available=await models.Available();

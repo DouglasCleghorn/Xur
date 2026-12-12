@@ -11,9 +11,10 @@ public sealed class UnslothServe(Func<string,string[],int,Task<ProcessResult>>? 
     readonly SemaphoreSlim gate=new(1,1);
     UnslothConnection current=new(false,null,"Load a profile with Unsloth to connect.");
     string lastHost="";DateTimeOffset nextCheck;
-    public async Task<UnslothConnection> Refresh(bool running,string tailUrl,DateTimeOffset? time=null)
+    public async Task<UnslothConnection> Refresh(bool running,string tailUrl,DateTimeOffset? time=null,CancellationToken stop=default)
     {
-        await gate.WaitAsync();
+        // Allow an active route migration to finish once it owns the gate.
+        await gate.WaitAsync(stop);
         try
         {
             var now=time??DateTimeOffset.UtcNow;

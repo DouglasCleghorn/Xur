@@ -62,9 +62,12 @@ sends the page's antiforgery token. The framework sends a form beacon to
 `/_blazor/disconnect` when leaving a page. That cleanup route accepts the
 framework's protected circuit ID without an antiforgery header only when
 the authenticated request includes an explicit matching Origin.
-Browser sign-out stops subscriptions for
-that session across connected tabs. Mutations still use the authenticated
-forms and APIs. The circuit accepts only registered reads with bounded ranges.
+Browser sign-out stops subscriptions for that session across connected tabs.
+After a restart, clients check the authenticated Blazor endpoint before
+resuming. The live component persists only the update notice. Private setup
+flows and telemetry subscriptions are requested again by the page. Mutations
+still use the authenticated forms and APIs. The circuit accepts only registered
+reads with bounded ranges.
 T3 setup progress stays within the requesting circuit and requires the provider
 and existing flow ID. GPU and network history use per-viewer cursors, resetting
 on reconnect or a change of range.

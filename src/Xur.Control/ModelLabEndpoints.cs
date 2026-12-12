@@ -6,10 +6,10 @@ public static class ModelLabEndpoints
     public static void MapModelLab(this WebApplication app,Appliance device,ProfileManager profiles,HttpClient gateway,HttpClient admin,ApplicationMaintenance maintenance,LiveFeed? live=null)
     {
         var lab=new ModelLab(Path.Combine(device.StateDirectory,"benchmarks"),profiles.State,
-            async()=>await admin.GetFromJsonAsync<BackendRoute[]>("/routes")??[],
+            async ct=>await admin.GetFromJsonAsync<BackendRoute[]>("/routes",ct)??[],
             async ct=>await device.Agent.GetFromJsonAsync<GpuTelemetrySnapshot>("/gpu-telemetry/sample",ct)??new(null,[],"GPU telemetry unavailable."),new(gateway),maintenance,app.Lifetime.ApplicationStopping);
         if(!device.Installer)_=Task.Run(()=>lab.Migrate(app.Lifetime.ApplicationStopping));
-        live?.Add("targets",TimeSpan.FromSeconds(15),async _=>await lab.Targets());
+        live?.Add("targets",TimeSpan.FromSeconds(15),async stop=>await lab.Targets(stop));
         live?.Add("benchmark",TimeSpan.FromSeconds(2.5),_=>Task.FromResult<object?>(
             lab.Current() is {} run?new{run,summary=ModelLab.Summary(run)}:null));
         app.MapModelLab(lab,device.Installer);

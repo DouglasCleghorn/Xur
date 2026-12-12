@@ -15,7 +15,7 @@ static class ModelLabApiTests
         var workload=new Workload("1","API model",recipe,[],"api");var instance=new RuntimeInstance("1",workload.Fingerprint,"first",1,"boot","http://127.0.0.1:19000","running",[]);
         var profile=new Profile("1","Test",1,[workload]);var state=new ProfileState([profile],profile,new("1",[],[instance]),null);
         using var engine=new HttpClient(new Handler()){BaseAddress=new Uri("http://localhost")};
-        var lab=new ModelLab(directory,()=>Task.FromResult(state),()=>Task.FromResult(new[]{new BackendRoute("api","1",instance.Endpoint)}),_=>Task.FromResult(new GpuTelemetrySnapshot(DateTimeOffset.UtcNow,[])),new(engine),new(),metrics:new(new HttpClient(new TelemetryTests.Handler()){BaseAddress=new Uri("http://metrics")}));
+        var lab=new ModelLab(directory,_=>Task.FromResult(state),_=>Task.FromResult(new[]{new BackendRoute("api","1",instance.Endpoint)}),_=>Task.FromResult(new GpuTelemetrySnapshot(DateTimeOffset.UtcNow,[])),new(engine),new(),metrics:new(new HttpClient(new TelemetryTests.Handler()){BaseAddress=new Uri("http://metrics")}));
         var builder=WebApplication.CreateBuilder();builder.Logging.ClearProviders();builder.WebHost.ConfigureKestrel(k=>k.Listen(IPAddress.Loopback,0));
         await using var app=builder.Build();app.MapModelLab(lab,false);await app.StartAsync();using var http=new HttpClient{BaseAddress=new Uri(app.Urls.Single())};
         try
@@ -33,7 +33,7 @@ static class ModelLabApiTests
             await using(var reopened=reopenedBuilder.Build())
             using(var offline=new HttpClient(new TelemetryTests.Handler{Offline=true}){BaseAddress=new Uri("http://metrics")})
             {
-                var saved=new ModelLab(directory,()=>Task.FromResult(state),()=>Task.FromResult(Array.Empty<BackendRoute>()),_=>Task.FromResult(new GpuTelemetrySnapshot(DateTimeOffset.UtcNow,[])),new(engine),new(),metrics:new(offline));
+                var saved=new ModelLab(directory,_=>Task.FromResult(state),_=>Task.FromResult(Array.Empty<BackendRoute>()),_=>Task.FromResult(new GpuTelemetrySnapshot(DateTimeOffset.UtcNow,[])),new(engine),new(),metrics:new(offline));
                 reopened.MapModelLab(saved,false);await reopened.StartAsync();using var restoredHttp=new HttpClient{BaseAddress=new Uri(reopened.Urls.Single())};
                 using var savedExport=await restoredHttp.GetAsync("/api/benchmarks/"+run.Id+"/export");using var savedJson=JsonDocument.Parse(await savedExport.Content.ReadAsStringAsync());
                 check(savedExport.StatusCode==HttpStatusCode.OK&&savedJson.RootElement.GetProperty("run").GetProperty("responses").GetArrayLength()==1,"Existing JSON export remains usable after recreation with the telemetry backend offline");

@@ -19,9 +19,10 @@ public sealed class UnslothSession(string path,Func<Task<string>> bootstrapPassw
     DateTimeOffset expires,retryAfter;
     UnslothLoginState state=new(false,false,"Preparing Studio sign-in.");
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    public async Task<UnslothLoginState> Prepare(string? suppliedPassword=null)
+    public async Task<UnslothLoginState> Prepare(string? suppliedPassword=null,CancellationToken stop=default)
     {
-        await gate.WaitAsync();
+        // Once started, password rotation must finish even if a viewer leaves.
+        await gate.WaitAsync(stop);
         try
         {
             if(suppliedPassword==null && token!=null && Now<expires)return state;

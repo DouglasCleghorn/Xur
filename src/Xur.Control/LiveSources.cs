@@ -23,10 +23,20 @@ public static class LiveSources
                         case "/api/application-updates" or "/application-updates/action" or "/local/application-updates/{action}":
                             feed.Refresh("updates"); break;
                         case "/api/storage/moves": feed.Refresh("moves", "locations"); break;
+                        case "/api/storage/locations": feed.Refresh("locations"); break;
                         case "/storage/refresh" or "/api/storage/usage/refresh": feed.Refresh("storage"); break;
                         case "/storage/trim": feed.Refresh("trim"); break;
+                        case "/api/storage/network/runtime": feed.Refresh("shares"); break;
+                        case "/models/scan" or "/api/models/scan" or "/models/delete": feed.Refresh("models"); break;
+                        case "/settings/network/apply" or "/settings/network/keep" or "/settings/network/revert":
+                        case "/api/network/settings" or "/api/network/keep" or "/api/network/revert":
+                        case "/local/network/settings" or "/local/network/keep" or "/local/network/revert":
+                            feed.Refresh("network-settings"); break;
+                        case "/api/benchmarks" or "/api/benchmarks/{id}/cancel": feed.Refresh("benchmark"); break;
+                        case "/api/t3-code/connect": feed.Refresh("t3-models"); break;
                         case "/api/t3-code/prepare" or "/api/container-jobs": feed.Refresh("jobs"); break;
                         case "/api/t3-code/enabled" or "/api/t3-code/runtime": feed.Refresh("t3", "t3-runtime"); break;
+                        case "/api/profiles/{id}/load" or "/local/profiles/apply":
                         case "/api/profiles/apply" or "/api/profiles/resume" or "/api/profiles/cancel":
                         case "/profiles/apply" or "/profiles/resume" or "/profiles/cancel":
                             feed.Refresh("profile"); break;
@@ -66,12 +76,12 @@ public static class LiveSources
         // The console already refreshes enrollment independently of web viewers.
         feed.Add("tailscale", TimeSpan.FromSeconds(5), _ =>
             Task.FromResult<object?>(new { version = PagePolling.Tailscale(device) }));
-        feed.Add("unsloth", TimeSpan.FromSeconds(5), async _ =>
-            await UnslothEndpoints.Refresh(device, serve, session));
+        feed.Add("unsloth", TimeSpan.FromSeconds(5), async stop =>
+            await UnslothEndpoints.Refresh(device, serve, session, stop));
         foreach (var minutes in new[] { 15, 60, 1440 })
         {
-            feed.Add($"gpu:{minutes}", TimeSpan.FromSeconds(15), async _ =>
-                await GpuStatusView.Observe(device, profiles, minutes));
+            feed.Add($"gpu:{minutes}", TimeSpan.FromSeconds(15), async stop =>
+                await GpuStatusView.Observe(device, profiles, minutes, stop));
             feed.Add($"network:{minutes}", TimeSpan.FromSeconds(5), async stop =>
                 await device.Agent.GetFromJsonAsync<NetworkUsageSnapshot>($"/network-usage?minutes={minutes}", stop));
         }

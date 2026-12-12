@@ -549,7 +549,14 @@ snapshots immediately. Other reads deliver changes, outages and recovery at
 the configured interval. Hidden or disconnected tabs pause their subscriptions
 and resume with a snapshot. The console notice and Unsloth proxy maintainer
 continue without web viewers.
-The reboot screen checks availability over HTTP because the manager process
+
+On a graceful manager stop, Xur asks .NET 11 to pause connected circuits and
+allows up to three seconds for clients to finish. A tab with a checkpoint can
+resume on the new process, keep the current document and reattach its live
+subscriptions. If the process crashes, the pause is missed or a new build
+rejects the checkpoint, the tab waits for the authenticated Blazor endpoint
+and reloads when the focused editor is idle. An expired session returns to
+sign-in. The reboot screen checks availability over HTTP because the manager process
 itself goes away.
 
 Run the following checks for this path. The HTTPS suite uses a built manager

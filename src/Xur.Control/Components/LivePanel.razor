@@ -3,7 +3,6 @@
 @inject Appliance Device
 @inject LiveFeed Feed
 @inject LiveConnection Connection
-@inject LiveSessions Sessions
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject ILogger<LivePanel> Log
@@ -13,17 +12,18 @@
 </div>
 
 @code {
+    [CascadingParameter] HttpContext? Context { get; set; }
     [PersistentState] public UpdateNotice? Notice { get; set; }
     DotNetObjectReference<LivePanel>? reference;
     readonly Dictionary<string, CancellationTokenSource> active = [];
     HashSet<string> requested = [];
-    bool connected = true, disposed, signedOut;
+    bool disposed;
 
     protected override async Task OnInitializedAsync()
     {
         Notice ??= new(null, false);
         if (RendererInfo.IsInteractive) return;
-        await foreach (var frame in Feed.Watch("notice", CancellationToken.None))
+        await foreach (var frame in Feed.Watch("notice", Context?.RequestAborted ?? CancellationToken.None))
         {
             if (frame.Value is UpdateNotice notice) Notice = notice;
             break;
@@ -36,36 +36,30 @@
         {
             if (firstRender)
             {
-                Connection.Changed += ConnectionChanged;
-                Sessions.SignedOut += EndSession;
                 reference = DotNetObjectReference.Create(this);
-                await JS.InvokeVoidAsync("xurLive.attach", reference);
+                Connection.Changed += ConnectionChanged;
+                await SyncConnection();
             }
             await JS.InvokeVoidAsync("xurLive.localTime");
         }
         catch (JSDisconnectedException) { }
     }
 
-    void EndSession(string id)
-    {
-        if (id != Connection.Browser || disposed) return;
-        _ = InvokeAsync(() =>
-        {
-            signedOut = true;
-            Reconcile();
-            if (connected && !disposed) Navigation.NavigateTo("/login", forceLoad: true);
-        });
-    }
+    void ConnectionChanged() => _ = InvokeAsync(SyncConnection);
 
-    void ConnectionChanged(bool up) => _ = InvokeAsync(async () =>
+    async Task SyncConnection()
     {
-        connected = up;
-        if (!up) { Reconcile(); return; }
+        if (disposed) return;
+        if (!Connection.Connected || Connection.SignedOut)
+        {
+            Reconcile();
+            if (Connection.Connected) Navigation.NavigateTo("/login", forceLoad: true);
+            return;
+        }
         // Visibility or the selected chart range may have changed while offline.
-        if (disposed || signedOut) return;
         try { await JS.InvokeVoidAsync("xurLive.attach", reference); }
         catch (JSDisconnectedException) { }
-    });
+    }
 
     [JSInvokable]
     public void Subscribe(string[] topics)
@@ -88,6 +82,7 @@
         var parts = name.Split(':');
         var request = new T3SetupRequest("status", parts[1], parts[2]);
         T3SetupState? previous = null;
+        var first = true;
         while (!stop.IsCancellationRequested)
         {
             T3SetupState? status;
@@ -98,12 +93,13 @@
                     ? new T3SetupState("Failed", "Setup session ended. Refresh setup and try again.")
                     : response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<T3SetupState>(stop) : null;
             }
-            catch (Exception e) when (e is HttpRequestException or JsonException or OperationCanceledException)
+            catch (Exception e) when (!stop.IsCancellationRequested && e is HttpRequestException or JsonException or OperationCanceledException)
             {
                 status = null;
             }
-            if (status == null || previous != status) yield return new(status, status == null);
+            if (first || previous != status) yield return new(status, status == null);
             if (status?.State == "Failed") yield break;
+            first = false;
             previous = status;
             await Task.Delay(TimeSpan.FromSeconds(5), stop);
         }
@@ -111,7 +107,7 @@
 
     void Reconcile()
     {
-        var paused = disposed || signedOut || !connected;
+        var paused = disposed || Connection.SignedOut || !Connection.Connected;
         foreach (var name in active.Keys.ToArray())
             if (paused || !requested.Contains(name))
             {
@@ -172,7 +168,6 @@
     public void Dispose()
     {
         disposed = true;
-        Sessions.SignedOut -= EndSession;
         Connection.Changed -= ConnectionChanged;
         Reconcile();
         reference?.Dispose();

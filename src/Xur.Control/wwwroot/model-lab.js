@@ -14,9 +14,15 @@
  $('lab-chat-tab').onclick=()=>tab(true);$('lab-bench-tab').onclick=()=>tab(false);tab(location.hash==='#chat');
  async function loadHistory(items){history=items??await api('/api/benchmarks');
   if(history.some(r=>['Running','Cancelling'].includes(r.state))){
+   const outage='Could not refresh benchmark progress. Retrying…';
    stopRun??=window.xurLive?.watch('benchmark',async (data,failed)=>{
-    if(failed){$('bench-status').textContent='Could not refresh benchmark progress. Retrying…';return;}
-    if(!data||!history.some(r=>r.id===data.run.id)){await loadHistory();return;}
+    if(failed){$('bench-status').textContent=outage;return;}
+    if($('bench-status').textContent===outage)$('bench-status').textContent='';
+    if(!data||!history.some(r=>r.id===data.run.id)){
+     await loadHistory();
+     if(selectedRun)await showRun(selectedRun);
+     return;
+    }
     await loadHistory(history.map(r=>r.id===data.run.id?data.summary:r));
     if(selectedRun===data.run.id)await showRun(selectedRun,data);
    });

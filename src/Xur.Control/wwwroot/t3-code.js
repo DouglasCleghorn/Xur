@@ -21,8 +21,13 @@
    find('stopped').textContent=data.state==='Failed'?'T3 Code needs attention.':enabled?'T3 Code is starting.':'T3 Code is disabled.';
    if(data.error){error.textContent=data.error;error.hidden=false;serviceError=true;}else if(serviceError){error.hidden=true;serviceError=false;}
    find('running').hidden=!running;find('stopped').hidden=running;pair.disabled=!running||pairing;
-   if(!running&&!runtimeBusy)clearPair();
-  }catch(e){toggle.disabled=true;running=false;pair.disabled=true;find('status').textContent='Status unavailable';find('running').hidden=true;if(!runtimeBusy)clearPair();fail(e);}
+   // The stopped frame may beat the runtime-switch frame in a second tab.
+   // Confirm the runtime only when there is a live pairing link to lose.
+   if(!running&&!runtimeBusy&&find('link').value){
+    if(snapshot!==undefined&&!await loadRuntime())return;
+    if(sequence===statusSequence&&!runtimeBusy)clearPair();
+   }
+  }catch(e){if(sequence!==statusSequence)return;toggle.disabled=true;running=false;pair.disabled=true;find('status').textContent='Status unavailable';find('running').hidden=true;fail(e);serviceError=true;}
  }
  async function setEnabled(value){
   changing=true;statusSequence++;toggle.disabled=true;retry.disabled=true;error.hidden=true;
@@ -46,8 +51,8 @@
  }
  async function loadRuntime(snapshot){
   const sequence=++runtimeSequence;
-  try{const data=snapshot===undefined?await api('runtime'):snapshot;if(!data)throw Error('Runtime status unavailable.');if(sequence===runtimeSequence)renderRuntime(data);}
-  catch(e){runtimeError.textContent=e.message;runtimeError.hidden=false;}
+  try{const data=snapshot===undefined?await api('runtime'):snapshot;if(!data)throw Error('Runtime status unavailable.');if(sequence!==runtimeSequence)return false;renderRuntime(data);return true;}
+  catch(e){if(sequence===runtimeSequence){runtimeError.textContent=e.message;runtimeError.hidden=false;}return false;}
  }
  runtimeMode.addEventListener('change',()=>{runtimeDirty=true;runtimeSave.disabled=runtimeBusy||runtimeMode.value===savedRuntime;});
  find('runtime-form').addEventListener('submit',async event=>{

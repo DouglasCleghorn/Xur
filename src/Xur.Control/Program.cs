@@ -223,6 +223,8 @@ async Task StartHost()
         if(path is "/api/bootstrap" or "/api/auth/login" or "/api/auth/setup" && ctx.Request.Method=="POST" && !ctx.Request.HasJsonContentType())
         { ctx.Response.StatusCode=415; return; }
         if (circuitRequest && bearer && remembered==null) { ctx.Response.StatusCode=403;return; }
+        if (path is "/_blazor/initializers" or "/_blazor/negotiate" && app.Lifetime.ApplicationStopping.IsCancellationRequested)
+        { ctx.Response.StatusCode=503;return; }
         // Blazor's pagehide beacon carries the protected circuit ID but cannot set
         // a request header. Require an explicit Origin validated by UseBrowserOrigin
         // for this transport cleanup. Negotiation and other POSTs still require CSRF.
@@ -725,7 +727,11 @@ async Task StartHost()
             try { LocalConsole.UpdateLogs(await diagnosticLogs.Read(console:true)); } catch { }
         }
     });
-    await app.WaitForShutdownAsync();
+    // Stopping callbacks run in reverse order. Pause before the host starts
+    // closing the connections that carry the browser's checkpoint.
+    var shutdown = app.WaitForShutdownAsync();
+    using var pause = app.Lifetime.ApplicationStopping.Register(sessions.Pause);
+    await shutdown;
     await certificateMaintenance;
 }
 record EndpointIdentity(string Kind);

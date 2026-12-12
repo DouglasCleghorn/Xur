@@ -30,6 +30,7 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
     {
         readonly HashSet<ChannelWriter<Frame>> viewers = [];
         CancellationTokenSource? source;
+        Task? worker;
         Frame? current;
         TaskCompletionSource? refresh;
 
@@ -59,7 +60,7 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
                 {
                     var run = source = new();
                     // The shared reader must not retain the first viewer's circuit.
-                    using (ExecutionContext.SuppressFlow()) _ = Task.Run(() => Sample(run));
+                    using (ExecutionContext.SuppressFlow()) worker = Task.Run(() => Sample(run));
                 }
             }
             try
@@ -68,19 +69,26 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
             }
             finally
             {
-                Task? cancelled = null;
+                CancellationTokenSource? run = null;
+                Task? pending = null;
                 lock (viewers)
                 {
                     viewers.Remove(queue.Writer);
                     if (viewers.Count == 0)
                     {
-                        cancelled = source!.CancelAsync();
+                        run = source;
+                        pending = worker;
+                        refresh?.TrySetResult();
                         source = null;
+                        worker = null;
                         refresh = null;
                         current = null;
                     }
                 }
-                if (cancelled != null) await cancelled;
+                // A new viewer can start another worker while this one drains.
+                // Dispose only after the read and all cancellation callbacks end.
+                if (run != null)
+                    using (run) await Task.WhenAll(run.CancelAsync(), pending!);
             }
         }
 
@@ -102,12 +110,11 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
             {
                 while (!run.IsCancellationRequested)
                 {
-                    Task signal;
+                    TaskCompletionSource signal;
                     lock (viewers)
                     {
                         if (source != run) return;
-                        refresh = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                        signal = refresh.Task;
+                        signal = refresh = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
                     Frame frame;
                     byte[]? digest = null;
@@ -127,7 +134,7 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
                     lock (viewers)
                     {
                         if (source != run) return;
-                        if (signal.IsCompleted) continue;
+                        if (signal.Task.IsCompleted) continue;
                         if (current == null || !digest.AsSpan().SequenceEqual(previous))
                         {
                             current = frame;
@@ -137,38 +144,80 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
                         else failure = null;
                     }
                     if (failure != null) log.LogWarning("Live read failed for {Topic} ({Reason})", name, failure);
-                    await Task.WhenAny(signal, Task.Delay(period, run.Token));
+                    using var timer = new Timer(static state => ((TaskCompletionSource)state!).TrySetResult(),
+                        signal, period, Timeout.InfiniteTimeSpan);
+                    await signal.Task;
                 }
             }
             catch (OperationCanceledException) when (run.IsCancellationRequested) { }
-            finally { run.Dispose(); }
         }
     }
 }
 
 // Signing out deletes the browser cookie. Already-connected circuits do not
 // make another HTTP request until reconnect, so stop those sessions explicitly.
-public sealed class LiveSessions
+public sealed class LiveSessions(ILogger<LiveSessions> log)
 {
     public const string ClaimType = "xur.browser";
     public event Action<string>? SignedOut;
     public void End(string cookie) => SignedOut?.Invoke(Xur.Domain.Canonical.Hash(cookie));
+
+    readonly System.Collections.Concurrent.ConcurrentDictionary<Circuit, TaskCompletionSource> connected = new();
+    public void Connected(Circuit circuit) => connected.TryAdd(circuit, new(TaskCreationOptions.RunContinuationsAsynchronously));
+    public void Disconnected(Circuit circuit)
+    {
+        if (connected.TryRemove(circuit, out var closed)) closed.TrySetResult();
+    }
+
+    // The host's synchronous stopping callback must finish before Blazor tears
+    // down circuits. Ask all clients together and bound the entire wait.
+    public void Pause()
+    {
+        if (connected.IsEmpty) return;
+        using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var stop = grace.Token;
+        async Task RequestPause(Circuit circuit, TaskCompletionSource closed)
+        {
+            try
+            {
+                if (await circuit.RequestCircuitPauseAsync(stop))
+                    await closed.Task.WaitAsync(stop);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch (Exception e) { log.LogWarning(e, "Could not pause a live manager connection"); }
+        }
+        var pending = connected.ToArray().Select(pair => RequestPause(pair.Key, pair.Value));
+        try { Task.WhenAll(pending).Wait(stop); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
 }
 
 // A retained circuit can survive a network interruption. Pause its reads immediately.
-public sealed class LiveConnection(AuthenticationStateProvider authentication) : CircuitHandler
+public sealed class LiveConnection(AuthenticationStateProvider authentication, LiveSessions sessions) : CircuitHandler
 {
-    public string? Browser { get; private set; }
-    public event Action<bool>? Changed;
+    string? browser;
+    public bool Connected { get; private set; }
+    public bool SignedOut { get; private set; }
+    public event Action? Changed;
+
+    void EndSession(string id)
+    {
+        if (id != browser) return;
+        SignedOut = true;
+        Changed?.Invoke();
+    }
 
     public override async Task OnCircuitOpenedAsync(Circuit circuit, CancellationToken cancellationToken)
     {
         authentication.AuthenticationStateChanged += StateChanged;
         await SetBrowser(authentication.GetAuthenticationStateAsync());
+        sessions.SignedOut += EndSession;
     }
 
     public override Task OnCircuitClosedAsync(Circuit circuit, CancellationToken cancellationToken)
     {
+        sessions.Disconnected(circuit);
+        sessions.SignedOut -= EndSession;
         authentication.AuthenticationStateChanged -= StateChanged;
         return Task.CompletedTask;
     }
@@ -176,16 +225,20 @@ public sealed class LiveConnection(AuthenticationStateProvider authentication) :
     void StateChanged(Task<AuthenticationState> state) => _ = SetBrowser(state);
 
     async Task SetBrowser(Task<AuthenticationState> state) =>
-        Browser = (await state).User.FindFirst(LiveSessions.ClaimType)?.Value;
+        browser = (await state).User.FindFirst(LiveSessions.ClaimType)?.Value;
 
     public override Task OnConnectionDownAsync(Circuit circuit, CancellationToken cancellationToken)
     {
-        Changed?.Invoke(false);
+        sessions.Disconnected(circuit);
+        Connected = false;
+        Changed?.Invoke();
         return Task.CompletedTask;
     }
     public override Task OnConnectionUpAsync(Circuit circuit, CancellationToken cancellationToken)
     {
-        Changed?.Invoke(true);
+        sessions.Connected(circuit);
+        Connected = true;
+        Changed?.Invoke();
         return Task.CompletedTask;
     }
 }

@@ -36,6 +36,15 @@ async function publish(){
  assert.equal(find('runtime-mode').value,'Container');
  await find('pair').listeners.click();const link=find('link').value;
  assert.ok(link.includes('same-host:3773'));
+ runtime={mode:'Container',stage:'Switching',target:'Native'};
+ await subscriptions.get('t3')({state:'Stopped',enabled:true,installed:true,workloadId:'same-t3'});
+ assert.equal(find('link').value,link,'The stopped frame can arrive before the runtime switch');
+ await subscriptions.get('t3')(null,true);
+ assert.equal(find('error').hidden,false);
+ runtime={mode:'Container',stage:'Ready'};
+ await publish();
+ assert.equal(find('error').hidden,true);
+ assert.equal(find('link').value,link);
  find('runtime-mode').value='Native';find('runtime-mode').listeners.change();
  await find('runtime-form').listeners.submit({preventDefault(){}});
  const request=calls.find(c=>c.path.endsWith('/runtime')&&c.method==='POST');
