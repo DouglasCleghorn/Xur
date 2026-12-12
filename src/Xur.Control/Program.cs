@@ -109,6 +109,7 @@ async Task StartHost()
     var socket = Path.Combine(appliance.RunDirectory,"control.sock"); File.Delete(socket);
     var serveSocket = Path.Combine(appliance.RunDirectory,"serve.sock"); File.Delete(serveSocket);
     var unslothSocket=Path.Combine(appliance.RunDirectory,"unsloth.sock");File.Delete(unslothSocket);
+    using var tailnetHttp3 = new TailnetHttp3(appliance, applicationLog);
     builder.WebHost.ConfigureKestrel(k => {
         if (!appliance.Installer)
         {
@@ -116,8 +117,7 @@ async Task StartHost()
             var httpsPort = appliance.Port + 363;
             k.ListenAnyIP(httpsPort, listener =>
             {
-                // Only direct HTTPS offers QUIC. Keep the same TLS identity and
-                // TCP protocols on hosts where the native transport is unavailable.
+                // Preserve direct HTTPS over TCP when QUIC is unavailable.
                 if (LocalTls.QuicUnavailableReason(httpsPort) is { } reason)
                 {
                     listener.Protocols = HttpProtocols.Http1AndHttp2;
@@ -127,6 +127,7 @@ async Task StartHost()
                     listener.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
                 listener.UseHttps(LocalTls.Load(identityDirectory));
             });
+            tailnetHttp3.Configure(k);
         }
         k.ListenUnixSocket(socket,l=>l.Use(next=>connection=>{connection.Features.Set(new EndpointIdentity("local"));return next(connection);}));
         if(!appliance.Installer)k.ListenUnixSocket(serveSocket,l=>l.Use(next=>connection=>{connection.Features.Set(new EndpointIdentity("serve"));return next(connection);}));
@@ -151,6 +152,7 @@ async Task StartHost()
     _=ApplicationIdentity.Id;
     app.Use(async(ctx,next)=> {
         if(!BrowserSecurity.ServeOrigin(ctx)){ctx.Response.StatusCode=400;return;}
+        if(!tailnetHttp3.Accept(ctx)){ctx.Response.StatusCode=421;return;}
         if(ctx.Features.Get<EndpointIdentity>()==null&&!ctx.Request.IsHttps)
         {
             var url="https://"+new HostString(ctx.Request.Host.Host,appliance.Port+363)+ctx.Request.PathBase+ctx.Request.Path+ctx.Request.QueryString;
@@ -177,16 +179,18 @@ async Task StartHost()
         bool local = ctx.Features.Get<EndpointIdentity>()?.Kind == "local";
         if (ctx.Request.Path.StartsWithSegments("/local"))
         { if (!local) { ctx.Response.StatusCode = 404; return; } await next(); return; }
-        var viaServe = ctx.Features.Get<EndpointIdentity>()?.Kind == "serve"
-            && appliance.ConfirmedAdministrator is { Length: >0 } admin
-            && ctx.Request.Headers["Tailscale-User-Login"].ToString() == admin;
-        // Serve strips caller-supplied identity headers. Only its dedicated private Unix socket is trusted.
         var authorization=ctx.Request.Headers.Authorization.ToString();
         bool bearer=ctx.Items["apiKey"] is ApiKeyInfo || authorization.StartsWith("Bearer ",StringComparison.OrdinalIgnoreCase) && auth.Authorized(authorization[7..]);
         var cookie=ctx.Request.Cookies["xur.session"];
         var remembered=auth.RememberBrowserSession(cookie);
         var setupSession=auth.CanSetup(cookie) ? cookie : authorization.StartsWith("Bearer ",StringComparison.Ordinal) && auth.CanSetup(authorization[7..]) ? authorization[7..] : null;
-        var authorized = remembered!=null || viaServe && auth.AccountConfigured || bearer;
+        // Only Serve's private socket can supply identity headers. QUIC verifies
+        // its own peer with tailscaled, independently of all request headers.
+        var authorized = remembered!=null || bearer || auth.AccountConfigured &&
+            appliance.ConfirmedAdministrator is { Length: >0 } admin &&
+            (ctx.Features.Get<EndpointIdentity>()?.Kind == "serve"
+                ? ctx.Request.Headers["Tailscale-User-Login"].ToString() == admin
+                : await tailnetHttp3.IsAdministrator(ctx, admin));
         bool setupBearer=setupSession!=null && authorization=="Bearer "+setupSession;
         ctx.Items["setupSession"]=setupSession;
         if (authorized) ctx.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name,auth.Username ?? "xur")],"bootstrap"));
@@ -486,6 +490,7 @@ async Task StartHost()
         finally{networkRefreshGate.Release();}
     });
     await app.StartAsync();
+    _ = tailnetHttp3.MaintainCertificate(app.Lifetime.ApplicationStopping);
     await using var switcher=new ProfileSwitcherBroker(profileManager,async(uid,cancellation)=> {
         using var response=await runtimeClient.GetAsync("/profile-switcher/session/"+uid,cancellation);
         if(response.StatusCode==System.Net.HttpStatusCode.NotFound)return null;

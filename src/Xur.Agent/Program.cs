@@ -71,6 +71,13 @@ if (!installer) _ = Task.Run(async () =>
         if (ports.ExitCode != 0)
             applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning,
                 "Could not open all manager ports. Check TCP 8443, UDP 8443 and TCP 3773.");
+        // Serve handles TCP in tailscaled. Only tailnet-to-tailnet QUIC needs a host rule.
+        var tailnet = await Processes.Run("firewall-cmd",
+            ["--add-rich-rule=rule family=ipv4 source address=100.64.0.0/10 destination address=100.64.0.0/10 port port=443 protocol=udp accept",
+             "--add-rich-rule=rule family=ipv6 source address=fd7a:115c:a1e0::/48 destination address=fd7a:115c:a1e0::/48 port port=443 protocol=udp accept"], 10);
+        if (tailnet.ExitCode != 0)
+            applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning,
+                "Could not allow Tailscale HTTP/3 on UDP 443. HTTPS through Serve remains available.");
     }
     catch (Exception error)
     {

@@ -74,6 +74,8 @@ shared memory pool for every application.
    password manager can suggest and save a strong password. Tailscale is available
    after installation. Direct HTTPS supports HTTP/3 when UDP **8443** is reachable
    and the client trusts the certificate. Keep TCP **8443** open for HTTP/2 and HTTP/1.1.
+   For the Tailscale HTTPS address, allow TCP **443** for Serve and UDP **443**
+   for HTTP/3 between the client and Xur on the tailnet.
 4. **Create a profile.** Open **Profiles**, add a workstation or model workload,
    select its GPUs, and save. Use the expanded profile picker on **Home** to load it.
    The first model start downloads its selected model files and current engine image.

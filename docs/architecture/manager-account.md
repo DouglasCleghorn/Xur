@@ -60,8 +60,10 @@ password manager. Save failures do not block login. Other
 browsers submit the native form for password-manager detection. Both paths retain
 server antiforgery validation and preserve input on token-refresh failures. Without
 JavaScript, stale forms return to sign-in with a retry message.
-Tailscale Serve terminates trusted HTTPS and proxies through its private Unix
-socket; it does not need to trust the LAN certificate.
+Tailscale Serve terminates TCP HTTPS and proxies through its private Unix
+socket. HTTP/3 uses the same Tailscale hostname and certificate directly in
+the manager. Both paths support the confirmed administrator. See
+[request security](request-security.md) for the identity checks on each path.
 
 Account setup has browser/password-manager hints (`username`, `new-password`,
 and length rules) and an accessible eye toggle; Xur does not generate passwords.

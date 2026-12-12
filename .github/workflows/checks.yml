@@ -39,6 +39,7 @@ jobs:
           dotnet publish src/Xur.Control -c Release -r linux-x64 --self-contained true -o .build/test-control
           dotnet run eng/prepare-msquic/app.cs -- .build/test-control
           XUR_CONTROL_BINARY="$PWD/.build/test-control/Xur.Control" python3 tests/Xur.Integration.Tests/browser-sessions.py --http3
+          LD_LIBRARY_PATH="$PWD/.build/test-control" dotnet run tests/Xur.Integration.Tests/tailnet-http3/app.cs -- .build/test-control/Xur.Control
           XUR_DOTNET="$(command -v dotnet)" python3 tests/Xur.Integration.Tests/profile-access.py
           python3 tests/Xur.Integration.Tests/desktop-timezone.py
           python3 tests/Xur.Integration.Tests/os-update.py
