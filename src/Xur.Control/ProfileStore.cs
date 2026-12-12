@@ -29,10 +29,12 @@ public sealed class ProfileStore : IDisposable
         using var c=db.CreateCommand();c.Transaction=transaction;c.CommandText="SELECT json FROM documents WHERE kind=$k AND id=$i";c.Parameters.AddWithValue("$k",kind);c.Parameters.AddWithValue("$i",id);
         return c.ExecuteScalar() is string json ? JsonSerializer.Deserialize<T>(json) : default;
     }
-    public T[] List<T>(string kind)
+    public T[] List<T>(string kind)=>Enumerate<T>(kind).ToArray();
+    internal IEnumerable<T> Enumerate<T>(string kind)
     {
         using var c=db.CreateCommand();c.Transaction=transaction;c.CommandText="SELECT json FROM documents WHERE kind=$k ORDER BY id";c.Parameters.AddWithValue("$k",kind);
-        using var r=c.ExecuteReader();var list=new List<T>();while(r.Read())list.Add(JsonSerializer.Deserialize<T>(r.GetString(0))!);return list.ToArray();
+        using var r=c.ExecuteReader();
+        while(r.Read())yield return JsonSerializer.Deserialize<T>(r.GetString(0))!;
     }
     public void Put<T>(string kind,string id,T value)
     {
