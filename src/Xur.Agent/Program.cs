@@ -330,7 +330,8 @@ if(!installer)
     }
 }
 var storageUsage=new StorageUsage(metrics,storage:dataStorage);
-var modelLibrary=new ModelLibrary(stateDir,dataStorage);
+var modelAvatars=new ModelAvatarCache(stateDir);
+var modelLibrary=new ModelLibrary(stateDir,dataStorage,avatars:modelAvatars);
 app.MapGet("/storage/move",()=>installer?Results.Conflict():Results.Json(new StorageMoveState(workloads.StorageMoveBusy,dataStorage.LastJob)));
 app.MapPost("/storage/estimate",async Task<IResult>(DataStorageRequest request)=>{
     if(installer)return Results.Conflict();
@@ -564,6 +565,8 @@ app.MapPost("/storage-usage/refresh",async Task<IResult>()=>{
 
 if(!installer)modelLibrary.Load();
 app.MapGet("/models",()=>installer?Results.Conflict():Results.Json(modelLibrary.Status()));
+app.MapGet("/models/avatars/{publisher}",IResult(string publisher)=>
+    !installer&&modelAvatars.Read(publisher) is {} image?Results.File(image.Bytes,image.Type):Results.NotFound());
 app.MapPost("/models/scan",()=>{if(installer)return Results.Conflict();modelLibrary.Start(true);return Results.Accepted();});
 app.MapPost("/models/delete",async Task<IResult>(ModelDeleteRequest request)=>{
     if(installer)return Results.Conflict();

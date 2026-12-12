@@ -71,11 +71,11 @@ static class ControlPanelRender
                 false,null,shares.Connections,modelsOnShare?100L<<30:24L<<30,ShareUsage:StorageShare.Build(shares,mounts)));
         });
         agent.MapGet("/models",()=>new ModelScanStatus(DateTimeOffset.UtcNow,false,[
-            new("Qwen/Qwen4-32B","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B/snapshots/example","Safetensors",62L<<30,18,"Xur model storage","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B"),
+            new("Qwen/Qwen4-32B","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B/snapshots/example","Safetensors",62L<<30,18,"Xur model storage","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B",AvatarPublisher:"Qwen"),
             new("GGUF fixture <safe>","/var/lib/xur/models/fixture.gguf","GGUF",1L<<30,1,"Xur model storage","/var/lib/xur/models/fixture.gguf"),
-            new("owner/fixture","/var/lib/containers/storage/volumes/xur-cache-fixture/_data/huggingface/hub/models--owner--fixture/snapshots/revision","Safetensors",2L<<30,1,"Persistent engine cache","/var/lib/containers/storage/volumes/xur-cache-fixture/_data/huggingface/hub/models--owner--fixture"),
+            new("owner/fixture","/var/lib/containers/storage/volumes/xur-cache-fixture/_data/huggingface/hub/models--owner--fixture/snapshots/revision","Safetensors",2L<<30,1,"Persistent engine cache","/var/lib/containers/storage/volumes/xur-cache-fixture/_data/huggingface/hub/models--owner--fixture",AvatarPublisher:"owner"),
             new("External fixture","/mnt/archive/external.gguf","GGUF",3L<<30,1,"Attached storage",DeleteUnavailableReason:"Only models in Xur-managed storage can be deleted here.")
-        ],[],[]));
+        ],[],[],AvatarsPending:true));
         agent.MapGet("/storage/trim",()=>new TrimStatus(false,"ActiveState=active\nNextElapseUSecRealtime=Mon 2026-12-14 00:30:00 MST","Result=success\nExecMainExitTimestamp=Mon 2026-12-07 00:31:16 MST",[new("ssd","/etc","/dev/nvme0n1p2[/ostree/deploy/default/deploy/"+new string('a',64)+".0/etc]","btrfs",1000,400,500,true,true,false),new("readonly","/boot","/dev/nvme1n1p1","ext4",1000,400,500,true,false,true)],[]));
         agent.MapGet("/updates/window",()=>new UpdateNotice(null));
         agent.MapGet("/updates",()=>new OsUpdateStatus(null,new("new","digest","image",false),null,null,false,true,false,null,""));

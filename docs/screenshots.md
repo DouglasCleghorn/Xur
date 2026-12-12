@@ -1,19 +1,29 @@
 # Screenshot and artwork register
 
+- 2026-12-12. Private Models tab captures from the working tree based on
+  `a3e728a` are under `.build/evidence/model-ui/`. The desktop and phone
+  screenshots `publisher-avatars-rounded-1280.png` and
+  `publisher-avatars-rounded-390.png` show centered Qwen, DeepSeek and
+  Meta Llama logos and the local model cube. They supersede the circular
+  design in `publisher-avatars.png`. Privacy review confirmed sample storage
+  paths and public publisher artwork with no credentials, private hostnames
+  or user identifiers. Keep the captures local and regenerate them when
+  model rows or avatar handling change.
+
 - 2026-12-12. The private T3 conversation about network share capacity
   contains desktop and phone previews of an inline usage chart. They show
   the share's display name and live space readings from an unspecified
   appliance version. Privacy review found no credentials, IDs or mount paths.
   Keep these previews in the conversation.
 
-- 2026-12-12. Private Storage manager captures from the working tree based on
-  `a3e728a` are in `.build/evidence/storage-dashboard/*.png`. The Overview,
-  Shares, Hosted here and Files views check capacity, free space, low-space
-  filtering, disconnected shares and matching icon colors at widths from
-  320 to 1440 pixels. The related
-  Files regression captures are in `.build/evidence/files-grid/*.png`.
-  Privacy review confirmed synthetic paths, accounts, addresses and usage
-  figures. Keep these test captures local and regenerate after layout changes.
+- 2026-12-12. Private Storage manager captures from working trees based on
+  `a3e728a` and `ce36675` are in `.build/evidence/storage-dashboard/*.png`.
+  The Overview, Shares, Hosted here and Files views check capacity, free
+  space, low-space filtering, disconnected shares and matching icon colors
+  at widths from 320 to 1440 pixels. The related Files regression captures
+  are in `.build/evidence/files-grid/*.png`. Privacy review confirmed
+  synthetic paths, accounts, addresses and usage figures. Keep these test
+  captures local and regenerate after layout changes.
 
 - On 2026-12-12 we reviewed `image.png` in the private T3 conversation about
   profile switch performance. The Profiles page capture shows repeated update
