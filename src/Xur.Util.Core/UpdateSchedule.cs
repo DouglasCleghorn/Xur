@@ -225,7 +225,9 @@ public sealed class UpdateSchedule(string directory, Runtime runtime, DurableFil
         }
         catch (Exception error)
         {
-            using var guard = await Guard(token);
+            // A cancelled check or deployment still needs a terminal receipt.
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var guard = await Guard(cleanup.Token);
             var current = DurableFiles.ReadObject(Window);
             if (SameWindow(current))
             {

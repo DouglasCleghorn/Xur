@@ -2,7 +2,8 @@ using Xur.Domain;
 using System.Text.Json;
 namespace Xur.Agent;
 
-public sealed class TimezoneSettings(string directory,Func<string,string[],int,Task<ProcessResult>>? runner=null, HttpClient? client=null)
+public sealed class TimezoneSettings(string directory,Func<string,string[],int,Task<ProcessResult>>? runner=null, HttpClient? client=null,
+    Action? zoneChanged=null)
 {
     readonly SemaphoreSlim gate=new(1,1);
     readonly Func<string,string[],int,Task<ProcessResult>> run=runner??((exe,args,timeout)=>Processes.Run(exe,args,timeout));
@@ -73,6 +74,7 @@ public sealed class TimezoneSettings(string directory,Func<string,string[],int,T
             await File.WriteAllTextAsync(Path.Combine(directory,"timezone.tmp"),zone+"\n");
             File.Move(Path.Combine(directory,"timezone.tmp"),Path.Combine(directory,"timezone"),true);
             TimeZoneInfo.ClearCachedData();
+            zoneChanged?.Invoke();
     }
     // Podman copies the host zone file, so images do not need their own tzdata.
     // Explicit TZ overrides images that bake in UTC. Containers are recreated by

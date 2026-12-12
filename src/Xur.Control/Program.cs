@@ -181,7 +181,7 @@ async Task StartHost()
         if(setupSession!=null && path=="/login") { ctx.Response.Redirect("/setup-account");return; }
         if(!authorized && !publicPath && !(setupSession!=null && setupPath))
         {
-            if(ctx.Request.Method=="GET" && !path.StartsWith("/api/") && !path.StartsWith("/robot/api/"))ctx.Response.Redirect(setupSession!=null?"/setup-account":"/login");
+            if(ctx.Request.Method=="GET" && path!="/updates/notice" && !path.StartsWith("/api/") && !path.StartsWith("/robot/api/"))ctx.Response.Redirect(setupSession!=null?"/setup-account":"/login");
             else if(setupSession!=null) { ctx.Response.StatusCode=403;await ctx.Response.WriteAsJsonAsync(new {error="Create your account first",setupRequired=true}); }
             else ctx.Response.StatusCode=401;
             return;
@@ -226,7 +226,6 @@ async Task StartHost()
     app.UseAntiforgery();
     app.MapGet("/api/page-state/tailscale",async()=>{await appliance.RefreshTailscale();return new {version=PagePolling.Tailscale(appliance)};});
     app.MapGet("/api/page-state/models",async()=>new{version=Canonical.Hash(await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"))});
-    app.MapGet("/api/page-state/updates",async (CancellationToken ct)=>await appliance.Agent.GetFromJsonAsync<UpdateProgress>("/updates/progress",ct));
     app.MapApiKeys(apiKeys);
     app.MapPost("/settings/huggingface",async Task<IResult>(HttpContext context)=> {
         var form=await context.Request.ReadFormAsync();

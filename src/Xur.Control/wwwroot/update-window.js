@@ -1,5 +1,5 @@
 (() => {
-    let notice = document.getElementById('update-window-notice');
+    const notice = document.getElementById('update-window-notice');
     if (!notice) return;
     const request = window.xurFetch ?? window.fetch;
     let timer, refreshing = false, submitting = false;
@@ -48,8 +48,10 @@
             if (submitting || previous !== shown()) return;
             const next = new DOMParser().parseFromString(html, 'text/html').getElementById('update-window-notice');
             if (!next) return;
-            notice.replaceWith(next);
-            notice = next;
+            // Keep the live region mounted when announcing a new window.
+            notice.hidden = next.hidden;
+            notice.dataset.ready = next.dataset.ready;
+            notice.replaceChildren(...next.childNodes);
             bind();
         } catch { /* Keep the last rendered notice during an outage. */ }
         finally { refreshing = false; schedule(); }

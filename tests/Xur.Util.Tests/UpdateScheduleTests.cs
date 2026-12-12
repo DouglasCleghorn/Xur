@@ -110,6 +110,18 @@ static class UpdateScheduleTests
             await s.Tick();await s.Schedule.Configure("enable",null,null);await s.Tick();
             Verify.That(s.State=="Cancelled" && s.Notices==0 && s.Checks==1,"Settings changes during checks cannot revive a cancelled window");
         }
+        using(var s=new Scheduler())
+        using(var stop=new CancellationTokenSource())
+        {
+            s.DuringCheck=()=>{stop.Cancel();return Task.FromCanceled(stop.Token);};
+            try
+            {
+                await s.Schedule.Tick(s.Execute,_=>Task.CompletedTask,stop.Token);
+                throw new Exception("Cancellation was swallowed");
+            }
+            catch(OperationCanceledException) when(stop.IsCancellationRequested){}
+            Verify.That(s.State=="Failed" && s.Stages==0,"Cancellation records a terminal receipt without staging");
+        }
         using(var s=new Scheduler {Fail=true})
         {
             await s.Tick();s.Clock.Now=s.Clock.Now.AddMinutes(15);

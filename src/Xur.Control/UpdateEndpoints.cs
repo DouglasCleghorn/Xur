@@ -50,6 +50,16 @@ public static class UpdateEndpoints
         }
         app.MapPost("/api/update-all",()=>UpdateAll(false));
         app.MapPost("/updates/all",()=>UpdateAll(true));
+        app.MapGet("/api/page-state/updates",async Task<IResult>(CancellationToken ct)=> {
+            if(device.Installer)return Results.Conflict();
+            try
+            {
+                var progress=await device.Agent.GetFromJsonAsync<UpdateProgress>("/updates/progress",ct);
+                return progress==null?Results.StatusCode(503):Results.Ok(progress);
+            }
+            catch(Exception e) when(!ct.IsCancellationRequested && e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+            {return Results.StatusCode(503);}
+        });
         app.MapGet("/updates/notice",async Task<IResult>(string? shown,CancellationToken ct)=> {
             if(device.Installer)return Results.NotFound();
             var snapshot=await UpdateWindowNotice.Read(device,ct);

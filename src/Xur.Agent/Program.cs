@@ -158,7 +158,7 @@ app.MapPost("/network/wifi/connect",async Task<IResult>(WifiConnectRequest reque
 var ntpSettings=new NtpSettings();
 app.MapGet("/ntp",async Task<IResult>()=> {try{return Results.Json(await ntpSettings.Read());}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});
 app.MapPost("/ntp",async Task<IResult>(NtpRequest request)=> {try{return Results.Json(await ntpSettings.Set(request));}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
-var timezoneSettings=new TimezoneSettings(stateDir);
+var timezoneSettings=new TimezoneSettings(stateDir,zoneChanged:osStatus.Invalidate);
 if(!installer){_=Task.Run(async()=>{try{await ntpSettings.Initialize();}catch(Exception e){Console.Error.WriteLine("NTP default setup: "+e.Message);}});_=Task.Run(()=>timezoneSettings.Initialize(app.Lifetime.ApplicationStopping));}
 app.MapPost("/timezone/refresh",async Task<IResult>()=>{try{return Results.Json(await timezoneSettings.Refresh());}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
 app.MapGet("/timezone",async Task<IResult>()=> {try{return Results.Json(await timezoneSettings.Read());}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});

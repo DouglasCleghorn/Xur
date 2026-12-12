@@ -16,7 +16,9 @@ static class TimezoneTests
         }
         try
         {
-            var settings=new TimezoneSettings(dir,Run);var result=await settings.Set("Asia/Kolkata");
+            int changes=0;
+            var settings=new TimezoneSettings(dir,Run,zoneChanged:()=>changes++);var result=await settings.Set("Asia/Kolkata");
+            check(changes==1,"Applying a timezone invalidates the cached automatic update schedule");
             check(result.Current=="Asia/Kolkata"&&File.ReadAllText(Path.Combine(dir,"timezone")).Trim()==result.Current,"Global timezone is applied and saved for installer handoff");
             check((await new TimezoneSettings(dir,Run).Read()).Current==result.Current,"A new settings instance reads the persistent system timezone");
             foreach(var bad in new[]{"../../etc/passwd","UTC;reboot","Unknown/Zone","","UTC\nAmerica/Denver"})
@@ -26,6 +28,7 @@ static class TimezoneTests
                 check(rejected&&calls.Count(c=>c[0]=="set-timezone")==before,"Unknown or malformed timezone never reaches timedatectl: "+bad.Replace('\n',' '));
             }
             fail=true;try{await settings.Set("UTC");throw new Exception("Failure accepted");}catch(InvalidOperationException){}
+            check(changes==1,"Rejected timezone changes do not invalidate update status");
             check(File.ReadAllText(Path.Combine(dir,"timezone")).Trim()=="Asia/Kolkata","Failed timezone change does not overwrite saved selection");
             check(TimezoneSettings.ContainerArguments().Contains("--tz=local")&&TimezoneSettings.ContainerArguments().Contains("--env=TZ=:/etc/localtime"),"Model and generic container timezone uses host zone data even without image tzdata");
             var stationZone=TimezoneSettings.StationEnvironment[3..];

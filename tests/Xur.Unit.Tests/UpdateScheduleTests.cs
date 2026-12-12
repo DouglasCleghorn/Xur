@@ -45,6 +45,7 @@ static class UpdateScheduleTests
         UpdateNotice notice=new(null);
         int fullReads=0;
         agent.MapGet("/updates/window",()=>notice);
+        agent.MapGet("/updates/progress",IResult ()=>fail?Results.StatusCode(503):Results.Json(progress));
         agent.MapGet("/application-updates",()=>Results.Json(application));
         agent.MapGet("/updates",()=>{fullReads++;return Results.Problem();});
         agent.MapPost("/updates",IResult(OsUpdateAction value)=>{received=value;return fail?Results.Conflict(new{error="This window has ended"}):Results.Accepted();});
@@ -57,6 +58,8 @@ static class UpdateScheduleTests
         try
         {
             await agent.StartAsync();await control.StartAsync();using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){BaseAddress=new Uri(control.Urls.Single())};
+            check(await client.GetFromJsonAsync<UpdateProgress>("/api/page-state/updates")==progress,
+                "Page refreshes receive compact update progress");
             var available=(await client.GetFromJsonAsync<JsonObject>("/api/application-updates"))!["available"]!;
             check(available["sequence"]?.GetValue<long>()==42 && available["sha256"]?.GetValue<string>()=="private checksum" &&
                 available["bytes"]?.GetValue<long>()==12345,"Cached application status preserves signed release metadata for API clients");
@@ -76,6 +79,8 @@ static class UpdateScheduleTests
             using var skipped=await client.PostAsJsonAsync("/local/updates/skip",new OsUpdateAction("stage",WindowId:"123"));
             check(skipped.StatusCode==HttpStatusCode.Accepted && received is {Action:"skip",WindowId:"123"},"Private console skip route preserves the window ID and fixes the action to its route");
             fail=true;using var stale=await client.PostAsJsonAsync("/api/updates",new OsUpdateAction("skip",WindowId:"123"));
+            check((await client.GetAsync("/api/page-state/updates")).StatusCode==HttpStatusCode.ServiceUnavailable,
+                "Unavailable Agent progress returns a retryable response");
             check(stale.StatusCode==HttpStatusCode.Conflict && (await stale.Content.ReadAsStringAsync()).Contains("window has ended"),"Stale skip requests preserve the host's conflict response");
             var count=received;
             using var bad=await client.PostAsync("/updates/action",new FormUrlEncodedContent([new("action","schedule"),new("days","Monday"),new("warningMinutes","15")]));

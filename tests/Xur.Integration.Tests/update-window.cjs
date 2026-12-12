@@ -12,8 +12,9 @@ const script = fs.readFileSync('src/Xur.Control/wwwroot/update-window.js', 'utf8
         const form = { elements:{windowId:{value:id}}, querySelector:()=>button,
             addEventListener:(_,callback)=>{form.submit=()=>callback({preventDefault(){}});} };
         return {hidden:!id, dataset:{ready:'true'}, button, message, form,
-            querySelector:selector=>selector==='form'?form:selector==='time'?null:message,
-            replaceWith:node=>{current=node;}};
+            querySelector(selector){return selector==='form'?this.form:selector==='time'?null:this.message;},
+            get childNodes(){return [this.form,this.message,this.button];},
+            replaceChildren(...nodes){[this.form,this.message,this.button]=nodes;}};
     }
     current=fragment('123');
     const document = { hidden:false, getElementById:()=>current, addEventListener:(_,callback)=>{visibility=callback;} };
@@ -36,10 +37,12 @@ const script = fs.readFileSync('src/Xur.Control/wwwroot/update-window.js', 'utf8
         setTimeout:(callback,ms)=>{timer=callback;delay=ms;return 1;},clearTimeout:()=>{timer=null;}});
     assert.equal(reads.length,0,'A rendered page performs no initial status fetch');
     assert.equal(delay,5000);
+    const region=current;
     await timer();assert(current.hidden);assert.equal(delay,30000);
     next='456';await timer();assert(!current.hidden);
-    const previous=current;
-    await timer();assert.equal(current,previous,'204 keeps the existing form');
+    assert.equal(current,region,'New notices keep the existing live region');
+    const previous=current.form;
+    await timer();assert.equal(current.form,previous,'204 keeps the existing form');
     reject=true;await current.form.submit();
     assert.match(current.message.textContent,/ended or changed/);assert(!current.button.disabled);
     reject=false;pending={};const refresh=timer();

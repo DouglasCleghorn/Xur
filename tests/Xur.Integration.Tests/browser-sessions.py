@@ -107,6 +107,7 @@ with tempfile.TemporaryDirectory(prefix='s-', dir=runtime) as tmp:
     try:
         start()
         assert request('GET', '/robot/')[1]['Location'] == '/login'
+        assert request('GET', '/updates/notice')[0] == 401
         assert request('GET', '/robot/csrf')[1]['Location'] == '/login'
         assert request('POST', '/robot/api/start-controller', '{}', {'Content-Type': 'application/json'})[0] == 401
         local = http.client.HTTPConnection('localhost')
