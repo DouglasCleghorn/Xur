@@ -247,7 +247,7 @@ async Task StartHost()
     app.MapStaticAssets().WithMetadata(new PublicStaticAsset());
     app.UseAntiforgery();
     app.MapGet("/api/page-state/tailscale",async()=>{await appliance.RefreshTailscale();return new {version=PagePolling.Tailscale(appliance)};});
-    app.MapGet("/api/page-state/models",async()=>new{version=Canonical.Hash(await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"))});
+    app.MapGet("/api/page-state/models",async()=>new{version=PagePolling.Models(await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"))});
     app.MapApiKeys(apiKeys);
     app.MapPost("/settings/huggingface",async Task<IResult>(HttpContext context)=> {
         var form=await context.Request.ReadFormAsync();
@@ -287,6 +287,13 @@ async Task StartHost()
         return Results.Redirect("/settings?error="+Uri.EscapeDataString(error));
     });
     app.MapGet("/api/models",async()=>await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"));
+    app.MapGet("/api/models/avatars/{publisher}",async Task<IResult>(string publisher,CancellationToken token)=>{
+        if(!ModelFolder.ValidPublisher(publisher))return Results.NotFound();
+        using var response=await appliance.Agent.GetAsync("/models/avatars/"+publisher,token);
+        var type=response.Content.Headers.ContentType?.MediaType;
+        if(!response.IsSuccessStatusCode||type is not ("image/png" or "image/jpeg" or "image/webp"))return Results.NotFound();
+        return Results.File(await response.Content.ReadAsByteArrayAsync(token),type);
+    });
     app.MapPost("/api/models/scan",async()=>Results.StatusCode((int)(await appliance.Agent.PostAsync("/models/scan",null)).StatusCode));
     app.MapPost("/models/scan",async()=>{await appliance.Agent.PostAsync("/models/scan",null);return Results.Redirect("/models");});
     app.MapPost("/models/import/preview",async(HttpContext ctx)=>{

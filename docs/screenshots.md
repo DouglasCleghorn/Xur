@@ -8,6 +8,16 @@
   All paths, models, drive information and accounts are synthetic. Keep these
   captures local and regenerate when the affected controls change.
 
+- 2026-12-12. Private Models tab captures from the working tree based on
+  `a3e728a` are under `.build/evidence/model-ui/`. The desktop and phone
+  screenshots `publisher-avatars-rounded-1280.png` and
+  `publisher-avatars-rounded-390.png` show centered Qwen, DeepSeek and
+  Meta Llama logos and the local model cube. They supersede the circular
+  design in `publisher-avatars.png`. Privacy review confirmed sample storage
+  paths and public publisher artwork with no credentials, private hostnames
+  or user identifiers. Keep the captures local and regenerate them when
+  model rows or avatar handling change.
+
 - On 2026-12-12 we reviewed `image.png` in the private T3 conversation about
   profile switch performance. The Profiles page capture shows repeated update
   requests in the DevTools Network panel. The capture date and installed
