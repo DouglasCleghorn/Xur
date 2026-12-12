@@ -556,8 +556,11 @@ resume on the new process, keep the current document and reattach its live
 subscriptions. If the process crashes, the pause is missed or a new build
 rejects the checkpoint, the tab waits for the authenticated Blazor endpoint
 and reloads when the focused editor is idle. An expired session returns to
-sign-in. The reboot screen checks availability over HTTP because the manager process
-itself goes away.
+sign-in. After the pause, the installed manager gives the host three seconds
+by default to drain remaining requests, so an unreachable HTTP/3 peer cannot
+hold up a restart until the QUIC timeout. Requests still open at the deadline
+can be interrupted. The reboot screen checks availability over HTTP because
+the manager process itself goes away.
 
 Run the following checks for this path. The HTTPS suite uses a built manager
 with precompressed assets and the local browser test dependencies.

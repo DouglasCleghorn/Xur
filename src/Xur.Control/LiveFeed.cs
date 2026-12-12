@@ -195,15 +195,17 @@ public sealed class LiveSessions(ILogger<LiveSessions> log)
 // A retained circuit can survive a network interruption. Pause its reads immediately.
 public sealed class LiveConnection(AuthenticationStateProvider authentication, LiveSessions sessions) : CircuitHandler
 {
-    string? browser;
+    // Sign-out arrives on the HTTP request thread, outside the circuit.
+    volatile string? browser;
+    volatile bool signedOut;
     public bool Connected { get; private set; }
-    public bool SignedOut { get; private set; }
+    public bool SignedOut => signedOut;
     public event Action? Changed;
 
     void EndSession(string id)
     {
         if (id != browser) return;
-        SignedOut = true;
+        signedOut = true;
         Changed?.Invoke();
     }
 

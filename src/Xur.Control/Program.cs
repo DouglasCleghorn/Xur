@@ -81,6 +81,10 @@ async Task StartHost()
     var auth = new Bootstrap(signingKey:Bootstrap.LoadSigningKey(identityDirectory),directory:identityDirectory);
     var apiKeys=new ApiKeys(identityDirectory);
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args=Array.Empty<string>(), ContentRootPath=AppContext.BaseDirectory });
+    // After the circuit pause, a vanished HTTP/3 peer can leave Kestrel
+    // waiting for QUIC acknowledgement. Bound the remaining host shutdown.
+    if (!appliance.Installer && builder.Configuration["shutdownTimeoutSeconds"] == null)
+        builder.Host.ConfigureHostOptions(options => options.ShutdownTimeout = TimeSpan.FromSeconds(3));
     builder.Logging.ClearProviders();
     var applicationLog = new ApplicationLog("xur-control");
     builder.Logging.AddProvider(applicationLog);

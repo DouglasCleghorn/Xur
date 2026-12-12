@@ -85,7 +85,12 @@
                 if (response.ok) {
                     if (paused) {
                         try { if (await Blazor.resumeCircuit()) return; }
-                        catch { /* A new build may reject the checkpoint. */ }
+                        catch {
+                            // The process might have stopped again during the
+                            // handshake. Recheck availability before reloading.
+                            setTimeout(() => recover(false), 1000);
+                            return;
+                        }
                     }
                     banner.textContent = 'Xur is back. This page will refresh when you finish editing.';
                     window.xurLive.reloadWhenIdle();
@@ -102,6 +107,10 @@
         Blazor.start({circuit: {reconnectionOptions:{maxRetries:3, retryIntervalMilliseconds:1000},
             configureSignalR: builder => builder.withUrl('/_blazor', {
             headers: {RequestVerificationToken: token}
-        })}});
+        })}}).catch(() => {
+            // A permanent startup error must not cause an automatic reload loop.
+            banner.hidden = false;
+            banner.textContent = 'Live updates could not start. Refresh this page to reconnect.';
+        });
     });
 })();
