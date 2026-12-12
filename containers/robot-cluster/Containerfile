@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0.402-noble AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /source
 COPY global.json Directory.Build.props ./
@@ -6,7 +6,7 @@ COPY containers/robot-cluster/ containers/robot-cluster/
 RUN dotnet restore containers/robot-cluster/Xur.Robot.Backup.csproj --locked-mode -r linux-x64 && \
     dotnet publish containers/robot-cluster/Xur.Robot.Backup.csproj -c Release -r linux-x64 --no-restore \
       -p:TreatWarningsAsErrors=true -o /out && test ! -e /out/libcoreclr.so
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble
+FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute
 WORKDIR /app
 COPY --from=build /out/Xur.Robot.Backup ./Xur.Robot.Backup
 COPY --from=build /usr/share/dotnet/LICENSE.txt /app/licenses/dotnet-LICENSE.txt

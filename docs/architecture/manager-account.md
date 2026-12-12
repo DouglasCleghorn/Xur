@@ -91,4 +91,4 @@ The in-memory fallback lasts only until the process restarts; journal retention
 controls older records. These changes cannot recover errors that older builds
 discarded before logging was enabled.
 
-Hashing reference: [ASP.NET Core PasswordHasher](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.identity.passwordhasher-1?view=aspnetcore-10.0).
+Hashing reference: [ASP.NET Core PasswordHasher](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.identity.passwordhasher-1?view=aspnetcore-11.0).

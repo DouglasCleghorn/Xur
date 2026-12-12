@@ -100,6 +100,18 @@ public sealed partial class DirectoryTree : IDisposable
         var fd = Fcntl(handle, 1030, 0); Check(fd, "Could not duplicate descriptor");
         return new(fd, true);
     }
+    // openat2 must use O_NONBLOCK until we know this isn't a FIFO. On .NET 11
+    // FileStream treats that flag as asynchronous even on a seekable file.
+    // Only change an exclusively owned descriptor, before duplicating it.
+    public static void PrepareForSeeking(SafeFileHandle file)
+    {
+        const int getFlags = 3, setFlags = 4;
+        if (Inspect(file).Kind != "file") throw new IOException("Expected a regular file.");
+        var flags = Fcntl(file, getFlags, 0);
+        Check(flags, "Could not inspect file status flags");
+        if ((flags & NonBlock) != 0)
+            Check(Fcntl(file, setFlags, flags & ~NonBlock), "Could not enable seeking");
+    }
     static SafeFileHandle OpenAbsolute(string path, int flags)
     {
         var fd = OpenNative(path, flags | CloseOnExec | NonBlock); Check(fd, "Could not open item");

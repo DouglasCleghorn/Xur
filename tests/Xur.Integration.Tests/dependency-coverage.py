@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Exercise missing coverage and manifest/artifact drift without network writes."""
 import importlib.util
+import io
 import json
+import os
 import pathlib
 import sys
 import tempfile
+from unittest.mock import patch
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -33,11 +36,32 @@ with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     write('docs/development/dependencies.md', 'Manual checks')
-    write('global.json', json.dumps({'sdk': {'version': '10.0.100', 'rollForward': 'disable'}}))
-    write('containers/robot/Containerfile', 'FROM mcr.microsoft.com/dotnet/sdk:10.0.101-noble AS build\n')
-    assert any('SDK image must match global.json' in e for e in module.check(root, config))
-    write('containers/robot/Containerfile', 'FROM mcr.microsoft.com/dotnet/sdk:10.0.100-noble AS build\n')
-    assert not any('SDK image must match global.json' in e for e in module.check(root, config))
+    write('global.json', json.dumps({'sdk': {'version': '11.0.100', 'rollForward': 'latestFeature', 'allowPrerelease': False}}))
+    for image in ('sdk', 'runtime-deps'):
+        write('containers/robot/Containerfile', f'FROM mcr.microsoft.com/dotnet/{image}:10.0-resolute AS build\n')
+        assert any('image channel must match global.json' in e for e in module.check(root, config))
+        write('containers/robot/Containerfile', f'FROM mcr.microsoft.com/dotnet/{image}:11.0-resolute AS build\n')
+        assert not any('image channel must match global.json' in e for e in module.check(root, config))
+    write('.github/workflows/checks.yml', "  dotnet-version: '10.0.x'\n")
+    write('Directory.Build.props', '<Project><TargetFramework>net10.0</TargetFramework></Project>')
+    errors = module.check(root, config)
+    assert any('workflow SDK channel must match global.json' in e for e in errors)
+    assert any('target framework must match global.json' in e for e in errors)
+    # Neither a preview SDK nor a corrupt archive may replace a working SDK.
+    import dotnet_sdk
+    with patch.dict(os.environ, XUR_DOTNET='', XUR_BUILD_ROOT=temporary), patch.object(dotnet_sdk, 'ROOT', root):
+        sdk = {'version': '11.0.101', 'files': [{'rid': 'linux-x64', 'url': 'https://fixture/sdk.tar.gz', 'hash': '0'*128}]}
+        for version, error in [('11.0.101-preview.1', 'Invalid stable'), ('11.0.101', 'SHA-512 mismatch')]:
+            metadata = {'latest-sdk': version, 'releases': [{'sdks': [sdk]}]}
+            downloads = [io.BytesIO(json.dumps(metadata).encode()), io.BytesIO(b'corrupt archive')]
+            with patch('urllib.request.urlopen', side_effect=downloads):
+                try:
+                    dotnet_sdk.select()
+                except ValueError as exc:
+                    assert error in str(exc)
+                else:
+                    raise AssertionError(f'Accepted invalid SDK {version}')
+            assert not (root/'sdks'/version).exists()
     write('eng/new-project/package.json', '{"dependencies":{"example":"1.0.0"}}')
     write('eng/new-project/package-lock.json', '{"packages":{"":{"dependencies":{"example":"2.0.0"}}}}')
     write('eng/new-lock.json', '{}')
@@ -58,4 +82,20 @@ with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
     assert len([e for e in errors if 'eng/local/Containerfile: local image' in e]) == 2
     ignored = config | {'updates': [*config['updates'], local_entry | {'ignore': [{'dependency-name': 'localhost/*'}]}]}
     assert not any('eng/local/Containerfile' in e for e in module.check(root, ignored))
-print('Missing ecosystems, new unmanaged manifests, undocumented locks and unignored local images are rejected.')
+
+spec = importlib.util.spec_from_file_location('msquic', ROOT / 'eng/prepare-msquic.py')
+msquic = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(msquic)
+index = '\n\n'.join(f'Package: libmsquic\nArchitecture: {arch}\nVersion: {version}'
+                    for arch, version in [('amd64', '2.9.0'), ('amd64', '2.10.0'), ('arm64', '2.12.0'),
+                                          ('amd64', '2.11.0-rc1'), ('amd64', '3.0.0')])
+assert msquic.latest(index)['Version'] == '2.10.0'
+with patch.object(msquic, 'fetch', return_value=b'wrong package'):
+    for digest in (None, '', '0'*64):
+        try:
+            msquic.verified('fixture', digest)
+        except ValueError as exc:
+            assert 'SHA-256' in str(exc)
+        else:
+            raise AssertionError('Accepted unverified MsQuic package')
+print('Dependency coverage, SDK channel, MsQuic selection and archive verification passed.')

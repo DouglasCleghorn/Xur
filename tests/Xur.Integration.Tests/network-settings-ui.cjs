@@ -2,7 +2,7 @@ const {chromium}=require('../../.build/browser/node_modules/playwright');
 const {execFileSync}=require('child_process'),fs=require('fs'),path=require('path'),assert=require('assert/strict');
 (async()=>{
  const out=path.resolve('.build/evidence/network-ui');fs.mkdirSync(out,{recursive:true});
- execFileSync(process.env.XUR_DOTNET||path.join(process.env.HOME,'.local/share/xur-build/dotnet/dotnet'),['run','--project','tests/Xur.Unit.Tests','-c','Release','--','--control-panel-render',out],{stdio:'pipe'});
+ execFileSync(process.env.XUR_DOTNET||'dotnet',['run','--project','tests/Xur.Unit.Tests','-c','Release','--','--control-panel-render',out],{stdio:'pipe'});
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();let submitted,scanRequest,connectRequest,scanHeaders,connectHeaders,failScan=false,failConnect=false,delayScan=false,releaseScan,delayConnect=false,releaseConnect;

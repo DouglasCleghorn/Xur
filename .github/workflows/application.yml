@@ -5,15 +5,15 @@ permissions:
   contents: read
 jobs:
   application:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          global-json-file: global.json
+          dotnet-version: '11.0.x'
       - name: Build and test application
         run: |
-          sudo apt-get install -y clang zlib1g-dev
+          sudo apt-get install -y clang zlib1g-dev gpg gpgv dpkg libnuma1
           export XUR_DOTNET="$(command -v dotnet)"
           python3 eng/build-app-bundle.py
           dotnet run --project tests/Xur.Unit.Tests -c Release

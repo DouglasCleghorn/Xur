@@ -1,13 +1,13 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Deterministic>true</Deterministic>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Util' or '$(MSBuildProjectName)' == 'Xur.Util.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot' or '$(MSBuildProjectName)' == 'Xur.Robot.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Protocol' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Tests'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.Mcp' or '$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Util' or '$(MSBuildProjectName)' == 'Xur.Util.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot' or '$(MSBuildProjectName)' == 'Xur.Robot.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Protocol' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Tests'">
     <BaseOutputPath>$(MSBuildProjectDirectory)/.build/bin/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/.build/obj/</BaseIntermediateOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**;.build/**</DefaultItemExcludes>

@@ -8,16 +8,17 @@ import urllib.request, urllib.parse, urllib.error
 def tls_open(*args,**kwargs):return urllib.request.urlopen(*args,context=ssl._create_unverified_context(),**kwargs)
 repo=pathlib.Path(__file__).resolve().parents[2]
 passed=[]
-runtime=repo/'.build/auth';runtime.mkdir(parents=True,exist_ok=True)
+# Leave room for the manager's nested Unix sockets in long checkout paths.
+runtime=repo/'.build';runtime.mkdir(parents=True,exist_ok=True)
 binary=pathlib.Path(os.environ.get('XUR_CONTROL_BINARY',str(repo/'.build/context/publish/control/Xur.Control'))).resolve()
-with tempfile.TemporaryDirectory(prefix='m-',dir=runtime) as temp:
+with tempfile.TemporaryDirectory(prefix='',dir=runtime) as temp:
     root=pathlib.Path(temp); (root/'bin').mkdir()
-    (root/'run').mkdir(mode=0o700)
-    (root/'run/administrator.json').write_text(json.dumps({'login':'test-admin@example.invalid'}))
+    run=root/'r';run.mkdir(mode=0o700)
+    (run/'administrator.json').write_text(json.dumps({'login':'test-admin@example.invalid'}))
     client=root/'bin/tailscale'
     client.write_text('#!/bin/sh\nif [ "$1" = status ]; then echo \'{"BackendState":"NeedsLogin"}\'; else echo https://login.tailscale.com/a/test-only-fixture; sleep 120; fi\n')
     client.chmod(0o700)
-    env=dict(os.environ,XUR_RUN=str(root/'run'),XUR_PORT='18070',XUR_MODE='Installed',XUR_STATE=str(root/'run'),XUR_CONSOLE='stdio',PATH=str(root/'bin')+':'+os.environ['PATH'])
+    env=dict(os.environ,XUR_RUN=str(run),XUR_PORT='18070',XUR_MODE='Installed',XUR_STATE=str(run),XUR_CONSOLE='stdio',PATH=str(root/'bin')+':'+os.environ['PATH'])
     fixed=''.join(secrets.choice('0123456789ABCDEFGHJKMNPQRSTVWXYZ') for _ in range(6))
     operation=None
     discovery_done=False
@@ -61,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='m-',dir=runtime) as temp:
                 status=b'HTTP/1.1 409 Conflict' if report_busy else b'HTTP/1.1 200 OK'
                 body=json.dumps({'error':'System diagnostics are already collecting.'} if report_busy else {'schema':1,'probes':[],'gpuOwners':{}}).encode()
             self.wfile.write(status+b'\r\nContent-Type: application/json\r\nContent-Length: '+str(len(body)).encode()+b'\r\nConnection: close\r\n\r\n'+body)
-    server=socketserver.UnixStreamServer(str(root/'run/agent.sock'),ConfigHandler)
+    server=socketserver.UnixStreamServer(str(run/'agent.sock'),ConfigHandler)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     proc=subprocess.Popen([str(binary)],cwd=binary.parent,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
     try:
@@ -111,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='m-',dir=runtime) as temp:
         def unix_request(name,path,headers=None):
             connection=http.client.HTTPConnection('localhost')
             connection.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-            connection.sock.connect(str(root/'run'/name))
+            connection.sock.connect(str(run/name))
             connection.request('GET',path,headers=headers or {})
             response=connection.getresponse();result=response.status,response.read().decode();connection.close();return result
         check(unix_request('control.sock','/local/login')[0]==200,'Private control socket serves local CLI requests')
@@ -155,19 +156,19 @@ with tempfile.TemporaryDirectory(prefix='m-',dir=runtime) as temp:
         check(status==200 and 'Control panel' in body,'Browser creates account and receives manager session')
         check('Access code:' not in unix_request('control.sock','/local/login')[1],'Local CLI hides token after account setup')
         check(unix_request('serve.sock','/network',{'Tailscale-User-Login':'test-admin@example.invalid'})[0]==200,'Confirmed tailnet identity works after account setup')
-        check(password not in (root/'run/manager-account.json').read_text(),'Only a password hash is persisted')
-        check((root/'run/manager-account.json').stat().st_mode & 0o777==0o600,'Account file permissions are private')
+        check(password not in (run/'manager-account.json').read_text(),'Only a password hash is persisted')
+        check((run/'manager-account.json').stat().st_mode & 0o777==0o600,'Account file permissions are private')
         check("Control panel" in request('/')[1], 'Installed dashboard is available after authentication')
         check(request('/install/storage')[0]==404 and request('/api/install/approve',{})[0]==404,'Device installation routes are removed from the web manager')
         check(request('/network')[0]==200,'Authenticated network page available')
         settings=request('/settings')[1]
         # Fail staging before any host configuration is read. The mapped route
         # must execute its IResult so the browser sees the error redirect.
-        (root/'run/backups').write_text('Blocked backup staging fixture')
+        (run/'backups').write_text('Blocked backup staging fixture')
         try:
             backup_status,backup_page=request('/settings/backup')
             check(backup_status==200 and 'Backup could not be completed.' in backup_page and 'No incomplete archive was downloaded.' in backup_page,'Backup route writes its error redirect instead of returning an empty response')
-        finally:(root/'run/backups').unlink()
+        finally:(run/'backups').unlink()
         assigned=json.loads(subprocess.check_output(['ip','-j','address','show']))
         check(all(address['local'] in settings for interface in assigned for address in interface['addr_info'] if not ipaddress.ip_address(address['local']).is_loopback), 'Settings lists every observed non-loopback IPv4 and IPv6 address')
         check('name="zone"' in settings and 'Asia/Kolkata' in settings and 'action="/settings/timezone"' in settings,'Settings renders the available system timezones')

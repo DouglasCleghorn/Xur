@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using System.Security.Claims;
 using System.Text.Json;
 using Xur.Control;
@@ -109,7 +110,24 @@ async Task StartHost()
     var serveSocket = Path.Combine(appliance.RunDirectory,"serve.sock"); File.Delete(serveSocket);
     var unslothSocket=Path.Combine(appliance.RunDirectory,"unsloth.sock");File.Delete(unslothSocket);
     builder.WebHost.ConfigureKestrel(k => {
-        if(!appliance.Installer){k.ListenAnyIP(appliance.Port);k.ListenAnyIP(appliance.Port+363,o=>o.UseHttps(LocalTls.Load(identityDirectory)));}
+        if (!appliance.Installer)
+        {
+            k.ListenAnyIP(appliance.Port);
+            var httpsPort = appliance.Port + 363;
+            k.ListenAnyIP(httpsPort, listener =>
+            {
+                // Only direct HTTPS offers QUIC. Keep the same TLS identity and
+                // TCP protocols on hosts where the native transport is unavailable.
+                if (LocalTls.QuicUnavailableReason(httpsPort) is { } reason)
+                {
+                    listener.Protocols = HttpProtocols.Http1AndHttp2;
+                    applicationLog.Write("Startup", LogLevel.Warning, $"QUIC unavailable ({reason}). Serving HTTPS over HTTP/1.1 and HTTP/2.");
+                }
+                else
+                    listener.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
+                listener.UseHttps(LocalTls.Load(identityDirectory));
+            });
+        }
         k.ListenUnixSocket(socket,l=>l.Use(next=>connection=>{connection.Features.Set(new EndpointIdentity("local"));return next(connection);}));
         if(!appliance.Installer)k.ListenUnixSocket(serveSocket,l=>l.Use(next=>connection=>{connection.Features.Set(new EndpointIdentity("serve"));return next(connection);}));
         if(!appliance.Installer)k.ListenUnixSocket(unslothSocket,l=>l.Use(next=>connection=>{connection.Features.Set(new EndpointIdentity("unsloth"));return next(connection);}));

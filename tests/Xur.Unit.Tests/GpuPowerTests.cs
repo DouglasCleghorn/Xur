@@ -6,7 +6,7 @@ static class GpuPowerTests
 {
  public static async Task Run(Action<bool,string> check)
  {
-  var root=Path.GetFullPath(".build/evidence/power-"+Guid.NewGuid().ToString("N")[..12]);Directory.CreateDirectory(root);
+  var root=Path.GetFullPath(".build/evidence/power-"+Guid.NewGuid().ToString("N")[..8]);Directory.CreateDirectory(root);
   try{
    var gpu=new GpuDevice("0000:01:00.0","NVIDIA","RTX 3090","nvidia","0",24576,[],[]);
    GpuDevice[] cards=[gpu];string uuid="GPU-first";double current=350;int writes=0;bool reject=false,ignore=false;

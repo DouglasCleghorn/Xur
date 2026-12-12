@@ -7,6 +7,15 @@ host and port. Fetch Metadata rejects cross-origin and sibling-site subrequests;
 opaque (`null`) origins are rejected. The referrer policy is `same-origin` so local
 forms retain their real origin while external sites receive no referrer.
 
+Direct manager HTTPS uses HTTP/1.1 and HTTP/2 over TCP 8443 and advertises
+HTTP/3 over UDP 8443 through `Alt-Svc`. All three use the same certificate
+and authentication checks. Some clients require a trusted certificate for QUIC
+even after a user has accepted a self-signed certificate in the browser.
+When MsQuic is unavailable or UDP is already occupied at startup, the manager
+logs a warning and serves HTTPS over TCP alone. Keep TCP accessible even on
+networks that permit UDP. Tailscale Serve handles its own TLS connection.
+The installer continues to use local sockets.
+
 Cookie-authenticated mutations require ASP.NET Core antiforgery validation.
 Secure cookies (Lax for remembered sign-in, Strict for setup and antiforgery),
 frame blocking, `form-action 'self'`, and the origin check are additional
@@ -46,7 +55,7 @@ temporary file in an owner-only directory during ETag calculation; the spool is 
 token and origin checks restrict access to the compression oracle (BREACH).
 
 Public, immutable-at-publication static assets contain no user data or credentials.
-.NET 10 `MapStaticAssets` serves their publish-time gzip/Brotli variants and
+.NET 11 `MapStaticAssets` serves their publish-time gzip/Brotli variants and
 content-based ETags, including `304` responses. Static endpoints remain inside the
 security middleware; no `ShortCircuit` bypass is used. The network-only service
 worker does not retain authenticated pages or API responses.
@@ -96,7 +105,7 @@ secret value in process arguments. Updating/removing it applies to new model
 containers after unloading/reloading; existing mounted files remain until stopped.
 Downloaded models remain on disk. Logs redact raw Hugging Face tokens.
 
-References: [ASP.NET antiforgery](https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-10.0),
-[HTTPS compression](https://learn.microsoft.com/en-us/aspnet/core/performance/response-compression?view=aspnetcore-10.0),
-[static asset mapping](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/static-files?view=aspnetcore-10.0),
+References: [ASP.NET antiforgery](https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-11.0),
+[HTTPS compression](https://learn.microsoft.com/en-us/aspnet/core/performance/response-compression?view=aspnetcore-11.0),
+[static asset mapping](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/static-files?view=aspnetcore-11.0),
 [Hugging Face environment variables](https://huggingface.co/docs/huggingface_hub/main/package_reference/environment_variables).

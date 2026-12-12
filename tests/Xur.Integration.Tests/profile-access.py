@@ -4,7 +4,7 @@ import http.client,json,os,pathlib,socket,socketserver,ssl,struct,subprocess,tem
 
 repo=pathlib.Path(__file__).resolve().parents[2]
 evidence=repo/'.build/evidence/profile-switcher';evidence.mkdir(parents=True,exist_ok=True)
-sdk=os.environ.get('XUR_DOTNET',str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet'))
+sdk=os.environ.get('XUR_DOTNET','dotnet')
 # Unix socket names are limited to 108 bytes; keep isolated runtime paths short.
 with tempfile.TemporaryDirectory(dir=repo/'.build',prefix='pa-') as temp:
  root=pathlib.Path(temp);(root/'catalog').mkdir()
@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(dir=repo/'.build',prefix='pa-') as temp:
  server=Server(str(root/'agent.sock'),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
  env=dict(os.environ,XUR_RUN=temp,XUR_STATE=temp,XUR_MODE='Installed',XUR_CATALOG=str(root/'catalog'),XUR_PORT='18900',XUR_CONSOLE='stdio')
  with open(evidence/'local-access-host.log','w') as log:
-  process=subprocess.Popen([sdk,str(repo/'src/Xur.Control/bin/Release/net10.0/Xur.Control.dll')],env=env,stdout=log,stderr=log,stdin=subprocess.DEVNULL)
+  process=subprocess.Popen([sdk,str(repo/'src/Xur.Control/bin/Release/net11.0/Xur.Control.dll')],env=env,stdout=log,stderr=log,stdin=subprocess.DEVNULL)
   def local(path):
    c=http.client.HTTPConnection('localhost');c.sock=socket.socket(socket.AF_UNIX);c.sock.connect(str(root/'control.sock'));c.request('GET',path);r=c.getresponse();status=r.status;r.read();c.close();return status
   def exact(c,length):

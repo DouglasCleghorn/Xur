@@ -1,4 +1,5 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0.402-noble AS build
+FROM ghcr.io/astral-sh/uv:latest AS uv
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /source
 COPY global.json Directory.Build.props ./
@@ -11,14 +12,18 @@ RUN dotnet publish containers/robot/Xur.Robot.csproj -c Release -r linux-x64 --n
     -p:TreatWarningsAsErrors=true -o /out && \
     test -x /out/Xur.Robot && test ! -e /out/libcoreclr.so
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble
+FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3.12 python3.12-venv libpython3.12t64 ca-certificates git gcc g++ pkg-config ffmpeg libgl1 libglib2.0-0 \
+      ca-certificates git gcc g++ pkg-config ffmpeg libgl1 libglib2.0-0 \
       libusb-1.0-0 libsm6 libxext6 v4l-utils && rm -rf /var/lib/apt/lists/*
 
 # Reviewed interfaces: LeRobot 0.6.0 and the pinned XLeRobot plugin/example.
 # CPU ACT inference/training is the initial supported path; no GPU passthrough.
-RUN python3.12 -m venv /opt/robot-venv && /opt/robot-venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+# pygame has no CPython 3.14 Linux wheel. Keep the supported 3.12 line
+# independent of the distribution Python and preserve its runtime and notices.
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    UV_PYTHON_INSTALL_DIR=/opt/python uv venv --no-cache --managed-python --python 3.12 --seed /opt/robot-venv
+RUN /opt/robot-venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
       'torch==2.11.0' 'torchvision==0.26.0' 'torchcodec==0.11.0+cpu' && \
     /opt/robot-venv/bin/pip install --no-cache-dir 'lerobot[feetech,training]==0.6.0' \
       'pygame==2.6.1' && \

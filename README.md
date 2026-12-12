@@ -58,7 +58,9 @@ shared memory pool for every application.
 
 ## Quick start
 
-1. **Prepare the host.** Use an x86-64 UEFI machine and a target disk of at least
+1. **Prepare the host.** Use a UEFI machine with an
+   [x86-64-v2 CPU or newer](https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/11/minimum-hardware-requirements)
+   and a target disk of at least
    64 GiB. Internet access is required by the online installer. Build the ISO using
    the [build guide](docs/development/build.md), or use installer media when offered
    with a release.
@@ -70,7 +72,8 @@ shared memory pool for every application.
    on port **8443**, accept the machine's self-signed certificate, and enter the
    console token. Create the administrator account in your browser; Chrome or your
    password manager can suggest and save a strong password. Tailscale is available
-   after installation.
+   after installation. Direct HTTPS supports HTTP/3 when UDP **8443** is reachable
+   and the client trusts the certificate. Keep TCP **8443** open for HTTP/2 and HTTP/1.1.
 4. **Create a profile.** Open **Profiles**, add a workstation or model workload,
    select its GPUs, and save. Use the expanded profile picker on **Home** to load it.
    The first model start downloads its selected model files and current engine image.

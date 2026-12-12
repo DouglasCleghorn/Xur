@@ -21,6 +21,6 @@ with tempfile.TemporaryDirectory(dir=repo/'.build/evidence') as directory:
  else:raise AssertionError('Corrupt ISO accepted')
  assert descriptor.stat().st_size<2048
 print(json.dumps({'suite':'CompactPublication','result':'Passed','checkBytesUnder':2048,'isoVerification':True}))
-import os,shutil
-sdk=os.environ.get('XUR_DOTNET') or shutil.which('dotnet') or str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet')
+import os
+sdk=os.environ.get('XUR_DOTNET') or 'dotnet'
 subprocess.run([sdk,'run','--project',str(repo/'tests/Xur.Util.Tests'),'-c','Release','--','--updates'],cwd=repo,check=True)

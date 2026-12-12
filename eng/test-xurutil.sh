@@ -2,7 +2,8 @@
 # Compile and exercise the native startup utility without host systemd or disks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-sdk="${XUR_DOTNET:-$HOME/.local/share/xur-build/dotnet/dotnet}"
+sdk="$(python3 eng/dotnet_sdk.py)"
+export XUR_DOTNET="$sdk"
 mkdir -p .build/evidence/xurutil
 "$sdk" publish tools/Xur.Util -c Release -r linux-x64 -o .build/xurutil \
   > .build/evidence/xurutil/native-publish.log 2>&1

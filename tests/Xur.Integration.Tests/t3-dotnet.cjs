@@ -18,11 +18,11 @@ try{
 }finally{fs.rmSync(bootstrapHome,{recursive:true,force:true});}
 let mismatch=false,publishFails=false;
 const content=Buffer.from('SDK fixture'),hash=crypto.createHash('sha512').update(content).digest('hex');
-const sdkVersion='10.0.403';
+const sdkVersion='11.0.100';
 const channels={'releases-index':[
- {'channel-version':'11.0','latest-sdk':'11.0.100-preview.1','support-phase':'go-live'},
- {'channel-version':'9.0','latest-sdk':'9.0.320','support-phase':'maintenance'},
- {'channel-version':'10.0','latest-sdk':sdkVersion,'support-phase':'active','releases.json':'https://fixture/releases'}]};
+ {'channel-version':'12.0','latest-sdk':'12.0.100-preview.1','support-phase':'go-live'},
+ {'channel-version':'10.0','latest-sdk':'10.0.405','support-phase':'maintenance'},
+ {'channel-version':'11.0','latest-sdk':sdkVersion,'support-phase':'active','releases.json':'https://fixture/releases'}]};
 const fetch=async url=>({ok:true,json:async()=>url.endsWith('releases-index.json')?channels:{releases:[{sdks:[{version:channels['releases-index'][2]['latest-sdk'],files:[{rid:'linux-x64',url:'https://fixture/sdk.tar.gz',hash:mismatch?'0'.repeat(128):hash}]}]}]}});
 function run(command,args){
  if(command==='curl'){fs.writeFileSync(args.at(-1),content);return;}
@@ -53,7 +53,7 @@ vm.createContext(context);vm.runInContext(source,context);
   publishFails=true;
   await assert.rejects(vm.runInContext('update()',context),/fixture publish failure/);
   assert.equal(fs.readlinkSync(current),selected,'failed builds preserve the selected pair');
-  publishFails=false;mismatch=true;channels['releases-index'][2]['latest-sdk']='10.0.404';
+  publishFails=false;mismatch=true;channels['releases-index'][2]['latest-sdk']='11.0.101';
   // A bad published checksum must fail before extraction/selection.
   await assert.rejects(vm.runInContext('update()',context),/checksum mismatch/);
   assert.equal(fs.readlinkSync(current),selected);

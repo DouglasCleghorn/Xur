@@ -6,17 +6,17 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          global-json-file: global.json
+          dotnet-version: '11.0.x'
       - name: Native AOT prerequisites
         timeout-minutes: 10
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang zlib1g-dev btrfs-progs
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang zlib1g-dev gpg gpgv dpkg libnuma1 btrfs-progs
       - run: |
           mkdir -p .build/checks
           python3 -m pip install --target .build/checks -r eng/requirements.txt
@@ -32,7 +32,9 @@ jobs:
           dotnet run --project tests/Xur.Robot.Tests -c Release
           dotnet run --project tests/Xur.Robot.Backup.Tests -c Release
           python3 tests/Xur.Integration.Tests/robot-boundary.py
-          XUR_CONTROL_BINARY="$PWD/src/Xur.Control/bin/Release/net10.0/Xur.Control" python3 tests/Xur.Integration.Tests/browser-sessions.py
+          dotnet publish src/Xur.Control -c Release -r linux-x64 --self-contained true -o .build/test-control
+          python3 eng/prepare-msquic.py .build/test-control
+          XUR_CONTROL_BINARY="$PWD/.build/test-control/Xur.Control" python3 tests/Xur.Integration.Tests/browser-sessions.py --http3
           XUR_DOTNET="$(command -v dotnet)" python3 tests/Xur.Integration.Tests/profile-access.py
           python3 tests/Xur.Integration.Tests/desktop-timezone.py
           python3 tests/Xur.Integration.Tests/os-update.py
@@ -70,12 +72,12 @@ jobs:
           XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/station-identity-ui.cjs
           XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures XUR_BROWSER_TOUCH=1 node tests/Xur.Integration.Tests/station-identity-ui.cjs
   installer-usb:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          global-json-file: global.json
+          dotnet-version: '11.0.x'
       - name: Install FAT32 fixture tools
         run: |
           sudo apt-get update

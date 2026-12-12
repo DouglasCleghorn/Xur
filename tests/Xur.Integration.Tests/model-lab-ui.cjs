@@ -2,7 +2,7 @@ const {chromium}=require('../../.build/browser/node_modules/playwright');
 const {execFileSync}=require('child_process'),fs=require('fs'),path=require('path'),assert=require('assert/strict');
 (async()=>{
  const out=path.resolve('.build/fast/model-lab');fs.mkdirSync(out,{recursive:true});
- execFileSync(process.env.XUR_DOTNET||path.join(process.env.HOME,'.local/share/xur-build/dotnet/dotnet'),['run','--project','tests/Xur.Unit.Tests','-c','Release','--','--control-panel-render',out],{stdio:'pipe'});
+ execFileSync(process.env.XUR_DOTNET||'dotnet',['run','--project','tests/Xur.Unit.Tests','-c','Release','--','--control-panel-render',out],{stdio:'pipe'});
  let html=fs.readFileSync(path.join(out,'model-lab.html'),'utf8').replace(/(<form id="lab-token"[^>]*>)/, '$1<input name="__RequestVerificationToken" value="fixture-only">');
  const id='123456789012345678901234567890abce',now=new Date().toISOString();
  const gpu={pci:'0000:01:00.0',name:'NVIDIA GeForce RTX 3090',vendor:'NVIDIA',memoryMiB:24576};

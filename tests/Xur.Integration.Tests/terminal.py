@@ -2,10 +2,10 @@
 """Verify real daemon/PTY ownership, including both input and output opens."""
 import json,os,pathlib,pty,subprocess,termios
 repo=pathlib.Path(__file__).resolve().parents[2]
-sdk=os.environ.get('XUR_DOTNET',str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet'))
+sdk=os.environ.get('XUR_DOTNET','dotnet')
 master,slave=pty.openpty()
 try:
-    subprocess.run([sdk,str(repo/'tests/Xur.Unit.Tests/bin/Release/net10.0/Xur.Unit.Tests.dll'),
+    subprocess.run([sdk,str(repo/'tests/Xur.Unit.Tests/bin/Release/net11.0/Xur.Unit.Tests.dll'),
                     '--terminal-probe',os.ttyname(slave)],start_new_session=True,
                    capture_output=True,check=True)
     mode=termios.tcgetattr(slave)

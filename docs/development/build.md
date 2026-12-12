@@ -20,14 +20,14 @@ rejects files over FAT32’s individual file limit and unexpected embedded OS pa
 `--inspect-existing` resumes final inspection/transfer for an already built
 ISO only when the local and remote publication contexts match.
 
-The entry point verifies or downloads the pinned .NET SDK, Tailscale archive
+The entry point verifies or downloads the stable .NET 11 SDK, Tailscale archive
 and Fedora builder image, starts the isolated builder, prepares the pinned
 Image Builder when needed, publishes Xur, runs unit/process checks, builds
 the ISO, checks embedded files and verifies the transferred ISO checksum.
 `eng/prepare-fedora-builder.sh` is the Fedora-only tool preparation script.
 
 The local QEMU/OVMF tool tree and KVM access must already be available, along
-with Python 3.12+, SSH/SCP, tar and iproute2. `--check` reports missing
+with Python 3.12+, SSH/SCP, tar, iproute2, gpg, gpgv and dpkg-deb. `--check` reports missing
 prerequisites. The expected QEMU tree is
 `$XUR_BUILD_ROOT/qemu/usr` (default `~/.local/share/xur-build/qemu/usr`),
 including QEMU, genisoimage, firmware and their shared libraries. These are
@@ -52,7 +52,7 @@ See [cloud-init exit codes](https://docs.cloud-init.io/en/latest/explanation/ret
 
 
 Build on a disposable Fedora 44 x86-64 VM with SELinux Enforcing. The development
-host needs KVM, QEMU/OVMF, Python, tar, SSH and the pinned .NET SDK. No host-wide
+host needs KVM, QEMU/OVMF, Python, tar, SSH and the application build tools above. No host-wide
 AppArmor or SELinux changes are required. The recorded builder uses 16 GiB RAM,
 8 vCPUs and a 120 GiB file-backed disk. Earlier installer tests used 24 GiB RAM and four vCPUs. The FAT32 media suite
 completed offline installation with 8 GiB and the external OCI payload; see the current acceptance receipt for
@@ -112,10 +112,26 @@ not boot geometry or payload references. The image also provides `/usr/sbin/ldco
 because Python's ctypes lookup uses `/sbin/ldconfig`; pyudev startup is checked
 inside the live image build.
 
-The .NET 10.0.401 Razor source-generator path failed with RZ1021 on this source.
-`UseRazorSourceGenerator=false` uses the SDK's alternate Razor compiler; the
-published application and generated routes are verified by running-process and
-ISO tests. See the upstream [Razor issue](https://github.com/dotnet/razor/issues/13184).
+The build uses the .NET 11 Razor source generator. `global.json` selects the
+stable SDK channel. The build scripts honor `XUR_DOTNET` or resolve the latest
+SDK in that channel from Microsoft, verify its SHA-512 digest and keep each
+version under `$XUR_BUILD_ROOT/sdks/` (default `~/.local/share/xur-build/sdks/`).
+Set `XUR_DOTNET` to an installed SDK executable to reuse it offline.
+
+For a focused check of the direct HTTPS endpoint on Linux x64, run the following
+from the repository root. The manager loads MsQuic from its own directory.
+OpenSSL 3 and libnuma must be available on the host.
+
+```sh
+export XUR_DOTNET="$(python3 eng/dotnet_sdk.py)"
+"$XUR_DOTNET" publish src/Xur.Control -c Release -r linux-x64 --self-contained true -o .build/test-control
+python3 eng/prepare-msquic.py .build/test-control
+XUR_CONTROL_BINARY="$PWD/.build/test-control/Xur.Control" python3 tests/Xur.Integration.Tests/browser-sessions.py --http3
+```
+
+The test requires exact HTTP/1.1, HTTP/2 and HTTP/3 responses, checks HTTP/3
+advertisement and authentication, then restarts the manager with UDP occupied
+and verifies HTTPS still works over TCP.
 
 Generated build contexts, VM disks, cookies, raw console output and downloaded
 archives stay under `.build/` or the private local toolchain directory. They
@@ -331,12 +347,12 @@ checks for custom source downloads, fonts and model checkpoints.
 ## Native startup utility
 
 `tools/Xur.Util` builds `xurutil` with Microsoft `System.CommandLine` 2.0.12 and
-.NET 10 Native AOT. Publishing requires clang and zlib development headers on the
+.NET 11 Native AOT. Publishing requires clang and zlib development headers on the
 Linux build host. On Ubuntu, install `clang zlib1g-dev`; the existing Fedora image
 builder receives the compiled executable and needs no .NET SDK or runtime for it.
 
 ```bash
-"${XUR_DOTNET:-$HOME/.local/share/xur-build/dotnet/dotnet}" run --project tests/Xur.Util.Tests -c Release
+"$(python3 eng/dotnet_sdk.py)" run --project tests/Xur.Util.Tests -c Release
 bash eng/test-xurutil.sh
 ```
 

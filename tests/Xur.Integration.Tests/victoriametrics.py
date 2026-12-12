@@ -8,7 +8,7 @@ root=repo/'.build/vm-integration'/str(time.time_ns());root.mkdir(parents=True)
 sock=repo/'.build/vm-integration/metrics.sock'
 if sock.exists():raise RuntimeError('Test socket exists; another test may be running')
 binary=repo/'.build/metrics-runtime/victoria-metrics-prod'
-sdk=os.environ.get('XUR_DOTNET',str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet'))
+sdk=os.environ.get('XUR_DOTNET','dotnet')
 class Unix(http.client.HTTPConnection):
     def connect(self):
         self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)

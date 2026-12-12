@@ -2,7 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 start=$SECONDS
-sdk="${XUR_DOTNET:-$HOME/.local/share/xur-build/dotnet/dotnet}"
+sdk="$(python3 eng/dotnet_sdk.py)"
+export XUR_DOTNET="$sdk"
 mkdir -p .build/fast
 python3 -m pip install --target .build/checks -r eng/requirements.txt > .build/fast/check-dependencies.log
 PYTHONPATH=.build/checks python3 eng/check-dependency-coverage.py > .build/fast/dependency-coverage.log
@@ -31,7 +32,7 @@ python3 tests/Xur.Integration.Tests/bootstrap.py > .build/fast/control.json
 python3 tests/Xur.Integration.Tests/bootstrap.py --diagnostics > .build/fast/installer-diagnostics.json
 python3 tests/Xur.Integration.Tests/installed-management.py > .build/fast/installed-management.json
 python3 tests/Xur.Integration.Tests/account-api.py > .build/fast/account-api.json
-python3 tests/Xur.Integration.Tests/browser-sessions.py > .build/fast/browser-sessions.json
+python3 tests/Xur.Integration.Tests/browser-sessions.py --http3 > .build/fast/browser-sessions.json
 node tests/Xur.Integration.Tests/audio-cpp-bridge.cjs > .build/fast/audio-cpp-bridge.log
 node tests/Xur.Integration.Tests/https-login.cjs > .build/fast/https-login.json
 node tests/Xur.Integration.Tests/updates-ui.cjs > .build/fast/updates-ui.json
