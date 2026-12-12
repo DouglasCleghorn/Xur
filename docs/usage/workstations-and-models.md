@@ -57,6 +57,14 @@ containers. Stopping workloads, changing profiles, application updates and
 rebooting do not delete these files or volumes. Temporary download files become
 complete files only after validation and durable flush.
 
+After a scan, Xur looks up public Hugging Face avatars in the background for
+recognized repositories. For Unsloth GGUF downloads, Xur uses the original
+developer when the model card identifies a single base publisher. Lookups
+send the publisher name to Hugging Face and can request the Unsloth model
+card if it is missing locally. They use no access token. Xur stores the images
+locally so the Models page works offline. A cube marks models without an
+available avatar, including local files with no known repository.
+
 Use **Delete** beside a managed model on the **Models** tab to remove it permanently.
 The confirmation shows the exact path. For Hugging Face caches this removes the
 whole cached repository, including blobs and all downloaded revisions. Stop or
