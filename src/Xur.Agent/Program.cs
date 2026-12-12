@@ -72,12 +72,20 @@ if (!installer) _ = Task.Run(async () =>
             applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning,
                 "Could not open all manager ports. Check TCP 8443, UDP 8443 and TCP 3773.");
         // Serve handles TCP in tailscaled. Only tailnet-to-tailnet QUIC needs a host rule.
-        var tailnet = await Processes.Run("firewall-cmd",
+        string[] tailnetRules =
             ["--add-rich-rule=rule family=ipv4 source address=100.64.0.0/10 destination address=100.64.0.0/10 port port=443 protocol=udp accept",
-             "--add-rich-rule=rule family=ipv6 source address=fd7a:115c:a1e0::/48 destination address=fd7a:115c:a1e0::/48 port port=443 protocol=udp accept"], 10);
+             "--add-rich-rule=rule family=ipv6 source address=fd7a:115c:a1e0::/48 destination address=fd7a:115c:a1e0::/48 port port=443 protocol=udp accept"];
+        var tailnet = await Processes.Run("firewall-cmd", tailnetRules, 10);
         if (tailnet.ExitCode != 0)
             applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning,
                 "Could not allow Tailscale HTTP/3 on UDP 443. HTTPS through Serve remains available.");
+        // Older installations predate the installer's permanent QUIC rules.
+        // Persist only these additions, without reloading or saving unrelated runtime rules.
+        var savedPort = await Processes.Run("firewall-cmd", ["--permanent", "--add-port=8443/udp"], 10);
+        var savedTailnet = await Processes.Run("firewall-cmd", ["--permanent", .. tailnetRules], 10);
+        if (savedPort.ExitCode != 0 || savedTailnet.ExitCode != 0)
+            applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning,
+                "Could not persist HTTP/3 rules. Check UDP access after a firewall reload.");
     }
     catch (Exception error)
     {

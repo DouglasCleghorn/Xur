@@ -34,7 +34,7 @@ def check(root, config):
         if not matching_updates(ecosystem, directory):
             errors.append(f'{path.relative_to(root)}: missing {ecosystem} Dependabot directory {directory}')
     for path in source_files(root):
-        if path.suffix == '.csproj' and ET.parse(path).findall('.//PackageReference'):
+        if path.suffix == '.csproj' and (path.with_name('packages.lock.json').exists() or ET.parse(path).findall('.//PackageReference')):
             require('nuget', path)
         elif path.name == 'package.json':
             require('npm', path)

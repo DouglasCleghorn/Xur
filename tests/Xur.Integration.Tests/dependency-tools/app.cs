@@ -24,13 +24,26 @@ finally
     Directory.Delete(work, recursive: true);
 }
 
-static void CheckMsQuic()
+void CheckMsQuic()
 {
     var versions = new[] { ("amd64", "2.9.0"), ("amd64", "2.10.0"), ("arm64", "2.12.0"), ("amd64", "2.11.0-rc1"), ("amd64", "3.0.0") };
     string index = string.Join("\n\n", versions.Select(pair =>
         $"Package: libmsquic\nArchitecture: {pair.Item1}\nVersion: {pair.Item2}\nFilename: fixture.deb\nSHA256: fixture"));
     if (MsQuic.Latest(index).Version != new Version(2, 10, 0))
         throw new Exception("Expected the latest stable amd64 MsQuic 2.x release.");
+    var revised = MsQuic.Latest(index + "\n\nPackage: libmsquic\nArchitecture: amd64\nVersion: 2.10.0-2\nFilename: revision.deb\nSHA256: fixture");
+    if (revised.Filename != "revision.deb" || revised.Version != new Version(2, 10, 0))
+        throw new Exception("MsQuic packaging revision changed the upstream release tag.");
+    var library = Directory.CreateDirectory(Path.Combine(work, "lib")).FullName;
+    string soname = Path.Combine(library, "libmsquic.so.2");
+    string target = Path.Combine(library, "libmsquic.so.2.10.0");
+    File.WriteAllText(target, "library");
+    File.CreateSymbolicLink(soname, Path.GetFileName(target));
+    if (MsQuic.Library(library) != target) throw new Exception("MsQuic SONAME not resolved");
+    File.Delete(soname);
+    File.CreateSymbolicLink(soname, Environment.ProcessPath!);
+    try { MsQuic.Library(library); throw new Exception("Accepted a library outside the package"); }
+    catch (InvalidDataException) { }
 
     byte[] bytes = "package"u8.ToArray();
     string expected = Convert.ToHexStringLower(SHA256.HashData(bytes));

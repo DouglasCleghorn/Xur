@@ -74,7 +74,10 @@ Dependabot proposes updates to package references on Mondays. Its security
 updates run independently. On Wednesdays at 11:17 UTC, **Refresh NuGet
 lockfiles** reevaluates floating versions and SDK dependencies on the default
 branch. You can also run the workflow manually on that branch after SDK
-servicing updates. Ordinary restores reuse the committed versions and hashes.
+servicing updates. The Native AOT compiler and linker versions come from
+the SDK. If a new SDK patch causes a locked restore to fail with `NU1004`,
+run the refresh immediately and review the resulting PR before releasing.
+Ordinary restores reuse the committed versions and hashes.
 
 The workflow verifies every lock with a second, locked restore. If the graph
 changed, it runs the unit, utility, robot and backup suites before a separate

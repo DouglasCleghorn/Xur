@@ -490,7 +490,7 @@ async Task StartHost()
         finally{networkRefreshGate.Release();}
     });
     await app.StartAsync();
-    _ = tailnetHttp3.MaintainCertificate(app.Lifetime.ApplicationStopping);
+    var certificateMaintenance = tailnetHttp3.MaintainCertificate(app.Lifetime.ApplicationStopping);
     await using var switcher=new ProfileSwitcherBroker(profileManager,async(uid,cancellation)=> {
         using var response=await runtimeClient.GetAsync("/profile-switcher/session/"+uid,cancellation);
         if(response.StatusCode==System.Net.HttpStatusCode.NotFound)return null;
@@ -686,6 +686,7 @@ async Task StartHost()
         }
     });
     await app.WaitForShutdownAsync();
+    await certificateMaintenance;
 }
 record EndpointIdentity(string Kind);
 record ApiBootstrapRequest(string? Token);

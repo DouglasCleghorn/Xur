@@ -123,7 +123,7 @@ the Linux x64 targets for self-contained builds. See the
 [dependency guide](dependencies.md#nuget-updates-and-reproducible-restores)
 to refresh them after a package or SDK change.
 
-For a focused check of the direct HTTPS endpoint on Linux x64, run the following
+For focused checks of direct and Tailscale HTTPS on Linux x64, run the following
 from the repository root. The manager loads MsQuic from its own directory.
 OpenSSL 3 and libnuma must be available on the host.
 
@@ -132,11 +132,14 @@ export XUR_DOTNET="$(bash eng/dotnet-sdk.sh)"
 "$XUR_DOTNET" publish src/Xur.Control -c Release -r linux-x64 --self-contained true -o .build/test-control
 "$XUR_DOTNET" run eng/prepare-msquic/app.cs -- .build/test-control
 XUR_CONTROL_BINARY="$PWD/.build/test-control/Xur.Control" python3 tests/Xur.Integration.Tests/browser-sessions.py --http3
+LD_LIBRARY_PATH="$PWD/.build/test-control" "$XUR_DOTNET" run tests/Xur.Integration.Tests/tailnet-http3/app.cs -- .build/test-control/Xur.Control
 ```
 
 The test requires exact HTTP/1.1, HTTP/2 and HTTP/3 responses, checks HTTP/3
 advertisement and authentication, then restarts the manager with UDP occupied
-and verifies HTTPS still works over TCP.
+and verifies HTTPS still works over TCP. The tailnet fixture uses a private
+test daemon and a local HTTP/3 client. It checks remote peer identity, local
+sign-in requirements, certificate validation, UDP conflicts and logout.
 
 Generated build contexts, VM disks, cookies, raw console output and downloaded
 archives stay under `.build/` or the private local toolchain directory. They

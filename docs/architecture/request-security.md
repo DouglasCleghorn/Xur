@@ -24,8 +24,10 @@ chain and key in memory over the local tailscaled Unix socket using the
 node's verified certificate domain. It refreshes them every 12 hours and
 stops advertising HTTP/3 if the certificate expires or the node disconnects.
 Funnel requests receive no tailnet advertisement. The host firewall limits
-UDP 443 to traffic between Tailscale addresses. Tailnet policy must also
-permit UDP 443 from the intended clients.
+UDP 443 to traffic between Tailscale address ranges. The installer and agent
+use the default firewalld zone and leave interface assignments alone. If
+`tailscale0` uses a custom zone, allow UDP 443 there. Tailnet policy must
+also permit UDP 443 from the intended clients.
 
 Cookie-authenticated mutations require ASP.NET Core antiforgery validation.
 Secure cookies (Lax for remembered sign-in, Strict for setup and antiforgery),
@@ -87,8 +89,10 @@ worker does not retain authenticated pages or API responses.
   Tailscale browser mutations still require antiforgery tokens.
 - **Tailscale HTTP/3** uses tailscaled's local WhoIs API with the UDP peer's
   actual address and port. Administrator access requires a configured manager
-  account, an untagged node owning that exact IP and a login matching the
-  confirmed administrator. A failed lookup grants no identity. Normal manager
+  account, an untagged remote node owning that exact IP and a login matching
+  the confirmed administrator. Loopback, the appliance's own Tailscale IPs
+  and its stable node ID cannot grant administrator access. Local users must
+  sign in separately. A failed lookup grants no identity. Normal manager
   sign-in, bearer, origin and antiforgery checks still apply. Direct HTTPS on
   8443 never uses this lookup.
 - **Local console:** `/local/*` is accessible only through the private local Unix

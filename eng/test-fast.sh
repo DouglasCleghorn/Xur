@@ -34,6 +34,7 @@ python3 tests/Xur.Integration.Tests/bootstrap.py --diagnostics > .build/fast/ins
 python3 tests/Xur.Integration.Tests/installed-management.py > .build/fast/installed-management.json
 python3 tests/Xur.Integration.Tests/account-api.py > .build/fast/account-api.json
 python3 tests/Xur.Integration.Tests/browser-sessions.py --http3 > .build/fast/browser-sessions.json
+LD_LIBRARY_PATH="$PWD/.build/context/publish/control" "$sdk" run tests/Xur.Integration.Tests/tailnet-http3/app.cs -- .build/context/publish/control/Xur.Control > .build/fast/tailnet-http3.log
 node tests/Xur.Integration.Tests/audio-cpp-bridge.cjs > .build/fast/audio-cpp-bridge.log
 node tests/Xur.Integration.Tests/https-login.cjs > .build/fast/https-login.json
 node tests/Xur.Integration.Tests/updates-ui.cjs > .build/fast/updates-ui.json

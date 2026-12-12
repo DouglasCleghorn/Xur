@@ -33,6 +33,9 @@ with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     write('docs/development/dependencies.md', 'Manual checks')
+    write('tests/New.Tests/New.Tests.csproj', '<Project />')
+    write('tests/New.Tests/packages.lock.json', '{}')
+    assert any('missing nuget Dependabot directory /tests/New.Tests' in e for e in module.check(root, config))
     write('global.json', json.dumps({'sdk': {'version': '11.0.100', 'rollForward': 'latestFeature', 'allowPrerelease': False}}))
     for image in ('sdk', 'runtime-deps'):
         write('containers/robot/Containerfile', f'FROM mcr.microsoft.com/dotnet/{image}:10.0-resolute AS build\n')

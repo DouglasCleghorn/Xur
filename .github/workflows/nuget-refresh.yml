@@ -62,5 +62,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --name nuget-locks --dir "$RUNNER_TEMP/nuget"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nuget-locks --dir "$RUNNER_TEMP/nuget"
           bash eng/propose-nuget-locks.sh "$RUNNER_TEMP/nuget/nuget.patch"

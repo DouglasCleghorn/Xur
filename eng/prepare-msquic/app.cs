@@ -3,6 +3,7 @@
 #:property PublishAot=false
 #:include ../ToolProcess.cs
 #:include MsQuic.cs
+#:include ../../src/Xur.IO/HttpRetryHandler.cs
 
 using System.IO.Compression;
 
@@ -17,7 +18,7 @@ const string dist = repo + "/dists/resolute";
 const string signer = "AA86F75E427A19DD33346403EE4D7792F748182B";
 const string index = "main/binary-amd64/Packages.gz";
 
-using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+using var http = new HttpClient(new Xur.IO.HttpRetryHandler(new HttpClientHandler())) { Timeout = TimeSpan.FromSeconds(60) };
 string work = Directory.CreateDirectory(Path.Combine(".build", $"msquic-{Guid.NewGuid():N}")).FullName;
 try
 {
@@ -46,7 +47,7 @@ try
         await Download($"https://raw.githubusercontent.com/microsoft/msquic/v{package.Version}/{name}", Path.Combine(notices, name));
     await File.WriteAllTextAsync(Path.Combine(notices, "package.txt"), package.Metadata + "\n");
     // Bundle entries must be regular files. Copy the library itself under the SONAME.
-    string library = Path.Combine(work, "root/usr/lib/x86_64-linux-gnu", $"libmsquic.so.{package.Version}");
+    string library = MsQuic.Library(Path.Combine(work, "root/usr/lib/x86_64-linux-gnu"));
     File.Copy(library, Path.Combine(output, "libmsquic.so.2"), overwrite: true);
     Console.WriteLine($"MsQuic {package.Version} verified and staged in {output}");
     return 0;
@@ -59,6 +60,6 @@ finally
 async Task Download(string url, string path)
 {
     byte[] bytes = await http.GetByteArrayAsync(url);
-    if (bytes.Length == 0) throw new InvalidDataException($"Empty download from {url}");
+    if (bytes.Length == 0 || bytes.AsSpan().StartsWith("<"u8)) throw new InvalidDataException($"Invalid download from {url}");
     await File.WriteAllBytesAsync(path, bytes);
 }

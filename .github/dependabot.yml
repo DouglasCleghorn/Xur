@@ -20,11 +20,16 @@ updates:
       - /src/Xur.Domain
       - /src/Xur.Gateway
       - /containers/robot
+      - /containers/robot-cluster
+      - /containers/robot-cluster/Shared
       - /tools/Xur.Mcp
       - /tools/Xur.Cli
       - /tools/Xur.Util
       - /tests/Xur.Unit.Tests
       - /tests/Xur.Profile.Tests
+      - /tests/Xur.Util.Tests
+      - /tests/Xur.Robot.Tests
+      - /tests/Xur.Robot.Backup.Tests
     patterns: ["*"]
     multi-ecosystem-group: weekly-dependencies
 

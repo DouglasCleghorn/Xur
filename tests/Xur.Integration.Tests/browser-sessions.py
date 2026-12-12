@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory(prefix='', dir=runtime) as tmp:
     stub.chmod(0o700)
     env = dict(os.environ, XUR_RUN=str(run), XUR_STATE=str(state), XUR_MODE='Installed',
                XUR_PORT='18810', XUR_CONSOLE='stdio', PATH=str(root / 'bin') + ':' + os.environ['PATH'])
+    env.pop('LD_LIBRARY_PATH', None)
     binary = os.environ.get('XUR_CONTROL_BINARY', str(repo / '.build/context/publish/control/Xur.Control'))
     process = None
     cookies = {}

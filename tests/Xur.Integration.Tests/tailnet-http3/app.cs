@@ -6,30 +6,37 @@
 #:property Http3Support=true
 #:include ../../../src/Xur.IO/HttpClients.cs
 #:include ../../../src/Xur.IO/HttpRetryHandler.cs
+#:include ../../../src/Xur.Control/TailnetNode.cs
 
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using Microsoft.AspNetCore.Identity;
+using Xur.Control;
 using Xur.IO;
 
 if (!OperatingSystem.IsLinux() || !System.Net.Quic.QuicConnection.IsSupported)
     throw new Exception("A Linux host with MsQuic is required");
-foreach (var invalidCertificate in new[] { false, true })
+foreach (var scenario in new[] { "valid", "mismatch", "expired", "future", "occupied" })
 {
     var root = Directory.CreateDirectory(Path.Combine(".build", Path.GetRandomFileName()[..8])).FullName;
-    try { await Test(root, invalidCertificate); }
+    try { await Test(root, scenario); }
     finally { Directory.Delete(root, true); }
 }
 
-async Task Test(string root, bool invalidCertificate)
+async Task Test(string root, string scenario)
 {
     const int port = 19443;
     const string admin = "admin@example.test";
     var run = Directory.CreateDirectory(Path.Combine(root, "r")).FullName;
     var state = Directory.CreateDirectory(Path.Combine(root, "state")).FullName;
     File.WriteAllText(Path.Combine(state, "administrator.json"), $$"""{"login":"{{admin}}"}""");
-    File.WriteAllText(Path.Combine(state, "manager-account.json"), """{"Id":"test","Username":"xur","PasswordHash":"disabled"}""");
+    var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+    var hash = new PasswordHasher<string>().HashPassword("xur", password);
+    File.WriteAllText(Path.Combine(state, "manager-account.json"), JsonSerializer.Serialize(new { Id = "test", Username = "xur", PasswordHash = hash }));
     var cli = Path.Combine(root, "tailscale");
     File.WriteAllText(cli, """
         #!/bin/sh
@@ -41,14 +48,17 @@ async Task Test(string root, bool invalidCertificate)
         """);
     File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserExecute);
     var status = Path.Combine(state, "status");
-    File.WriteAllText(status, """{"BackendState":"Running","Self":{"DNSName":"localhost."},"TailscaleIPs":["127.0.0.1","::1"],"CertDomains":["localhost"]}""");
+    File.WriteAllText(status, """{"BackendState":"Running","Self":{"DNSName":"localhost.","ID":"self"},"TailscaleIPs":["127.0.0.1","::1","100.64.0.1","fd7a:115c:a1e0::1"],"CertDomains":["localhost"]}""");
 
     using var key = ECDsa.Create();
     var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256);
     var names = new SubjectAlternativeNameBuilder();
-    names.AddDnsName(invalidCertificate ? "wrong.example.test" : "localhost");
+    names.AddDnsName(scenario == "mismatch" ? "wrong.example.test" : "localhost");
     request.CertificateExtensions.Add(names.Build());
-    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(3));
+    var startDate = DateTimeOffset.UtcNow.AddDays(scenario switch { "expired" => -5, "future" => 1, _ => -1 });
+    using var certificate = request.CreateSelfSigned(startDate, startDate.AddDays(3));
+    using var occupied = scenario == "occupied" ? new Socket(SocketType.Dgram, ProtocolType.Udp) : null;
+    occupied?.Bind(new IPEndPoint(IPAddress.IPv6Any, port));
     var pair = key.ExportPkcs8PrivateKeyPem() + "\n" + certificate.ExportCertificatePem();
     var daemon = Path.Combine(run, "tailscaled.sock");
     var builder = WebApplication.CreateSlimBuilder();
@@ -56,6 +66,7 @@ async Task Test(string root, bool invalidCertificate)
     builder.WebHost.ConfigureKestrel(k => k.ListenUnixSocket(daemon));
     await using var api = builder.Build();
     var mode = "admin";
+    int lookups = 0;
     var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     api.MapGet("/localapi/v0/cert/localhost", (HttpRequest r) =>
     {
@@ -65,16 +76,39 @@ async Task Test(string root, bool invalidCertificate)
     });
     api.MapGet("/localapi/v0/whois", (HttpRequest r) =>
     {
+        Interlocked.Increment(ref lookups);
         if (mode == "unavailable" || r.Query["proto"] != "udp" ||
-            !IPEndPoint.TryParse(r.Query["addr"].ToString(), out var peer) || !IPAddress.IsLoopback(peer.Address)) return Results.NotFound();
-        var address = mode == "wrong-address" ? "192.0.2.1/32" : peer.Address + (peer.Address.Equals(IPAddress.Loopback) ? "/32" : "/128");
+            !IPEndPoint.TryParse(r.Query["addr"].ToString(), out var peer)) return Results.NotFound();
+        var address = mode == "wrong-address" ? "192.0.2.1/32" : peer.Address + (peer.AddressFamily == AddressFamily.InterNetwork ? "/32" : "/128");
         return Results.Json(new
         {
-            Node = new { Addresses = new[] { address }, Tags = mode == "tagged" ? new[] { "tag:test" } : Array.Empty<string>() },
+            Node = new { StableID = mode switch { "self" => "self", "unknown" => null, _ => "peer" }, Addresses = new[] { address },
+                Tags = mode switch { "tagged" => new[] { "tag:test" }, "null-tags" => null, _ => Array.Empty<string>() } },
             UserProfile = new { LoginName = mode == "other" ? "other@example.test" : admin }
         }, new System.Text.Json.JsonSerializerOptions());
     });
     await api.StartAsync();
+
+    if (scenario == "valid")
+    {
+        // The real HTTP/3 client below runs locally. Exercise remote WhoIs
+        // decisions independently with the production client and a Unix socket.
+        using var local = HttpClients.Unix(daemon, TimeSpan.FromSeconds(3));
+        using var json = JsonDocument.Parse(File.ReadAllText(status));
+        var self = TailnetNode.FromStatus(json.RootElement, "localhost")!;
+        Task<bool> Granted(string address) =>
+            self.IsAdministrator(local, new IPEndPoint(IPAddress.Parse(address), 4567), admin, CancellationToken.None);
+        foreach (var address in new[] { "127.0.0.2", "::1", "100.64.0.1", "::ffff:100.64.0.1", "fd7a:115c:a1e0::1" })
+            if (await Granted(address) || lookups != 0) throw new Exception("Local address was eligible for administrator lookup");
+        foreach (var address in new[] { "100.64.0.2", "::ffff:100.64.0.2", "fd7a:115c:a1e0::2" })
+            if (!await Granted(address)) throw new Exception("Remote administrator denied");
+        foreach (var identity in new[] { "self", "unknown", "other", "tagged", "wrong-address", "unavailable", "null-tags" })
+        {
+            mode = identity;
+            if (await Granted("100.64.0.2") != (identity == "null-tags")) throw new Exception($"Incorrect WhoIs decision for {mode}");
+        }
+        mode = "admin";
+    }
 
     var start = new ProcessStartInfo(Path.GetFullPath(args[0]))
     {
@@ -110,12 +144,21 @@ async Task Test(string root, bool invalidCertificate)
             return response.Headers.TryGetValues("Alt-Svc", out var values) &&
                 values.Any(header => header.Contains($"h3=\":{port}\""));
         }
+        if (occupied != null)
+        {
+            var limit = DateTime.UtcNow.AddSeconds(20);
+            while (!File.Exists(Path.Combine(run, "serve.sock")) && !manager.HasExited && DateTime.UtcNow < limit)
+                await Task.Delay(100);
+            if (await Advertised()) throw new Exception("Occupied UDP port was advertised");
+            Console.WriteLine("Serve stayed available with the UDP port occupied.");
+            return;
+        }
         await requested.Task.WaitAsync(TimeSpan.FromSeconds(25));
-        if (invalidCertificate)
+        if (scenario != "valid")
         {
             await rejected.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (await Advertised()) throw new Exception("Advertised a mismatched Tailscale certificate");
-            Console.WriteLine("Serve stayed available without advertising an invalid HTTP/3 certificate.");
+            Console.WriteLine($"Serve stayed available without advertising HTTP/3 ({scenario}).");
             return;
         }
         var deadline = DateTime.UtcNow.AddSeconds(5);
@@ -147,6 +190,13 @@ async Task Test(string root, bool invalidCertificate)
                 throw new Exception($"{mode} {path} expected HTTP/3 {expected}, got HTTP/{response.Version} {(int)response.StatusCode}");
         }
         const string page = "/api/page-state/tailscale";
+        var beforeLocal = lookups;
+        await Check(page, 401);
+        if (lookups != beforeLocal) throw new Exception("Local requests must not inherit the appliance owner's identity");
+        using var login = await client.PostAsJsonAsync("/api/auth/login", new { username = "xur", password });
+        login.EnsureSuccessStatusCode();
+        var accessToken = (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString();
+        client.DefaultRequestHeaders.Add("Cookie", "xur.session=" + accessToken);
         await Check(page, 200);
         client.DefaultRequestHeaders.Host = "localhost:8443";
         await Check(page, 421);
@@ -156,12 +206,8 @@ async Task Test(string root, bool invalidCertificate)
         client.DefaultRequestHeaders.Add("Origin", "https://other.example.test");
         await Check(page, 403);
         client.DefaultRequestHeaders.Remove("Origin");
-        foreach (var identity in new[] { "other", "tagged", "wrong-address", "unavailable" })
-        {
-            mode = identity;
-            await Check(page, 401);
-        }
-        mode = "admin";
+        client.DefaultRequestHeaders.Remove("Cookie");
+        await Check(page, 401);
         using var localCertificate = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(state, "manager-tls.pfx"), null);
         using var direct = new HttpClient(new HttpClientHandler
         {

@@ -11,7 +11,9 @@ sdk="$(bash eng/dotnet-sdk.sh)"
 export XUR_DOTNET="$sdk"
 export RestoreLockedMode=true
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
-command -v clang >/dev/null || { echo 'xurutil Native AOT publishing requires clang and zlib development headers; see docs/development/build.md.' >&2; exit 1; }
+for tool in clang jq gpg gpgv dpkg-deb; do
+  command -v "$tool" >/dev/null || { echo "Missing build tool $tool. See docs/development/build.md." >&2; exit 1; }
+done
 tailscale_hash="$(jq -er '.tailscale.sha256' eng/toolchain-lock.json)"
 sha256sum --check --quiet <<<"$tailscale_hash  .build/downloads/tailscale.tgz"
 rm -rf -- .build/context

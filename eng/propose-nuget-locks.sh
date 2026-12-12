@@ -8,6 +8,7 @@ subject='Refresh NuGet lockfiles'
 # The write job never restores packages or runs code from the artifact.
 git apply --index --include='*/packages.lock.json' "$1"
 git diff --cached --quiet && exit 0
+[[ -z "$(git diff --cached --summary)" ]] || { echo "Lockfiles must keep their paths and file modes." >&2; exit 1; }
 while IFS= read -r change; do
   [[ "$change" == M$'\t'*/packages.lock.json ]] || { echo "Unexpected change: $change" >&2; exit 1; }
 done < <(git diff --cached --name-status)
