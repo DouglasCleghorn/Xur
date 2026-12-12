@@ -20,6 +20,7 @@ const fs=require('fs'),assert=require('assert/strict');
   for(const width of [1440,390]){
    await page.setViewportSize({width,height:900});await page.goto('https://smb.test/storage/network');
    await page.getByRole('heading',{name:'Connected shares'}).waitFor();
+   assert.equal(await page.locator('.error').filter({hasText:'Not mounted'}).count(),0,'A disconnected share is a normal state');
    assert.equal(await page.locator('input[type=password]').count(),2);
    assert.equal(await page.locator('form:has(input[type=password])').evaluateAll(forms=>forms.every(f=>f.method==='post')),true,'Password forms never fall back to a GET');
    assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)),'No page overflow at '+width);

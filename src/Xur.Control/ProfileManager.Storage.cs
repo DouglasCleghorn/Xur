@@ -5,8 +5,17 @@ namespace Xur.Control;
 
 public sealed partial class ProfileManager
 {
-    volatile StorageTransfer? transfer;
-    public StorageTransfer? Transfer=>transfer;
+    sealed record StorageJournal(StorageTransfer Status,string? ProfileId,long? Revision,ProfileSwitchOrigin Origin);
+    volatile StorageJournal? storageJournal=store.Get<StorageJournal>("storage-transfer","current");
+    public StorageTransfer? Transfer=>storageJournal?.Status;
+
+    // Only the initial intent, accepted agent job ID and terminal result need
+    // durable checkpoints. Intermediate progress is available from the agent.
+    void SaveStorage(StorageJournal journal)
+    {
+        store.Put("storage-transfer","current",journal);
+        storageJournal=journal;
+    }
 
     static async Task<T> StoragePost<T>(HttpClient agent,string path,DataStorageRequest request)
     {
@@ -22,7 +31,7 @@ public sealed partial class ProfileManager
     // Bind the confirmation to the observed profile revision and storage selections.
     // Free bytes can fluctuate between preview and approval. Recheck capacity instead
     // of including that volatile measurement in the confirmation digest.
-    async Task<(StorageReview Review,Profile? Active)> CheckStorage(HttpClient agent,DataStorageRequest request,string? approval)
+    async Task<StorageReview> CheckStorage(HttpClient agent,DataStorageRequest request,string? approval,ProfileSwitchOrigin? origin=null)
     {
         if(request==null||string.IsNullOrEmpty(request.Destination))throw new InvalidOperationException("Select a destination.");
         var locations=await agent.GetFromJsonAsync<DataStorageStatus>("/storage/locations")??throw new InvalidOperationException("Storage locations unavailable.");
@@ -30,6 +39,7 @@ public sealed partial class ProfileManager
         var service=await agent.GetFromJsonAsync<T3CodeStatus>("/t3-code/status");
         if(service==null||service.Enabled||service.State is "Running" or "Starting" or "Stopping")
             throw new InvalidOperationException("Disable T3 Code before moving storage.");
+        if(locations.PersistedBusy)throw new InvalidOperationException("Disable Persisted Compute services before moving storage.");
         StorageEstimate? estimate=null;
         if(request.Group=="items")estimate=await StoragePost<StorageEstimate>(agent,"/storage/estimate",request);
         else
@@ -57,21 +67,30 @@ public sealed partial class ProfileManager
                 throw new InvalidOperationException("Unload the remaining workloads in Profiles before moving data.");
             var digest=Canonical.Hash(new{request,active,Epoch,observed.Generation,locations.DefaultSelection,Groups=locations.Groups.Select(g=>new{g.Id,g.Selection,g.Paths}),Job=locations.Job?.Id});
             if(approval!=null&&approval!=digest)throw new InvalidOperationException("The profile or storage changed. Review the move again.");
-            if(approval!=null)transfer=new(Guid.NewGuid().ToString("N"),"Preparing","Preparing the storage move…",true);
-            return (new(request,active?.Name,digest,estimate),active);
+            if(approval!=null)
+            {
+                var status=new StorageTransfer(Guid.NewGuid().ToString("N"),"Preparing","Preparing the storage move…",true);
+                SaveStorage(new(status,active?.Id,active?.Revision,origin!));
+            }
+            return new(request,active?.Name,digest,estimate);
         }
         finally{gate.Release();}
     }
-    public async Task<StorageReview> ReviewStorage(HttpClient agent,DataStorageRequest request)=>(await CheckStorage(agent,request,null)).Review;
+    public Task<StorageReview> ReviewStorage(HttpClient agent,DataStorageRequest request)=>CheckStorage(agent,request,null);
 
-    public async Task<StorageTransfer> StartStorage(HttpClient agent,StorageApproval approval,ProfileSwitchOrigin origin)
+    public async Task<StorageTransfer> StartStorage(HttpClient agent,StorageApproval approval,ProfileSwitchOrigin origin,CancellationToken stopping=default)
     {
         if(string.IsNullOrEmpty(approval?.Digest))throw new InvalidOperationException("Review the move before confirming it.");
-        var (_,active)=await CheckStorage(agent,approval.Request,approval.Digest);
-        var started=transfer!;
-        _=Task.Run(()=>RunStorage(agent,approval.Request,active,origin,started.Id));
-        return started;
+        await CheckStorage(agent,approval.Request,approval.Digest,origin);
+        var started=storageJournal!;
+        _=Task.Run(()=>RunStorage(agent,started,approval.Request,stopping));
+        return started.Status;
     }
+
+    // Called once at startup. A restart must never resubmit a destructive request.
+    public Task RecoverStorage(HttpClient agent,CancellationToken stopping=default)=>
+        storageJournal is {Status.Busy:true} pending?RunStorage(agent,pending,null,stopping):Task.CompletedTask;
+
     async Task SwitchForStorage(ProfilePlan plan,ProfileSwitchOrigin origin)
     {
         await Apply(new(plan.Id,plan.Digest),origin,true);
@@ -80,68 +99,110 @@ public sealed partial class ProfileManager
         if(operation?.Id!=plan.Id||operation.Stage!="Complete")
             throw new InvalidOperationException(operation?.Error??"The profile change did not finish.");
     }
-    async Task RunStorage(HttpClient agent,DataStorageRequest request,Profile? active,ProfileSwitchOrigin origin,string id)
+
+    async Task RunStorage(HttpClient agent,StorageJournal journal,DataStorageRequest? request,CancellationToken stopping)
     {
-        string? jobId=null;
-        void Report(string stage,string message,bool busy=true)=>transfer=new(id,stage,message,busy,jobId);
+        string? jobId=journal.Status.JobId;
+        void Report(string stage,string message,bool busy=true)
+        {
+            journal=journal with{Status=new(journal.Status.Id,stage,message,busy,jobId)};
+            if(busy)storageJournal=journal;
+        }
+        async Task Checkpoint()
+        {
+            await gate.WaitAsync();
+            try{SaveStorage(journal);}
+            finally{gate.Release();}
+        }
         try
         {
-            if(active!=null)
+            var success=false;
+            string? result=null;
+            if(request!=null)
             {
-                Report("Unloading","Unloading "+active.Name+"…");
-                await SwitchForStorage(await PreviewUnload(true),origin);
-            }
-            string result;
-            bool success=false;
-            try
-            {
-                Report("Preparing","Preparing storage…");
-                var accepted=await StoragePost<JsonElement>(agent,"/storage/locations",request);
-                jobId=accepted.GetProperty("id").GetString();
-                var retries=0;
-                while(true)
+                if(journal.ProfileId!=null)
                 {
-                    StorageMoveState move;
-                    try
-                    {
-                        move=await agent.GetFromJsonAsync<StorageMoveState>("/storage/move")??throw new IOException("Storage status unavailable.");
-                        retries=0;
-                    }
-                    catch(Exception e) when((e is HttpRequestException or IOException or TaskCanceledException)&&++retries<=5)
-                    {
-                        Report("Reconnecting","Waiting for the storage service…");
-                        await Task.Delay(2000);
-                        continue;
-                    }
-                    if(move.Job is {} job&&job.Id==jobId)
-                    {
-                        if(!move.Busy){success=job.Stage=="Complete";result=job.Message;break;}
-                        Report(job.Stage,job.Message);
-                    }
-                    else if(!move.Busy)throw new IOException("Storage result unavailable.");
-                    await Task.Delay(1000);
+                    var unload=await PreviewUnload(true);
+                    Report("Unloading","Unloading "+unload.Target.Name+"…");
+                    await SwitchForStorage(unload,journal.Origin);
                 }
-            }
-            catch(InvalidOperationException e){result=e.Message;}
-            if(active!=null)
-            {
-                Report("Restoring","Reloading "+active.Name+"…");
+                stopping.ThrowIfCancellationRequested();
+                Report("Preparing","Preparing storage…");
                 try
                 {
-                    await SwitchForStorage(await Preview(active.Id,true),origin);
-                    result+=" Reloaded "+active.Name+".";
+                    var accepted=await StoragePost<JsonElement>(agent,"/storage/locations",request);
+                    jobId=accepted.GetProperty("id").GetString();
+                    Report("Preparing","Waiting for the storage service…");
+                    await Checkpoint();
                 }
-                catch(Exception e)
+                catch(InvalidOperationException e){result=e.Message;}
+                catch(Exception e)when(e is HttpRequestException or IOException or TaskCanceledException or JsonException)
                 {
-                    Report("Failed",result+" Could not reload "+active.Name+". Check Profiles. "+Redaction.Logs(e.Message),false);
-                    return;
+                    // A lost response does not tell us if the agent started the job.
+                    // Wait for confirmed idle before attempting a profile change.
+                    Report("Reconnecting","Checking whether the storage move started…");
                 }
+            }
+            while(result==null)
+            {
+                StorageMoveState move;
+                try
+                {
+                    move=await agent.GetFromJsonAsync<StorageMoveState>("/storage/move",stopping)??throw new IOException("Storage status unavailable.");
+                }
+                catch(Exception e)when(e is HttpRequestException or IOException or TaskCanceledException or JsonException)
+                {
+                    Report("Reconnecting","Waiting for the storage service…");
+                    await Task.Delay(3000,stopping);
+                    continue;
+                }
+                if(move.Job is {} job&&job.Id==jobId)
+                {
+                    if(!move.Busy){success=job.Stage=="Complete";result=job.Message;break;}
+                    Report(job.Stage,job.Message);
+                }
+                else if(!move.Busy)
+                {
+                    result="The transfer was interrupted before its result could be confirmed. Check the selected locations.";
+                    break;
+                }
+                else Report("Reconnecting","Waiting for the current storage job to finish…");
+                await Task.Delay(1000,stopping);
+            }
+            stopping.ThrowIfCancellationRequested();
+            if(request==null)
+            {
+                // A crash can also interrupt the unload or reload journal.
+                await ResumeCore(automatic:true,storage:true);
+                await Wait();
+            }
+            if(journal.ProfileId is {} profileId)
+            {
+                var state=await State();
+                var saved=state.Profiles.SingleOrDefault(p=>p.Id==profileId);
+                if(saved==null||saved.Revision!=journal.Revision||
+                    state.Active is {} active&&(active.Id!=profileId||active.Revision!=journal.Revision))
+                    throw new InvalidOperationException("The saved or active profile changed. Check Profiles before loading it.");
+                if(state.Active==null)
+                {
+                    Report("Restoring","Reloading "+saved.Name+"…");
+                    try{await SwitchForStorage(await Preview(profileId,true),journal.Origin);}
+                    catch(Exception e)
+                    {
+                        Report("Failed",result+" Could not reload "+saved.Name+". Check Profiles. "+Redaction.Logs(e.Message),false);
+                        await Checkpoint();
+                        return;
+                    }
+                }
+                result+=" Reloaded "+saved.Name+".";
             }
             Report(success?"Complete":"Failed",result,false);
         }
+        catch(OperationCanceledException)when(stopping.IsCancellationRequested){return;}
         catch(Exception e)
         {
             Report("Failed","Check Storage manager and Profiles before retrying. "+Redaction.Logs(e.Message),false);
         }
+        await Checkpoint();
     }
 }

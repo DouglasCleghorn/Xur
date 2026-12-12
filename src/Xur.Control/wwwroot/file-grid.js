@@ -21,13 +21,13 @@
   const controls=document.getElementById(prefix+'-tools');
   const clear=controls.querySelector('#'+prefix+'-clear');
   const colors=new Map();
-  let managed=new Map();
+  let managed=new Map(),canMove=false;
   const source=m=>m.source.split('[')[0];
   const driveColor=m=>m&&colors.has(source(m))?'var(--drive-'+(colors.get(source(m))%12)+')':'var(--accent)';
   const lowSpace=mount=>mount.available<mount.bytes/10;
   const kind=d=>({root:'Mount point',folder:'Folder',file:/\.zip$/i.test(d.name)?'ZIP archive':'File',link:'Link',mount:'Nested mount',special:'Special file'})[d.kind]||d.kind;
   const fullPath=row=>row.mount?.path??absolute(target(row));
-  const moveUrl=row=>storage&&window.xurStorageMoveUrl(managed.get(fullPath(row)));
+  const moveUrl=row=>storage&&canMove&&window.xurStorageMoveUrl(managed.get(fullPath(row)));
   const measured=d=>d.error?'Unavailable':d.bytes==null?(d.scanning?'Scanning…':'Not measured'):(d.partial?'≥ ':'')+size(d.bytes)+(d.scanning?' …':'');
   const annotation=d=>d.error||(d.partial?'Incomplete allocated size. ':'')+(d.capturedAt?'Measured '+new Date(d.capturedAt).toLocaleString():storage||d.kind==='folder'?'Allocated disk space':'File length');
   const compact=()=>host.clientWidth<610;
@@ -236,9 +236,9 @@
    const form=element('form'),error=element('p');error.setAttribute('role','alert');let input;
    if(action==='delete')form.append(element('p','Permanently delete '+absolute(relative)+(row.kind==='folder'?' and all its contents':'')+'? This cannot be undone.'));
    else{const label=element('label','Destination path');input=element('input');input.value=relative;input.required=true;input.maxLength=4096;label.append(input);form.append(label,element('p','Relative to '+absolute('')+'. Use a new name or an existing destination folder plus the name. Existing items are never overwritten.','secondary-text'));}
-   if(action==='move'&&moveUrl(row)){
-    const warning=element('p','Changing this path can break saved profiles. To change drives, use ','warning');
-    warning.append(window.xurFileLink('Move files',moveUrl(row)),'.');
+   if(action==='move'&&managed.has(fullPath(row))){
+    const warning=element('p','Changing this path can break saved profiles.','warning');
+    if(moveUrl(row))warning.append(' To change drives, use ',window.xurFileLink('Move files',moveUrl(row)),'.');
     form.append(warning);
    }
    const actions=element('div',null,'actions'),cancel=button('Cancel',()=>dialog.close(),'secondary'),submit=element('button',action==='delete'?'Delete':'Move');submit.type='submit';submit.prepend(icon(action==='delete'?'delete':'move'));actions.append(cancel,submit);form.append(error,actions);dialog.append(form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();if(input){input.focus();input.select();}else cancel.focus();
@@ -340,6 +340,7 @@
   if(storage)window.xurStorageInventory((usage,items)=>{
    (usage.filesystems||[]).filter(fs=>fs.bytes>0).forEach((fs,i)=>colors.set(source(fs),i));
    managed=items;
+   canMove=usage.inventory?.canMove!==false;
    grid.refreshCells({force:true});
   });
   try{roots=await get(storage?'/api/storage/mounts':'/api/files/roots');if(user){user.replaceChildren(...roots.map(u=>new Option(u.name+' · '+u.username,u.username)));user.onchange=()=>open(roots.find(r=>r.username===user.value),'');if(!roots.length){status.textContent='No workstation users yet. Add one in Profiles.';return;}}await restore();}catch(e){status.textContent=e.message;}

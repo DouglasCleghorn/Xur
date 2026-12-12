@@ -61,7 +61,7 @@ else
                         }
                     </div>
                 </div>
-                @if(!string.IsNullOrEmpty(item.Error)&&item.Error!="Not mounted") { <p class="error">@item.Error</p> }
+                @if(!string.IsNullOrEmpty(item.Error)&&!item.Error.StartsWith("Not mounted",StringComparison.Ordinal)) { <p class="error">@item.Error</p> }
                 <details>
                     <summary>Folders and settings</summary>
                     <dl>

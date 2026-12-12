@@ -268,12 +268,14 @@ app.MapPost("/approve", async (Approval approval) => {
 });
 app.MapGet("/display-consoles",()=>Results.Json(new{error=displayConsoles.Error}));
 var dataStorage=new DataStorage(stateDir);
+if(!installer)await dataStorage.RestoreLocalMounts();
 var recipeCatalog=new RecipeCatalog(Environment.GetEnvironmentVariable("XUR_CATALOG") ?? "/usr/share/xur/catalog",Path.Combine(stateDir,"catalog-selected"));
 var workloads=new WorkloadRuntime(Path.Combine(stateDir,"workloads"),recipeCatalog,displayConsoles,dataStorage){IndependentT3=true};
 if(!installer)workloads.NetworkShares.CleanInterruptedPassword();
 app.MapNetworkShares(workloads,installer);
 var persisted=new PersistedCompute(stateDir,new PersistedRuntime(workloads),workloads.StartPersisted);
 workloads.PersistedOwner=persisted.Owns;
+workloads.PersistedEnabled=()=>persisted.Services().Any(s=>s.Enabled||persisted.Starting(s.Id));
 if(!installer)
 {
     try{await workloads.InitializeRoboticsSetup();}
@@ -294,7 +296,7 @@ app.MapPost("/storage/estimate",async Task<IResult>(DataStorageRequest request)=
 });
 app.MapGet("/storage/locations",async Task<IResult>()=>{
     if(installer)return Results.Conflict();
-    try{return Results.Json((await dataStorage.Status()) with{Busy=workloads.StorageMoveBusy});}
+    try{return Results.Json((await dataStorage.Status()) with{Busy=workloads.StorageMoveBusy,PersistedBusy=workloads.PersistedBusy});}
     catch(Exception e)when(e is InvalidOperationException or IOException){return Results.Conflict(new{error=e.Message});}
 });
 app.MapPost("/storage/locations",async Task<IResult>(DataStorageRequest request)=>{
@@ -511,7 +513,11 @@ app.MapPost("/storage/trim",async Task<IResult>(TrimRequest request)=>{if(instal
 
 if(!installer)_=Task.Run(()=>storageUsage.Run(app.Lifetime.ApplicationStopping));
 app.MapGet("/storage-usage",()=>installer?Results.Conflict():Results.Json(storageUsage.Status()));
-app.MapPost("/storage-usage/refresh",()=>installer?Results.Conflict():Results.Json(storageUsage.Status(true)));
+app.MapPost("/storage-usage/refresh",async Task<IResult>()=>{
+    if(installer)return Results.Conflict();
+    await dataStorage.RestoreLocalMounts();
+    return Results.Json(storageUsage.Status(true));
+});
 
 if(!installer)modelLibrary.Load();
 app.MapGet("/models",()=>installer?Results.Conflict():Results.Json(modelLibrary.Status()));

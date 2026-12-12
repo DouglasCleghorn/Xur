@@ -36,6 +36,7 @@
  };
  // Only link a model that belongs to an item in the current transfer inventory.
  window.xurStorageInventory((usage,items)=>{
+  if(usage.inventory?.canMove===false)items=new Map();
   let count=0;
   for(const row of rows){
    const path=row.querySelector('[data-delete-model]').dataset.deleteModel;

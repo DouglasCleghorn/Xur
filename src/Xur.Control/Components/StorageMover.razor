@@ -18,7 +18,7 @@
         }
         @if(!busy&&Locations.Job is {CopyPath:{} pathCopied,Stage:"Failed" or "Interrupted"})
         {
-            <a href="@StorageFiles.Url(pathCopied)">Inspect destination folder</a>
+            <a href="@StorageFiles.Url(pathCopied)" data-copy-path>Inspect destination folder</a>
         }
         <a href="/profiles" hidden="@(transfer?.Stage!="Failed")" data-check-profile>Check profiles</a>
     </div>

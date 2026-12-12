@@ -33,6 +33,8 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
         if(result.ExitCode!=0)throw new InvalidOperationException("DinD could not be prepared. "+Redaction.Logs(result.Output));
     }
     public Func<string,bool> PersistedOwner {get;set;} = _=>false;
+    public Func<bool> PersistedEnabled {get;set;} = ()=>false;
+    public bool PersistedBusy=>PersistedEnabled()||Definitions().Any(Persisted);
     public bool IndependentT3 {get;set;}
     bool Persisted(Workload w)=>PersistedOwner(w.Id)||(IndependentT3&&T3CodeWorkload.Is(w.Recipe));
     public Workload[] SavedWorkloads()=>Definitions();
@@ -51,6 +53,7 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
         if(!await gate.WaitAsync(0))throw new InvalidOperationException("Wait for the current workload change before moving storage.");
         try
         {
+            if(PersistedBusy)throw new InvalidOperationException("Disable Persisted Compute services before moving storage.");
             if(Definitions().Length>0)throw new InvalidOperationException("Unload all profiles before moving storage.");
             if(File.Exists("/var/lib/xur/app/maintenance"))throw new InvalidOperationException("Wait for the application update before moving storage.");
             var id=Guid.NewGuid();
@@ -232,10 +235,11 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
             }
             cancellationToken.ThrowIfCancellationRequested();
             catalog.Verify(w.Recipe);
-            if(w.Recipe.Kind=="Model" || UnslothWorkload.Is(w.Recipe))await storage.Require("models");
+            var needsLibrary=storage.NeedsModelLibrary(w.Recipe);
+            if(needsLibrary)await storage.Require("models");
             if(UnslothWorkload.Is(w.Recipe))await storage.Require("unsloth");
             if(SharedModelCache.Applies(w))await storage.RequireItems(w.Recipe);
-            var storageConnections=w.Recipe.Kind=="Model"||UnslothWorkload.Is(w.Recipe)||T3CodeWorkload.Is(w.Recipe)&&T3Storage.Read().Models?storage.StorageConnections():[];
+            var storageConnections=needsLibrary||T3CodeWorkload.Is(w.Recipe)&&T3Storage.Read().Models?storage.StorageConnections():[];
             var network=await NetworkShares.RequireMounts(w,storageConnections);
             Directory.CreateDirectory(directory);
             var observed=await ObserveUnlocked();ProfilePolicy.Validate(new("runtime","Runtime",1,[w]),observed);
@@ -352,8 +356,8 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
                 args.AddRange(TimezoneSettings.ContainerArguments());
                 if(w.Recipe.Kind=="Model" && w.Recipe.Hub!=null)args.AddRange(new HuggingFaceCredentials(Path.GetDirectoryName(directory)!).ContainerArguments());
                 args.AddRange(T3CodeWorkload.Is(w.Recipe)?await T3CodeGpuAccess.Arguments(observed.Gpus):ModelGpuArguments.For(w,observed.Gpus));
-                if(model!=null)args.AddRange(["--volume",model+":/model.gguf:"+(storageConnections.Length>0?"ro":"ro,z")]);
-                if(modelFiles!=null)args.AddRange(["--volume",modelFiles+":/models:"+(storageConnections.Length>0?"ro":"ro,z")]);
+                if(model!=null)args.AddRange(["--volume",storage.ModelVolume(model,"/model.gguf")]);
+                if(modelFiles!=null)args.AddRange(["--volume",storage.ModelVolume(modelFiles,"/models")]);
                 if(w.Recipe.Engine is "vLLM" or "vLLM-Omni")args.AddRange(["--entrypoint","vllm"]);
                 if(T3CodeWorkload.Is(w.Recipe))
                 {

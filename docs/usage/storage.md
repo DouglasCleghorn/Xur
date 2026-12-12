@@ -48,7 +48,8 @@ Expand **Locations** to open a folder in **Files**.
 3. Check the source, destination, estimated free space after the move and the
    profile that will stop. Xur requires an additional 10 GiB or 10% of the
    selection size, whichever is greater. Save work in running workloads and
-   disable T3 Code before confirming. If an active profile has newer saved edits,
+   disable T3 Code and other Persisted Compute services before confirming.
+   If an active profile has newer saved edits,
    load the saved version or unload it first.
 4. Confirm the move. Xur unloads the active profile, copies the selection and
    verifies every file before switching the entire batch. **Only then does Xur
@@ -66,14 +67,18 @@ separately mounted file cannot itself be renamed in the container.
 
 Hidden files at the top level, incomplete downloads, engine-managed internals,
 network libraries and arbitrary host folders are excluded. Xur skips unsafe
-links, nested mounts and special files. Use **Refresh usage** after changing
-files or reconnecting a drive. A missing selected drive blocks dependent
+links, nested mounts and special files. Xur checks previously moved items first.
+Use **Refresh usage** after changing files or reconnecting a drive. At startup
+and on manual refresh, Xur tries to remount the local drives it already uses.
+A missing selected drive blocks dependent
 workloads. Xur keeps the saved locations until the drive returns.
 
 If copying or verification fails, the previous locations stay selected and Xur
 tries to reload the profile. Inspect any partial destination before retrying.
-If the control service restarts, check **Move files** for the recorded result and
-**Profiles** for the active profile. Interrupted cleanup can leave original files
+If the control service restarts, it waits for the agent to finish the existing
+job and checks the saved profile revision before reloading. It never starts a
+second copy. If the result is uncertain, check **Move files** and **Profiles**
+before retrying. Interrupted cleanup can leave original files
 behind. Check the selected locations before removing any leftovers.
 
 ## Drive and folder details
@@ -98,7 +103,7 @@ reuse this cache; folder and volume size scans remain on demand. Opening the pag
 while a new scan runs. Refresh usage requests a scan without starting concurrent
 scans. The page polls while scanning and keeps disclosure panels open until the
 operator closes them. Errors are shown as unavailable, never as an invented zero.
-Scanning alone does not mount a drive or change any files.
+Background usage scans do not mount drives or change any files.
 
 Authenticated clients can read `GET /api/storage/usage` and request a scan with
 `POST /api/storage/usage/refresh`. To review an item move, send `group` set to

@@ -30,7 +30,7 @@ public static class ProfileEndpoints
         }));
         app.MapPost("/api/storage/moves/preview",(DataStorageRequest request)=>Safe(async()=>Results.Json(await manager.ReviewStorage(appliance.Agent,request))));
         app.MapPost("/api/storage/moves",(StorageApproval approval,HttpContext context)=>Safe(async()=>Results.Json(
-            await manager.StartStorage(appliance.Agent,approval,ProfileSwitchAudit.Request(context)),statusCode:202)));
+            await manager.StartStorage(appliance.Agent,approval,ProfileSwitchAudit.Request(context),app.Lifetime.ApplicationStopping),statusCode:202)));
         app.MapGet("/api/storage/moves",()=>Safe(()=>Task.FromResult(Results.Json(manager.Transfer))));
         app.MapGet("/api/storage/usage",()=>Safe(()=>Relay("/storage-usage")));
         app.MapGet("/api/steam-storage",()=>Safe(()=>Relay("/steam-storage")));

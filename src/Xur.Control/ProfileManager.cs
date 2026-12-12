@@ -180,10 +180,12 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
             worker=Task.Run(Run);return View(journal)!;
         }finally{gate.Release();}
     }
-    public async Task Resume(bool automatic=false)
+    public Task Resume(bool automatic=false)=>ResumeCore(automatic,false);
+    async Task ResumeCore(bool automatic,bool storage)
     {
         await gate.WaitAsync();try
         {
+            if(!storage&&Transfer is {Busy:true})throw new InvalidOperationException("Wait for the storage move to finish.");
             var j=store.Get<Journal>("journal","current");
             if(j==null || j.Stage is "Complete" or "Cancelled" || worker is {IsCompleted:false} || automatic && j.Stage=="Failed")return;
             if(j.Stage!="Cancelling" && !j.Plan.Unload)j=await RepairForResume(j);
@@ -194,6 +196,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     {
         await gate.WaitAsync();try
         {
+            if(Transfer is {Busy:true})throw new InvalidOperationException("Wait for the storage move to finish.");
             var j=store.Get<Journal>("journal","current");
             if(j==null || operationId!=null && j.Plan.Id!=operationId)throw new InvalidOperationException("This profile change is no longer current. Refresh the page.");
             if(j.Stage is "Cancelled" or "Cancelling")return;

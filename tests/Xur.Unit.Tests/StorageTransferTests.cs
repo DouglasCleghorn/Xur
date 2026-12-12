@@ -30,6 +30,9 @@ static class StorageTransferTests
             handler.Enabled=true;
             await Reject(()=>manager.ReviewStorage(client,request),"An enabled T3 service blocks review before any profile unload");
             handler.Enabled=false;
+            handler.PersistedBusy=true;
+            await Reject(()=>manager.ReviewStorage(client,request),"Another Persisted Compute service blocks review before profile unload");
+            handler.PersistedBusy=false;
             var preview=await manager.ReviewStorage(client,request);
             check(preview.Profile==profile.Name&&preview.Estimate?.Bytes==123,"Review identifies the loaded profile and selection size");
             await Reject(()=>manager.StartStorage(client,new(request with{Destination="system"},preview.Digest),origin),"Changing the approved destination requires a fresh review");
@@ -40,16 +43,35 @@ static class StorageTransferTests
             await manager.Apply(new(plan.Id,plan.Digest));
             await manager.Wait();
 
-            foreach(var scenario in new[]{"Complete","Failed","Reload failed"})
+            foreach(var scenario in new[]{"Complete","Failed","Restart","Reload failed"})
             {
                 handler.FailCopy=scenario=="Failed";
                 handler.Reached=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 handler.Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 var review=await manager.ReviewStorage(client,request);
-                var accepted=await manager.StartStorage(client,new(request,review.Digest),origin);
+                using var stopping=new CancellationTokenSource();
+                var accepted=await manager.StartStorage(client,new(request,review.Digest),origin,stopping.Token);
                 await handler.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 check(accepted.Busy&&runtime.Instance==null&&(await manager.State()).Active==null,"Storage receives the move only after the active workload stops");
                 await Reject(()=>manager.Preview(profile.Id),"Competing profile operations wait for the storage move");
+                if(scenario=="Restart")
+                {
+                    var posts=handler.Posts;
+                    stopping.Cancel();
+                    await handler.Disconnected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    manager=new ProfileManager(store,runtime,new Gateway());
+                    check(manager.UpdateBusy&&manager.Transfer?.JobId=="move","A restarted controller holds the transfer lock and remembers the accepted job");
+                    await Reject(()=>manager.Cancel(),"Cancel cannot interrupt a profile transition owned by storage");
+                    await Reject(()=>manager.Resume(),"A manual resume waits for the agent's storage job");
+                    await Reject(()=>manager.BackupConfiguration(root+"/mid-move.db"),"Backup cannot capture a transient unloaded state");
+                    await Reject(()=>manager.Preview(profile.Id),"A restarted controller blocks a competing profile load");
+                    var recovering=manager.RecoverStorage(client);
+                    handler.Release.SetResult();
+                    await recovering.WaitAsync(TimeSpan.FromSeconds(5));
+                    check(handler.Posts==posts&&manager.Transfer?.Stage=="Complete"&&(await manager.State()).Active?.Revision==profile.Revision&&runtime.Instance!=null,
+                        "A control restart follows the existing job and reloads the same profile without submitting a second copy");
+                    continue;
+                }
                 runtime.Fail=scenario=="Reload failed";
                 handler.Release.SetResult();
                 // No browser polls or requests another load after acceptance.
@@ -70,21 +92,26 @@ static class StorageTransferTests
 
     sealed class Agent:HttpMessageHandler
     {
-        public bool Enabled,FailCopy;
+        public bool Enabled,FailCopy,PersistedBusy;
+        public int Posts;
+        public TaskCompletionSource Disconnected=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Reached=null!,Release=null!;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             static HttpResponseMessage Reply<T>(T value)=>new(){Content=JsonContent.Create(value)};
             switch(request.RequestUri!.AbsolutePath)
             {
-                case "/storage/locations" when request.Method==HttpMethod.Get:return Reply(new DataStorageStatus("system",[],[],false,null));
+                case "/storage/locations" when request.Method==HttpMethod.Get:return Reply(new DataStorageStatus("system",[],[],false,null,PersistedBusy:PersistedBusy));
                 case "/t3-code/status":return Reply(new T3CodeStatus(null,"Stopped",Enabled:Enabled));
                 case "/storage/estimate":return Reply(new StorageEstimate(123,80L<<30,10L<<30));
                 case "/storage/locations":
-                    Reached.SetResult();
-                    await Release.Task.WaitAsync(token);
+                    Posts++;
                     return Reply(new{id="move"});
-                case "/storage/move":return Reply(new StorageMoveState(false,new("move",FailCopy?"Failed":"Complete",FailCopy?"Copy failed.":"Verified.",DateTimeOffset.UtcNow,[],true)));
+                case "/storage/move":
+                    Reached.TrySetResult();
+                    try{await Release.Task.WaitAsync(token);}
+                    catch(OperationCanceledException){Disconnected.TrySetResult();throw;}
+                    return Reply(new StorageMoveState(false,new("move",FailCopy?"Failed":"Complete",FailCopy?"Copy failed.":"Verified.",DateTimeOffset.UtcNow,[],true)));
                 default:throw new Exception(request.RequestUri.AbsolutePath);
             }
         }

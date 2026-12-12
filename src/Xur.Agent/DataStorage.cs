@@ -6,7 +6,7 @@ namespace Xur.Agent;
 
 // Configuration stays on the system disk. Each move writes a fresh generation;
 // the only commit point is the durable, atomic replacement of storage-locations.json.
-public sealed partial class DataStorage(string state,Func<string,string[],int,Task<ProcessResult>>? execute=null,string mountRoot="/var/mnt/xur",string volumes="/var/lib/containers/storage/volumes",Func<string,long>? available=null,NetworkShares? networkShares=null)
+public sealed partial class DataStorage(string state,Func<string,string[],int,Task<ProcessResult>>? execute=null,string mountRoot="/var/mnt/xur",string volumes="/var/lib/containers/storage/volumes",Func<string,long>? available=null,NetworkShares? networkShares=null,int inventoryLimit=250000)
 {
     readonly Func<string,string[],int,Task<ProcessResult>> run=execute??((exe,args,seconds)=>Processes.Run(exe,args,seconds));
     public NetworkShares NetworkShares {get;}=networkShares??new(state,runner:execute);
@@ -67,6 +67,32 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
             return path;
         }finally{mounting.Release();}
     }
+    // Re-establish managed paths even when a drive contains only workspace
+    // items and no profile currently uses it. Never mount an unselected disk.
+    public async Task RestoreLocalMounts()
+    {
+        if(Busy)return;
+        try
+        {
+            var config=Config();
+            var selected=config.Locations.Values.Concat(config.Items.Values).Select(l=>l.Uuid).OfType<string>().Distinct().ToArray();
+            if(selected.Length==0)return;
+            var disks=await run("lsblk",["--json","--list","--output","UUID"],15);
+            if(disks.ExitCode!=0)throw new IOException("Could not enumerate data drives.");
+            using var doc=JsonDocument.Parse(disks.Output);
+            var present=doc.RootElement.GetProperty("blockdevices").EnumerateArray()
+                .Select(d=>d.GetProperty("uuid").GetString()).ToHashSet(StringComparer.Ordinal);
+            foreach(var uuid in selected)
+            {
+                if(!present.Contains(uuid)){Console.Error.WriteLine("Storage drive unavailable: "+uuid);continue;}
+                try{await Mount(uuid);}
+                catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {Console.Error.WriteLine("Could not restore storage drive "+uuid+": "+Redaction.Logs(e.Message));}
+            }
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
+        {Console.Error.WriteLine("Storage mount discovery: "+Redaction.Logs(e.Message));}
+    }
     public async Task Require(string group)
     {
         if(Config().Locations.TryGetValue(group,out var location))
@@ -97,7 +123,10 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
         {
             var job=File.Exists(JobPath)?JsonSerializer.Deserialize<DataStorageJob>(File.ReadAllText(JobPath)):null;
             if(Busy||job is not {Stage:"Copying" or "Verifying" or "Cleaning"})return job;
-            var committed=job.CopyPath is {} path&&Config().Items.Values.Any(item=>item.Path.StartsWith(path+"/",StringComparison.Ordinal));
+            var config=Config();
+            if(!job.ItemMove&&config.Locations.Values.Any(l=>Path.GetFileName(Path.GetDirectoryName(l.Path))==job.Id))
+                return job with{Stage="Interrupted",Message="The new storage locations were verified and saved. The original folders were retained."};
+            var committed=job.CopyPath is {} path&&config.Items.Values.Any(item=>item.Path.StartsWith(path+"/",StringComparison.Ordinal));
             return job with{Stage="Interrupted",Message=committed
                 ?"The move was verified and saved. Cleanup was interrupted. Inspect the original locations before removing leftovers."
                 :"The move was interrupted. Originals and any partial copies were retained. Check the selected locations before retrying."};

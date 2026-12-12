@@ -1,4 +1,5 @@
 using Xur.Domain;
+using Xur.IO;
 using static Xur.Domain.StorageItem;
 
 namespace Xur.Agent;
@@ -14,6 +15,22 @@ public sealed partial class DataStorage
     }
     public KeyValuePair<string,StorageLocation>[] Bindings(Recipe? recipe=null)=>
         Required(Config(),recipe).OrderBy(p=>p.Key,StringComparer.Ordinal).ToArray();
+
+    // Direct GGUF mounts can be entirely local even when the default library
+    // is remote. Hub engines and Studio also bind the library itself.
+    public bool NeedsModelLibrary(Recipe recipe)
+    {
+        if(UnslothWorkload.Is(recipe)||recipe.Hub!=null||recipe.Engine=="audio.cpp")return true;
+        if(recipe.Kind!="Model")return false;
+        var items=Config().Items;
+        return recipe.Model==null&&recipe.Files==null||References(recipe).Any(key=>!items.ContainsKey(key));
+    }
+    public string ModelVolume(string path,string target)
+    {
+        var library=Config().Locations.GetValueOrDefault("models");
+        var remote=library?.ConnectionId!=null&&path.StartsWith(library.Path+"/",StringComparison.Ordinal);
+        return path+":"+target+(remote?":ro":":ro,z");
+    }
 
     public async Task RequireItems(Recipe? recipe=null)
     {
@@ -117,7 +134,35 @@ public sealed partial class DataStorage
     public async Task ForgetDeletedModel(string target)
     {
         var config=Config();
-        var key=config.Items.FirstOrDefault(p=>!Workspace(p.Key)&&p.Value.Path==target).Key;
-        if(key!=null){config.Items.Remove(key);await Save(ConfigPath,config);}
+        var (key,item)=config.Items.FirstOrDefault(p=>!Workspace(p.Key)&&(p.Value.Path==target||
+            p.Key.StartsWith("model-sets/",StringComparison.Ordinal)&&p.Value.Path==Path.GetDirectoryName(target)));
+        if(key==null)return;
+        // A set can contain several weights. Keep the placement until the
+        // last member is deleted, including any non-weight files.
+        if(item.Path!=target&&Directory.EnumerateFileSystemEntries(item.Path).Any())return;
+        config.Items.Remove(key);
+        await Save(ConfigPath,config);
+        if(item.Path!=target)RemoveEmptyMountPoint(item.Path,true);
+        try
+        {
+            await Require("models");
+            RemoveEmptyMountPoint(BasePath(key,config),item.IsDirectory==true);
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        { /* An unavailable library can retain an empty mount point. */ }
+    }
+    static void RemoveEmptyMountPoint(string path,bool directory)
+    {
+        try
+        {
+            using var parent=new DirectoryTree(Path.GetDirectoryName(path)!);
+            var name=Path.GetFileName(path);
+            var stat=DirectoryTree.Inspect(parent.Root,name);
+            if(!parent.Within(stat))return;
+            if(directory?stat.Kind=="folder":stat.Kind=="file"&&stat.Size==0&&stat.Links==1)
+                DirectoryTree.Delete(parent.Root,name,directory); // Never recursive.
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException)
+        { /* Missing, nonempty and busy mount points need no cleanup. */ }
     }
 }

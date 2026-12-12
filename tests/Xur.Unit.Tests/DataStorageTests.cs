@@ -18,6 +18,9 @@ static class DataStorageTests
             check(inode.Output.Split('\n',StringSplitOptions.RemoveEmptyEntries).Distinct().Count()==1,"Model blobs and snapshot hard links remain deduplicated across directories");
             check(File.Exists(f.Root+"/state/models/blob.gguf")&&File.Exists(f.Workspace+"/dataset.txt"),"Successful storage migration retains every original");
             var status=await storage.Status();check(status.Job?.Stage=="Complete"&&status.Job.RetainedPaths.Length==4&&!status.Busy,"Completed migrations expose their retained sources");
+            File.WriteAllText(f.Root+"/state/storage-move.json",JsonSerializer.Serialize(status.Job! with{Stage="Verifying"}));
+            check(storage.LastJob is {Stage:"Interrupted"} committed&&committed.Message.Contains("verified and saved"),
+                "A restart after a whole-library commit reports the new locations and retained originals");
             f.Present=false;
             await Reject(()=>storage.Require("unsloth"),"A missing selected drive fails closed",check);
             check((await storage.Status()).Groups.All(g=>g.Available==null&&g.Error!=null),"A missing data drive never reports system disk space as available");
@@ -89,9 +92,46 @@ static class DataStorageTests
             await Reject(()=>f.Storage.Move(new("default","../../wrong")),"Storage requests cannot supply arbitrary paths",check);
         }
         await Items(check);
+        await WorkspaceRecovery(check);
         await StorageTransferTests.Run(check);
         await NetworkStorage(check);
         await Reject(()=>{DataStorage.CheckAvailable(20L<<30,19L<<30);return Task.CompletedTask;},"Download capacity reserves working space",check);
+    }
+    static async Task WorkspaceRecovery(Action<bool,string> check)
+    {
+        using var f=new Fixture{Mounted=true};
+        var storage=f.Storage;
+        var dataset=(await storage.Inventory()).Items.Single(i=>i.Name=="dataset.txt");
+        var request=new DataStorageRequest("items",Fixture.Uuid,[dataset.Id],true);
+        var runtime=new WorkloadRuntime(f.Root+"/state/workloads",new RecipeCatalog("catalog"),dataStorage:storage){PersistedEnabled=()=>true};
+        await Reject(()=>runtime.MoveStorage(request),"The agent checks Persisted Compute again under the workload lock",check);
+        await storage.Move(request);
+        var path=f.Root+"/mounts/"+Fixture.Uuid;
+        Directory.Move(path,f.Root+"/detached");
+        f.Mounted=false;
+        async Task<ProcessResult> Reboot(string exe,string[] args,int seconds)
+        {
+            var result=await f.Run(exe,args,seconds);
+            if(exe=="mount"&&result.ExitCode==0)
+            {
+                Directory.Delete(path);
+                Directory.Move(f.Root+"/detached",path);
+            }
+            return result;
+        }
+        var restarted=new DataStorage(f.Root+"/state",Reboot,f.Root+"/mounts",f.Root+"/volumes",_=>f.Free,inventoryLimit:12);
+        check(!(await restarted.Inventory()).CanMove&&!f.Mounted,"A passive scan does not mount drives or offer unusable move links");
+        await restarted.RestoreLocalMounts();
+        Directory.CreateDirectory(f.Workspace+"/aaa");
+        for(int i=0;i<20;i++)File.WriteAllText(f.Workspace+"/aaa/"+i,"sample");
+        File.WriteAllText(f.Workspace+"/z-small.csv","labels");
+        var inventory=await restarted.Inventory();
+        var moved=inventory.Items.Single(i=>i.Name=="dataset.txt");
+        check(f.Mounted&&inventory.CanMove&&moved.Drive==Fixture.Uuid,"A drive used only by a moved workspace item is restored without launching Studio");
+        check(inventory.Warnings.Any(w=>w.Contains("aaa"))&&inventory.Items.Any(i=>i.Name=="blob.gguf")&&inventory.Items.Any(i=>i.Name=="z-small.csv"),
+            "An oversized dataset does not exhaust the budget for the next item or hide the model library");
+        await restarted.Move(new("items","system",[moved.Id],true));
+        check(File.ReadAllText(restarted.ItemPath("workspace/dataset.txt"))=="training data","An existing placement remains movable beside an oversized dataset");
     }
     static async Task Items(Action<bool,string> check)
     {
@@ -204,7 +244,8 @@ static class DataStorageTests
         check(library.Status().Models.Any(m=>m.Path==snapshot.Path),"A storage change during a scan queues a second pass with the new locations");
         await Reject(()=>library.Delete(deletion,[new("studio","Studio",UnslothWorkload.Recipe,[],"studio")]),"A running Studio still protects moved models",check);
         await library.Delete(deletion,[]);
-        check(!loaded.Config().Items.ContainsKey(repo)&&!Directory.Exists(repository),"Deleting a moved repository forgets its binding so a future download can start");
+        check(!loaded.Config().Items.ContainsKey(repo)&&!Directory.Exists(repository)&&!Directory.Exists(hub),
+            "Deleting a moved repository forgets its binding and empty mount point so a future download can start");
         f.ChangeAfterVerification=true;
         await Reject(()=>loaded.Move(new("items",Fixture.Uuid,[folder.Id],true)),"A destination changed after hashing fails the final manifest check",check);
         check(File.ReadAllText(folder.Paths[0]+"/labels.csv")=="labels"&&loaded.LastJob?.CopyPath!=null,"A failed move leaves the original active and exposes the partial copy for inspection");
@@ -242,7 +283,39 @@ static class DataStorageTests
         var shares=new NetworkShares(f.Root+"/state",f.Root+"/units",f.Root+"/network",Run);
         Directory.CreateDirectory(shares.MountPath(id));
         var storage=new DataStorage(f.Root+"/state",Run,f.Root+"/mounts",f.Root+"/volumes",_=>100L<<30,shares);
+        f.Mounted=true;
+        var asset=new ModelAsset("https://example.test/asset",new string('c',64),9,"MIT","owner/model","main");
+        ModelFile[] files=[new("weights.gguf",asset)];
+        var recipe=new Recipe("local","Local weights","mirror.gcr.io/library/alpine:latest",[],0,"","CPU",0,0,"",Files:files);
+        var blobKey="models/"+asset.Sha256+".gguf";
+        var setKey="model-sets/"+Canonical.Hash(files);
+        Directory.CreateDirectory(storage.ItemPath(setKey));
+        File.WriteAllText(storage.ItemPath(blobKey),"GGUF test");
+        var link=await Processes.Run("ln",[storage.ItemPath(blobKey),storage.ItemPath(setKey)+"/weights.gguf"]);
+        check(link.ExitCode==0,"Local model set shares its blob before the SMB default changes");
+        var bundle=(await storage.Inventory()).Items.Single(i=>i.Keys.Contains(setKey));
+        await storage.Move(new("items",Fixture.Uuid,[bundle.Id],true));
         await storage.Move(new("models",id));await storage.Require("models");
+        var localSet=storage.ItemPath(setKey);
+        var localBlob=storage.ItemPath(blobKey);
+        check(!storage.NeedsModelLibrary(recipe)&&storage.ModelVolume(localSet,"/models").EndsWith(":ro,z")&&
+            storage.ModelVolume(localBlob,"/model.gguf").EndsWith(":ro,z")&&
+            storage.ModelVolume(storage.ItemPath("models/blob.gguf"),"/model.gguf").EndsWith(":ro"),
+            "SELinux relabeling follows the actual local weight or set while the default uses SMB");
+        storage.ItemArguments();
+        var stub=storage.PathFor("models","model-sets")+"/"+Canonical.Hash(files);
+        var blobStub=storage.PathFor("models","models")+"/"+asset.Sha256+".gguf";
+        check(Directory.Exists(stub)&&File.Exists(blobStub),"Nested library bindings create empty mount points on the new default");
+        var library=new ModelLibrary(f.Root+"/state",storage,f.Root+"/volumes");
+        library.Start(false);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while(library.Status().Scanning)await Task.Delay(10,timeout.Token);
+        var member=localSet+"/weights.gguf";
+        await library.Delete(new(member,member,true),[]);
+        check(!storage.Config().Items.ContainsKey(setKey)&&!Directory.Exists(localSet)&&!Directory.Exists(stub)&&File.Exists(localBlob),
+            "Deleting the last weight removes its empty set binding and mount point while preserving the blob");
+        await library.Delete(new(localBlob,localBlob,true),[]);
+        check(!storage.Config().Items.ContainsKey(blobKey)&&!File.Exists(blobStub),"Deleting a moved blob clears its zero-length mount point");
         check(storage.Config().Locations["models"].ConnectionId==id&&File.ReadAllText(storage.PathFor("models","models")+"/blob.gguf")=="model bytes","A writable SMB connection can hold the verified model library");
         check(storage.StorageConnections().SequenceEqual(new[]{id})&&(await storage.Status()).NetworkShares!.Single().Connection.Id==id,"Selected network storage exposes its persistent connection identity for startup and the picker");
         offline=true;await Reject(()=>storage.Require("models"),"Offline model shares fail closed without using system storage",check);offline=false;

@@ -9,7 +9,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   const page=await browser.newPage(),errors=[],starts=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.setDefaultTimeout(5000);
-  let fail=false,visits=0,coldScan=false;
+  let fail=false,visits=0,coldScan=false,canMove=true;
   await page.route('https://storage.test/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
    if(req.method()==='POST')assert.equal(req.headers().requestverificationtoken,'fixture-only');
@@ -33,7 +33,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    }
    if(path==='/api/storage/usage')return route.fulfill({json:{scanning:false,
     filesystems:['/dev/nvme0n1p2','/dev/nvme2n1p1','/dev/sdb1','/dev/sdc1','/dev/mapper/data'].map(source=>({source,bytes:2**40})),
-    inventory:{items:[{id:'1'.repeat(64),name:'Qwen/Qwen4-32B',paths:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B'],folders:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B']},{id:'2'.repeat(64),paths:['/data/training/Studio training set']}]}
+    inventory:{canMove,items:[{id:'1'.repeat(64),name:'Qwen/Qwen4-32B',paths:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B'],folders:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B']},{id:'2'.repeat(64),paths:['/data/training/Studio training set']}]}
    }});
    if(path==='/api/files/roots')return route.fulfill({json:[]});
    if(path==='/api/storage/mounts')return route.fulfill({json:[
@@ -320,6 +320,16 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert.equal(await page.locator('.move-item input:checked').count(),0);
    assert.equal(starts.length,1,'Following a file link does not submit a move');
   }
+  canMove=false;
+  await page.goto('https://storage.test/models');
+  await page.waitForFunction(()=>document.querySelector('#model-movable span')?.textContent==='0');
+  assert.equal(await page.locator('#model-movable:visible,.model-change:visible').count(),0);
+  await page.goto('https://storage.test/files?tab=storage&location=%2Fdata%2Ftraining');
+  await page.getByRole('button',{name:'Actions for Studio training set',exact:true}).click();
+  assert.equal(await page.getByRole('menuitem',{name:'Show in Move files'}).count(),0);
+  await page.getByRole('menuitem',{name:'Rename / move…'}).click();
+  await page.getByText(/Changing this path can break saved profiles/).waitFor();
+  assert.equal(await page.getByRole('dialog').getByRole('link',{name:'Move files'}).count(),0);
   assert.deepEqual(errors,[]);
   console.log('Storage manager passed at five widths, including tabs, deep links, preserved selections, batch review and confirmation.');
  }finally{await browser.close();}

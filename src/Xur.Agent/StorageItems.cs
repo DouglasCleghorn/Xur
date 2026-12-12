@@ -61,24 +61,39 @@ public sealed partial class DataStorage
     public async Task<StorageInventory> Inventory()
     {
         var warnings=new List<string>();
-        var bundles=Discover(Config(),await StorageMounts.Read(run),warnings);
-        return new(bundles.Select(b=>b.Item).OrderByDescending(i=>i.Bytes).ToArray(),warnings.Distinct().ToArray());
+        var mounts=await StorageMounts.Read(run);
+        var bundles=Discover(Config(),mounts,warnings);
+        return new(bundles.Select(b=>b.Item).OrderByDescending(i=>i.Bytes).ToArray(),warnings.Distinct().ToArray(),DataDrives(mounts).Length>0);
     }
     Bundle[] Discover(DataStorageConfig config,StorageMount[] mounts,List<string> warnings)
     {
         var trees=new List<Tree>();
-        var budget=250000;
+        // Prioritize existing placements. Keep at most one scan's worth of
+        // manifests, with one extra scan's worth of work for rejected trees.
+        var budget=Math.Clamp(inventoryLimit,1,250000);
+        var work=2*budget;
         bool Online(string? uuid)=>uuid==null||mounts.Any(m=>m.Uuid==uuid&&m.Path==Path.Combine(mountRoot,uuid)&&Candidate(m));
         void Add(string key,string path,string? uuid)
         {
+            var limit=Math.Min(work,budget);
+            var remaining=limit;
             try
             {
-                var tree=ReadTree(key,path,uuid??"system",ref budget);
+                var tree=ReadTree(key,path,uuid??"system",ref remaining);
+                budget-=tree.Nodes.Count;
                 if(tree.Nodes.Count>1 || tree.Nodes[0].Stat.Size>0 && tree.Nodes[0].Stat.Kind=="file" || config.Items.ContainsKey(key))
                     trees.Add(tree);
             }
             catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidOperationException)
             {warnings.Add($"Skipped {key}. {e.Message}");}
+            finally{work-=limit-Math.Max(0,remaining);}
+        }
+        foreach(var (key,location) in config.Items.OrderBy(p=>p.Key,StringComparer.Ordinal))
+        {
+            if(work<=0||budget<=0)break;
+            if(!Online(location.Uuid)){warnings.Add("Reconnect the drive for "+key+".");continue;}
+            try{ValidateLocation(key,location,config);Add(key,location.Path,location.Uuid);}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidOperationException){warnings.Add(e.Message);}
         }
         foreach(var prefix in new[]{"models/","model-sets/",HubPrefix,WorkspacePrefix})
         {
@@ -89,22 +104,16 @@ public sealed partial class DataStorage
             try
             {
                 using var folder=new DirectoryTree(root);
-                foreach(var name in DirectoryTree.Names(folder.Root))
+                foreach(var name in DirectoryTree.Names(folder.Root).Take(250001).Order(StringComparer.Ordinal))
                 {
-                    if(budget<=0)break;
+                    if(work<=0||budget<=0)break;
                     var key=prefix+name;
                     if(Supported(key)&&!config.Items.ContainsKey(key))Add(key,Path.Combine(root,name),group?.Uuid);
                 }
             }
             catch(Exception e) when(e is IOException or UnauthorizedAccessException){warnings.Add("Could not inspect "+root+".");}
         }
-        foreach(var (key,location) in config.Items)
-        {
-            if(!Online(location.Uuid)){warnings.Add("Reconnect the drive for "+key+".");continue;}
-            try{ValidateLocation(key,location,config);Add(key,location.Path,location.Uuid);}
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidOperationException){warnings.Add(e.Message);}
-        }
-        if(budget<=0)warnings.Add("The storage scan reached its entry limit. Some items are omitted.");
+        if(work<=0||budget<=0)warnings.Add("The storage scan reached its entry limit. Some items are omitted.");
 
         // The same inode can occur under a content hash and one or more named
         // snapshots. Select the connected set once and copy it in one cp invocation.

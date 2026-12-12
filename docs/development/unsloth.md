@@ -64,8 +64,9 @@ Storage manager → Defaults selects the default data drive and overrides for th
 Xur model library and Unsloth. Existing ext4/XFS filesystems larger than 20 GiB
 are supported; Xur never formats them. `DataStorage` resolves UUIDs at startup
 and mounts them under `/var/mnt/xur/<UUID>`, validating the exact mount identity
-and writable filesystem before exposing any data. This is an on-demand mount,
-not a dependency that prevents the manager from booting when a drive is absent.
+and writable filesystem before exposing any data. Xur attempts to restore
+selected local mounts at agent startup and on manual usage refresh. It checks
+them again on demand. Missing drives do not prevent the manager from booting.
 Missing drives block affected workload starts, with no system-disk fallback.
 Unsloth uses `--restart=no` and the loaded-profile recovery loop, ensuring that
 boot recovery passes through these checks before Podman starts it.
@@ -99,13 +100,18 @@ checks file contents and hard links, then rechecks the source and destination
 manifests before saving all per-item locations together. Only after a durable
 commit can cleanup unlink the recorded sources, children first. Interrupted
 jobs distinguish an unfinished copy from interrupted cleanup by checking the
-committed location map. Profile coordination is in memory. After a service
-restart verify the recorded job and reload through Profiles if needed.
+committed location map. Before unloading anything, the controller records the
+active profile ID and revision with the switch origin in the profile database.
+It saves the agent job ID upon acceptance. On restart, it waits for the agent
+to become idle, finishes any interrupted profile transition and checks the
+saved revision before restoring the profile. Recovery never submits another
+move. An unconfirmed job result is reported for inspection.
 
 `StorageBindings` validates the selected mounts and supplies nested binds for
 Studio, shared Hugging Face caches and T3 Code. GGUF downloads resolve logical
-keys directly. The placement map takes precedence over whole-group choices and
-does not change profile revisions or recipes.
+keys directly. Local weights retain shared SELinux labeling even when the
+default library is on SMB. The placement map takes precedence over whole-group
+choices and does not change profile revisions or recipes.
 
 Only the model blob/snapshot library and the two Unsloth data directories move.
 Xur credentials, profiles, logs, application files and container images stay on

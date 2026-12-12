@@ -167,6 +167,7 @@
    const result=await api('moves',{request:review.request,digest:review.digest});
    dialog.close();
    notice.querySelector('details')?.remove();
+   notice.querySelector('[data-copy-path]')?.remove();
    status(result.stage,result.message,true);
    notice.scrollIntoView({block:'nearest'});
    poll(result.id);

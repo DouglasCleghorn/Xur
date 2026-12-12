@@ -30,19 +30,23 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
             try
             {
                 var replaced=new HashSet<string>(StringComparer.Ordinal);
+                var libraryOnline=true;
                 if(storage!=null)
                 {
-                    await storage.Require("models");
+                    try{await storage.Require("models");}
+                    catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException)
+                    {libraryOnline=false;warnings.Add("The default library is unavailable. "+e.Message);}
                     roots.AddRange(await storage.ModelScanRoots(warnings,replaced));
                 }
+                var caches=new[]{storage?.PathFor("models","models")??directory+"/models",storage?.PathFor("models","model-sets")??directory+"/model-sets"};
+                if(!libraryOnline)replaced.UnionWith(caches);
                 if(!allStorage)foreach(var entry in previous.Models)
                 {
                     string? path=entry.Path;
                     while(!string.IsNullOrEmpty(path)&&!replaced.Contains(path))path=Path.GetDirectoryName(path);
                     if(string.IsNullOrEmpty(path)&&Path.Exists(entry.Path))models[entry.Path]=entry;
                 }
-                var caches=new[]{storage?.PathFor("models","models")??directory+"/models",storage?.PathFor("models","model-sets")??directory+"/model-sets"};
-                foreach(var root in caches)if(Directory.Exists(root))roots.Add(root);
+                if(libraryOnline)foreach(var root in caches)if(Directory.Exists(root))roots.Add(root);
                 if(Directory.Exists(volumes))roots.AddRange(Directory.GetDirectories(volumes,"xur-cache-*").Select(p=>p+"/_data"));
                 if(allStorage)
                 {
