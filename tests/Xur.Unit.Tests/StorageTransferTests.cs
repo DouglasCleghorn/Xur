@@ -70,6 +70,16 @@ static class StorageTransferTests
                     await recovering.WaitAsync(TimeSpan.FromSeconds(5));
                     check(handler.Posts==posts&&manager.Transfer?.Stage=="Complete"&&(await manager.State()).Active?.Revision==profile.Revision&&runtime.Instance!=null,
                         "A control restart follows the existing job and reloads the same profile without submitting a second copy");
+
+                    // Simulate a restart after saving intent but before the unload began.
+                    var running=runtime.Instance;
+                    store.Put("storage-transfer","current",new{Status=new StorageTransfer("pending","Preparing","Preparing…",true),
+                        ProfileId=profile.Id,profile.Revision,Origin=origin});
+                    manager=new ProfileManager(store,runtime,new Gateway());
+                    await manager.RecoverStorage(client);
+                    check(manager.Transfer is {Stage:"Failed"} interrupted&&interrupted.Message.Contains("Research is active.")&&
+                        !interrupted.Message.Contains("Reloaded")&&ReferenceEquals(running,runtime.Instance)&&handler.Posts==posts,
+                        "Recovery before unload reports the active profile without restarting the workload or submitting a copy");
                     continue;
                 }
                 runtime.Fail=scenario=="Reload failed";

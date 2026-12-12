@@ -193,8 +193,9 @@ public sealed partial class ProfileManager
                         await Checkpoint();
                         return;
                     }
+                    result+=" Reloaded "+saved.Name+".";
                 }
-                result+=" Reloaded "+saved.Name+".";
+                else result+=" "+saved.Name+" is active.";
             }
             Report(success?"Complete":"Failed",result,false);
         }
