@@ -1,0 +1,18 @@
+@using static Xur.Control.Components.Pages.StorageUsagePage
+@if(Share.Space is {Bytes:>0} space)
+{
+    var name=Share.Kind==StorageShareKind.Hosted?"the filesystem hosting "+Share.Name:Share.Name;
+    var percent=space.UsedPercent.ToString("0.#")+"%";
+    <div class="share-space storage-space @(space.Low?"drive-low":"")">
+        <div><strong>@Size(space.Used) used</strong> <span>of @Size(space.Bytes)</span></div>
+        <meter min="0" max="@space.Bytes" value="@space.Used" aria-label="@("Used space on "+name)" aria-valuetext="@(percent+" used")">@percent</meter>
+        <div class="share-remaining"><span class="drive-free">@Size(space.Available) free</span><span>@percent used</span></div>
+    </div>
+}
+else
+{
+    <span class="share-space secondary-text">@(Share.Kind==StorageShareKind.Unmounted?"Connect to see usage":"Usage unavailable")</span>
+}
+@code {
+    [Parameter,EditorRequired] public StorageShare Share {get;set;}=null!;
+}

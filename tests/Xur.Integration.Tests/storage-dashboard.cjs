@@ -7,9 +7,11 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage(),errors=[],starts=[];
+  const sharePath='/var/mnt/xur-smb/smb-'+'b'.repeat(32);
   page.on('pageerror',error=>errors.push(error.message));
   page.setDefaultTimeout(5000);
   let fail=false,visits=0,coldScan=false,canMove=true;
+  let storageFixture='storage';
   await page.route('https://storage.test/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
    if(req.method()==='POST')assert.equal(req.headers().requestverificationtoken,'fixture-only');
@@ -38,18 +40,19 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    if(path==='/api/files/roots')return route.fulfill({json:[]});
    if(path==='/api/storage/mounts')return route.fulfill({json:[
     ['system','/var','/dev/nvme0n1p2',500,24],['projects','/projects','/dev/nvme2n1p1',1024,128],
-    ['data','/data','/dev/mapper/data',1024,824],['scratch','/scratch','/dev/sdc1',500,208],['archive','/archive','/dev/sdb1',2048,468]
-   ].map(([id,path,source,bytes,available])=>({id,path,source,bytes:bytes*2**30,available:available*2**30,readOnly:false}))});
+    ['data','/data','/dev/mapper/data',1024,824],['scratch','/scratch','/dev/sdc1',500,208],['archive','/archive','/dev/sdb1',2048,468],
+    ['remote',sharePath,'//nas.example/models',8192,3072,'cifs']
+   ].map(([id,path,source,bytes,available,type])=>({id,path,source,type,bytes:bytes*2**30,available:available*2**30,readOnly:false}))});
    if(path==='/api/storage/files/list')return route.fulfill({json:{ok:true,truncated:false,entries:[
     {kind:'folder',name:'Studio training set'},{kind:'folder',name:'Validation images'},
     {kind:'file',name:'Spring experiments.zip',allocated:8*2**30},{kind:'file',name:'README.md',allocated:8192}
    ]}});
    if(path==='/api/storage/files/size'&&new URL(req.url()).searchParams.get('path')==='training')
     return route.fulfill({json:{bytes:45*2**30,children:{'Studio training set':{bytes:25*2**30,partial:false,scanning:false},'Validation images':{bytes:12*2**30,partial:false,scanning:false}}}});
-   if(path==='/api/storage/files/size')return route.fulfill({json:{bytes:({system:476,projects:890,archive:1580,scratch:292,data:200})[new URL(req.url()).searchParams.get('id')]*2**30}});
+   if(path==='/api/storage/files/size')return route.fulfill({json:{bytes:({system:476,projects:890,archive:1580,scratch:292,data:200,remote:5120})[new URL(req.url()).searchParams.get('id')]*2**30}});
    if(path.startsWith('/api/'))return route.fulfill({status:503,body:'unavailable'});
    if(path==='/storage')visits++;
-   const fixture=({'/storage':'storage','/models':'models','/files':'files','/storage/network':'network-shares'})[path];
+   const fixture=({'/storage':storageFixture,'/models':'models','/files':'files','/storage/network':'network-shares'})[path];
    const file=fixture?fixtures+'/'+fixture+'.html':path==='/vendor/ag-grid/ag-grid-community.min.js'?
     'src/Xur.Control/.build/libman/ag-grid/dist/ag-grid-community.min.js':'src/Xur.Control/wwwroot'+path;
    return route.fulfill({body:fs.readFileSync(file),contentType:path.endsWith('.js')?'application/javascript':path.endsWith('.css')?'text/css':path.endsWith('.ttf')?'font/ttf':path.endsWith('.svg')?'image/svg+xml':'text/html'});
@@ -64,7 +67,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   for(const width of [1440,1024,768,390,320]){
    await page.setViewportSize({width,height:900});
    await page.goto('https://storage.test/storage');
-   const checkWidth=async()=>assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1||[...document.querySelectorAll('.storage-tabs,.storage-tabs a,.item-list,.storage-overview,.drive-controls,.drive-rail,dialog[open]')].some(e=>e.scrollWidth>e.clientWidth+1))),'Overflow at '+width);
+   const checkWidth=async()=>assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1||[...document.querySelectorAll('.storage-tabs,.storage-tabs a,.item-list,.storage-overview,.drive-controls,.drive-rail,.overview-share,dialog[open]')].some(e=>e.scrollWidth>e.clientWidth+1))),'Overflow at '+width);
    await checkWidth();
    const menu=page.getByRole('navigation',{name:'Primary navigation'});
    const more=menu.locator('.mobile-nav-more summary');
@@ -79,7 +82,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert(await page.getByRole('status').isVisible(),'Usage status remains visible at '+width);
    assert.equal(await page.locator('.drive-rail').count(),5);
    assert.equal(await page.locator('.drive-segment').count(),5);
-   assert.match(await page.locator('.capacity-summary').innerText(),/3.4 TiB.*used of 5 TiB/s);
+   assert.match(await page.locator('.capacity-summary').innerText(),/3.4 TiB.*used of 5 TiB on local drives/s);
    assert.match(await page.locator('.capacity-free').innerText(),/6 GiB reserved.*1.6 TiB.*free/s);
    assert.equal(await page.locator('.drive-title a').first().innerText(),'System SSD');
    assert.equal(await page.locator('.drive-rail.drive-low').count(),1);
@@ -88,9 +91,20 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert.equal(new Set(colors[0]).size,5);
    const stripUsed=await page.locator('.drive-segment').evaluateAll(segments=>segments.reduce((a,b)=>a+parseFloat(b.style.width),0));
    assert(Math.abs(stripUsed-100*(476+890+1580+292+200)/(500+1024+2048+500+1024))<0.001);
+   const shares=page.locator('.overview-shares'),remote=shares.locator('.overview-share').filter({hasText:'NAS models'});
+   assert.equal(await shares.locator('.overview-share').count(),3);
+   assert.match(await remote.innerText(),/5 TiB used of 8 TiB.*3 TiB free.*62\.5% used/s);
+   assert.equal(new URL(await remote.getByRole('link').getAttribute('href'),page.url()).searchParams.get('location'),sharePath);
+   const shareColor=await remote.locator('svg').evaluate(icon=>getComputedStyle(icon).color);
+   const disconnected=shares.locator('.overview-share').filter({hasText:'NAS datasets'});
+   assert.equal(await disconnected.locator('meter').count(),0);
+   assert.equal(await disconnected.getByRole('link').getAttribute('href'),'/storage/network');
+   assert.equal(await shares.locator('[data-drive-filter]').count(),0);
+   assert.equal(await page.locator('[data-view=low] span').innerText(),'2');
    await page.screenshot({path:out+'/dashboard-'+width+'.png'});
    await page.getByRole('button',{name:/Low space/}).click();
    assert.deepEqual(await page.locator('.drive-rail:visible .drive-title a').allTextContents(),['System SSD']);
+   assert.deepEqual(await shares.locator('.overview-share:visible a').allTextContents(),['datasets']);
    if(width===1440)await page.screenshot({path:out+'/low-space-1440.png'});
    assert.match(await page.locator('.space-action').innerText(),/83 GiB in 3 movable items/);
    await page.getByRole('link',{name:'Review files on System SSD'}).click();
@@ -103,13 +117,18 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert.equal(await page.locator('.storage-breakdown .storage-usage-row:visible').count(),5);
    assert(await page.locator('#persistent-volumes').isVisible());
    assert(await page.locator('#drive-sort').isHidden());
+   assert(await shares.isHidden());
    await checkWidth();
    if(width===1440)await page.screenshot({path:out+'/categories-1440.png'});
-   await page.getByRole('button',{name:/All drives/}).click();
+   await page.getByRole('button',{name:/All storage/}).click();
    for(const [key,first] of [['free','Data SSD'],['name','Archive HDD'],['capacity','Archive HDD'],['full','System SSD']]){
     await page.locator('#drive-sort').selectOption(key);
     assert.equal(await page.locator('.drive-title a').first().innerText(),first);
     assert.equal(await page.locator('.drive-segment').first().getAttribute('data-color'),await page.locator('.drive-rail').first().getAttribute('data-color'));
+    if(key!=='name'){
+     assert.equal(await shares.locator('.overview-share a').first().textContent(),key==='full'?'datasets':'NAS models');
+     assert.equal(await shares.locator('.overview-share a').last().textContent(),'NAS datasets','Missing space sorts last');
+    }
    }
    await page.locator('.drive-segment').first().click();
    assert(await page.locator('.drive-rail').first().evaluate(row=>row.contains(document.activeElement)));
@@ -194,7 +213,9 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
     if(name==='Files'){
      const table=page.locator('#usage-list');
      await table.getByText('476 GiB',{exact:true}).waitFor();
-     assert.equal(await table.locator('.file-usage-bar:visible').count(),5);
+     await table.getByText('5 TiB',{exact:true}).waitFor();
+     assert.equal(await table.locator('.file-usage-bar:visible').count(),6);
+     assert.equal(await table.getByRole('link',{name:sharePath,exact:true}).evaluate(link=>getComputedStyle(link.closest('.file-cell').querySelector('svg')).color),shareColor,'Overview and Files share a connection color');
      assert(await table.evaluate(list=>list.querySelector('.ag-body-horizontal-scroll-viewport').scrollWidth<=list.querySelector('.ag-body-horizontal-scroll-viewport').clientWidth+1),'Files grid scrolls horizontally at '+width);
      const archive=table.getByRole('link',{name:'/archive',exact:true});
      assert.equal(await archive.evaluate(link=>getComputedStyle(link.closest('.file-cell').querySelector('svg')).color),colors[0][2]);
@@ -220,6 +241,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
      await page.mouse.move(0,0);
     }
     if(name==='Shares'){
+     assert.equal(await page.locator('.share-row').filter({hasText:'NAS models'}).locator('.share-name svg').evaluate(icon=>getComputedStyle(icon).color),shareColor,'Files and Shares use the same color for a saved connection');
      const show=async id=>page.locator('[data-share-tab='+id+']').click();
      await show('hosted');
      await page.locator('#hosting-heading').waitFor();
@@ -330,6 +352,30 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   await page.getByRole('menuitem',{name:'Rename / move…'}).click();
   await page.getByText(/Changing this path can break saved profiles/).waitFor();
   assert.equal(await page.getByRole('dialog').getByRole('link',{name:'Move files'}).count(),0);
+  await page.setViewportSize({width:1440,height:900});
+  storageFixture='storage-remote';
+  await page.goto('https://storage.test/storage');
+  const shares=page.locator('.overview-shares');
+  const remote=shares.locator('.overview-share').filter({hasText:'NAS models'});
+  const color=await remote.locator('svg').evaluate(icon=>getComputedStyle(icon).color);
+  await page.getByRole('button',{name:/Low space/}).click();
+  assert.equal(await page.locator('.drive-rail:visible,.drive-scale:visible').count(),0,'No local scale when only a share is low');
+  assert.equal(await shares.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
+  assert.deepEqual(await shares.locator('.overview-share:visible a').allTextContents(),['datasets']);
+  await page.getByRole('button',{name:/All storage/}).click();
+  assert(await page.locator('.drive-scale').isVisible());
+  await select('Defaults');
+  const current=page.locator('form[data-group=models] .item-source');
+  assert.equal(await current.innerText(),'NAS models');
+  assert.equal(await current.evaluate(el=>getComputedStyle(el,'::before').backgroundColor),color,'Defaults matches the Overview share icon');
+  storageFixture='storage-unavailable';
+  await page.goto('https://storage.test/storage');
+  assert.equal(await shares.locator('.overview-share').count(),3,'Saved shares remain listed after a mount probe fails');
+  assert.equal(await remote.locator('.share-space').innerText(),'Usage unavailable');
+  assert.equal(await shares.locator('meter').count(),0);
+  assert.equal(await shares.locator('.overview-share.drive-low').count(),0);
+  assert.equal(await shares.getByText('Connect to see usage').count(),1);
+  assert.equal(await page.locator('#move-destination').count(),0);
   assert.deepEqual(errors,[]);
   console.log('Storage manager passed at five widths, including tabs, deep links, preserved selections, batch review and confirmation.');
  }finally{await browser.close();}

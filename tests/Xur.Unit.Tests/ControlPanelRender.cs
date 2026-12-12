@@ -20,8 +20,9 @@ static class ControlPanelRender
         agent.MapGet("/system",()=>new SystemSnapshot(12,32L<<30,128L<<30,400L<<30,1000L<<30,1234,[]));
         var gpu=new GpuDevice("0000:01:00.0","NVIDIA","NVIDIA GeForce RTX 3090","nvidia","",24576,[],[]);
         agent.MapGet("/gpu-telemetry",()=>new GpuTelemetrySnapshot(DateTimeOffset.UtcNow,Enumerable.Range(1,4).Select(n=>new GpuTelemetry(gpu with{Pci=$"0000:0{n}:00.0"},"test",new(DateTimeOffset.UtcNow,MemoryUsedMiB:n==4?null:n*4096,MemoryTotalMiB:24576),[],[])).ToArray()));
+        bool storageUnavailable=false,modelsOnShare=false;
         agent.MapGet("/storage-usage",()=>new StorageUsageSnapshot(DateTimeOffset.UtcNow,false,
-            [new("/dev/nvme0n1p2","btrfs",["/","/var","/sysroot","/etc/ostree/deploy/default/"+new string('a',64)],500L<<30,476L<<30,24L<<30),
+            [new("/dev/nvme0n1p2","btrfs",["/","/var","/sysroot","/etc/ostree/deploy/default/"+new string('a',64)],500L<<30,(modelsOnShare?400L:476L)<<30,(modelsOnShare?100L:24L)<<30),
              new("/dev/nvme2n1p1","ext4",["/projects"],1L<<40,890L<<30,128L<<30),
              new("/dev/sdb1","ext4",["/archive"],2L<<40,1580L<<30,468L<<30),
              new("/dev/sdc1","btrfs",["/scratch"],500L<<30,292L<<30,208L<<30),
@@ -41,7 +42,18 @@ static class ControlPanelRender
                 new(new string('3',64),"Aurora-22B-Q5_K_M.gguf","GGUF set","system",["model-sets/"+new string('e',64)],["/var/lib/xur/model-sets/"+new string('e',64)],15L<<30,3),
                 new(new string('4',64),"Studio export <April>.zip","Workspace","system",["workspace/Studio export <April>.zip"],["/var/lib/containers/storage/volumes/example/_data/Studio export <April>.zip"],6L<<30,1)
             ],[])));
-        agent.MapGet("/storage/network",()=>new NetworkSharesStatus(new("192.0.2.10",false),[new("smb-host","datasets","/srv/datasets","reader",1000,1000,true,"fixture-uuid")],[new(new("smb-"+new string('a',32),"NAS datasets","nas.example","datasets","reader","",1000,1000),"/var/mnt/xur-smb/fixture",false,"Not mounted. Connect or start an assigned workload.")],false,true,false,null));
+        var datasetsId="smb-"+new string('a',32);
+        var modelsId="smb-"+new string('b',32);
+        var shares=new NetworkSharesStatus(new("192.0.2.10",false),
+            [new("smb-"+new string('c',32),"datasets","/srv/datasets","reader",1000,1000,true,"fixture-uuid")],
+            [new(new(modelsId,"NAS models","nas.example","models","writer","",1000,1000,ReadOnly:false),"/var/mnt/xur-smb/"+modelsId,true,null),
+             new(new(datasetsId,"NAS datasets","nas.example","datasets","reader","",1000,1000),"/var/mnt/xur-smb/"+datasetsId,false,"Not mounted. Connect or start an assigned workload.")],
+            false,true,false,null);
+        StorageMount[] mounts=[
+            new("remote","/var/mnt/xur-smb/"+modelsId,"//nas.example/models","cifs",8L<<40,5L<<40,3L<<40,false,false,false),
+            new("local","/srv","/dev/sda1","ext4",500L<<30,465L<<30,30L<<30,true,true,false,"fixture-uuid")];
+        agent.MapGet("/storage/network",()=>shares);
+        agent.MapGet("/storage/mounts",IResult()=>storageUnavailable?Results.BadRequest():Results.Json(mounts));
         agent.MapGet("/timezone",()=>new TimezoneStatus("America/Denver",["UTC","America/Denver"],true));
         agent.MapGet("/network/settings",()=>new NetworkSettingsStatus([new("eno1","02:00:00:00:00:10","Connected",["192.0.2.10/24"],"uuid",new("manual",["192.0.2.10/24"],"192.0.2.1",["192.0.2.53"]),new("auto"),true)],null));
         WifiStatus? wifi=new(true,true,[new("wlan0","02:00:00:00:00:30","disconnected",null,"/device/1","Example Wi-Fi adapter","example_wifi","1.0"),new("wlan1","02:00:00:00:00:31","disconnected",null,"/device/2","USB Wi-Fi adapter","example_usb","1.0")]);
@@ -49,8 +61,15 @@ static class ControlPanelRender
         agent.MapGet("/ntp",()=>new NtpStatus(true,true,true,["time.cloudflare.com"],""));
         DiagnosticSshStatus diagnosticSsh=new();
         agent.MapGet("/diagnostics/ssh",()=>diagnosticSsh);
-        agent.MapGet("/storage/locations",()=>new DataStorageStatus("system",[new("data","/data","/dev/mapper/data","xfs",1L<<40,200L<<30,824L<<30,true,true,false,"a111-b222"),
-            new("projects","/projects","/dev/nvme2n1p1","ext4",1L<<40,890L<<30,128L<<30,true,true,false,"a222-c333")],[new("models","Xur model library","inherit",["/var/lib/xur/models","/var/lib/xur/model-sets"],24L<<30,null),new("unsloth","Unsloth workspace and Studio","inherit",["/var/lib/containers/storage/volumes/example/_data"],24L<<30,null)],false,null,[new(new("smb-"+new string('b',32),"NAS models","nas.example","models","writer","",1000,1000,ReadOnly:false),"/var/mnt/xur-smb/models",true,null),new(new("smb-"+new string('a',32),"NAS archive","nas.example","archive","reader","",1000,1000),"/var/mnt/xur-smb/archive",true,null)],24L<<30));
+        agent.MapGet("/storage/locations",IResult()=>{
+            if(storageUnavailable)return Results.Conflict();
+            var models=modelsOnShare?new DataStorageGroup("models","Xur model library",modelsId,[mounts[0].Path+"/xur/models",mounts[0].Path+"/xur/model-sets"],mounts[0].Available,null)
+                :new DataStorageGroup("models","Xur model library","inherit",["/var/lib/xur/models","/var/lib/xur/model-sets"],24L<<30,null);
+            return Results.Json(new DataStorageStatus("system",[new("data","/data","/dev/mapper/data","xfs",1L<<40,200L<<30,824L<<30,true,true,false,"a111-b222"),
+                new("projects","/projects","/dev/nvme2n1p1","ext4",1L<<40,890L<<30,128L<<30,true,true,false,"a222-c333")],
+                [models,new("unsloth","Unsloth workspace and Studio","inherit",["/var/lib/containers/storage/volumes/example/_data"],24L<<30,null)],
+                false,null,shares.Connections,modelsOnShare?100L<<30:24L<<30,ShareUsage:StorageShare.Build(shares,mounts)));
+        });
         agent.MapGet("/models",()=>new ModelScanStatus(DateTimeOffset.UtcNow,false,[
             new("Qwen/Qwen4-32B","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B/snapshots/example","Safetensors",62L<<30,18,"Xur model storage","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B",AvatarPublisher:"Qwen"),
             new("GGUF fixture <safe>","/var/lib/xur/models/fixture.gguf","GGUF",1L<<30,1,"Xur model storage","/var/lib/xur/models/fixture.gguf"),
@@ -131,8 +150,12 @@ static class ControlPanelRender
             string[] pages = documentation
                 ? ["home", "model-lab", "settings", "t3-code", "network-shares", "profile-edit"]
                 : ["unsloth","t3-code","t3-install","home","displays","workstations","endpoints","monitoring","http-performance","files","models","model-lab","api-keys","settings","settings-ssh-enabled","diagnostics","network-settings","storage","network-shares","profile-edit","profile-switch","profiles","profile-view"];
-            foreach(var page in pages)
+            if(!documentation)pages=[..pages,"storage-unavailable","network-shares-unavailable","storage-remote"];
+            foreach(var fixture in pages)
             {
+                storageUnavailable=fixture is "storage-unavailable" or "network-shares-unavailable";
+                modelsOnShare=fixture=="storage-remote";
+                var page=fixture switch{"storage-unavailable" or "storage-remote"=>"storage","network-shares-unavailable"=>"network-shares",_=>fixture};
                 if(page=="t3-install")File.Move(root+"/catalog/t3-code.json",root+"/t3-code.json");
                 diagnosticSsh=page=="settings-ssh-enabled"?new(true,2):new();
                 navigation.Page=page switch {"storage" or "files" or "models"=>page,"network-shares"=>"storage/network",_=>""};
@@ -153,7 +176,7 @@ static class ControlPanelRender
                 if(page=="unsloth")html=html.Replace("id=\"unsloth-page\">","id=\"unsloth-page\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
                 if(page is "t3-code" or "t3-install")html=html.Replace("<div id=\"t3-code-page\">","<div id=\"t3-code-page\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
                 if(page is "network-settings" or "models" or "network-shares" or "storage")html=System.Text.RegularExpressions.Regex.Replace(html,"(<form\\b[^>]*>)","$1<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
-                await File.WriteAllTextAsync(Path.Combine(output,page+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=xur-csrf content=fixture-only><script src='/app-fetch.js'></script><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'><link rel=stylesheet href='/storage.css'>"+(page is "models" or "network-shares" or "files"?"<link rel=stylesheet href='/"+page+".css'>":"")+"<link rel=stylesheet href='/profile-editor.css'><link rel=stylesheet href='/profile-switcher.css'><link rel=stylesheet href='/t3-code.css'></head><body>"+html+"</body></html>");
+                await File.WriteAllTextAsync(Path.Combine(output,fixture+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=xur-csrf content=fixture-only><script src='/app-fetch.js'></script><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'><link rel=stylesheet href='/storage.css'>"+(page is "models" or "network-shares" or "files"?"<link rel=stylesheet href='/"+page+".css'>":"")+"<link rel=stylesheet href='/profile-editor.css'><link rel=stylesheet href='/profile-switcher.css'><link rel=stylesheet href='/t3-code.css'></head><body>"+html+"</body></html>");
                 if(page=="storage")
                 {
                     store.Remove("profile","storage-demo");store.Remove("profile","studio-demo");

@@ -4,7 +4,7 @@
     var used=Drives.Sum(d=>(decimal)d.Filesystem.Used);
     var free=Drives.Sum(d=>(decimal)d.Filesystem.Available);
     var reserved=Math.Max(0,total-used-free);
-    var low=Drives.Count(d=>d.Low);
+    var low=Drives.Count(d=>d.Low)+Shares.Count(s=>s.Space?.Low==true);
     var sources=(Usage.Inventory?.Items??[]).ToLookup(item=>item.Drive);
 }
 <section class="storage-overview" aria-labelledby="drive-heading">
@@ -12,7 +12,7 @@
     @if(total>0)
     {
         <div class="capacity-summary">
-            <div><strong>@Size(used)</strong> <span>used of @Size(total)</span></div>
+            <div><strong>@Size(used)</strong> <span>used of @Size(total)@(Shares.Length>0?" on local drives":"")</span></div>
             <div class="capacity-free">
                 @if(reserved>0){<span class="capacity-reserve" title="Space the filesystem holds back from available storage">@Size(reserved) reserved</span>}
                 <span><b>@Size(free)</b> free</span>
@@ -30,7 +30,7 @@
     }
     <div class="drive-controls">
         <div role="group" aria-label="Show storage" class="drive-views">
-            <button type="button" data-view="all" aria-pressed="true" aria-controls="drive-rows">All drives <span>@Drives.Length</span></button>
+            <button type="button" data-view="all" aria-pressed="true" aria-controls="drive-rows">@(Shares.Length>0?"All storage":"All drives") <span>@(Drives.Length+Shares.Length)</span></button>
             <button type="button" data-view="low" aria-pressed="false" aria-controls="drive-rows" title="Less than 10% available">
                 <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6" aria-hidden="true"><path d="M10 2 19 18H1Z M10 7v5 M10 14v1"/></svg>
                 Low space <span>@low</span>
@@ -102,7 +102,35 @@
         {
             <p class="secondary-text">@(Usage.Scanning?"Reading filesystems…":"No mounted filesystems reported.")</p>
         }
-        <p id="no-low-drives" hidden>No drives have less than 10% free space.</p>
+        @if(Shares.Length>0)
+        {
+            <section class="overview-shares" aria-labelledby="overview-shares-heading">
+                <div class="section-heading">
+                    <h2 id="overview-shares-heading">Network shares</h2>
+                    <a href="/storage/network">Manage shares</a>
+                </div>
+                <div class="overview-share-list">
+                    @foreach(var share in Shares.OrderByDescending(s=>s.Space?.UsedPercent).ThenBy(s=>s.Name))
+                    {
+                        var hosted=share.Kind==StorageShareKind.Hosted;
+                        var link=share.Space!=null?StorageFiles.Url(share.Path):hosted?"/storage/network?view=hosted":"/storage/network";
+                        <article class="overview-share @(share.Space?.Low==true?"drive-low":"")" style="@StorageDrive.ShareColorStyle(share.Id)"
+                                 data-name="@share.Name" data-full="@(share.Space is {} space?Width(space.UsedPercent):null)"
+                                 data-free="@share.Space?.Available" data-capacity="@share.Space?.Bytes">
+                            <div class="storage-device">
+                                <StorageIcon Name="@(hosted?"folder":"shares")" />
+                                <div>
+                                    <a href="@link" title="@share.Path">@share.Name</a>
+                                    <small>@(hosted?"Hosted here · whole filesystem":share.Kind==StorageShareKind.Mounted?"Mounted":"Not mounted")</small>
+                                </div>
+                            </div>
+                            <ShareSpace Share="share" />
+                        </article>
+                    }
+                </div>
+            </section>
+        }
+        <p id="no-low-drives" hidden>No drives or shares have less than 10% free space.</p>
     </div>
     <div id="drive-categories" hidden>
         <section class="storage-breakdown" aria-labelledby="folder-usage">
@@ -131,6 +159,7 @@
 @code {
     [Parameter,EditorRequired] public StorageUsageSnapshot Usage {get;set;}=null!;
     [Parameter,EditorRequired] public StorageDrive[] Drives {get;set;}=[];
+    [Parameter] public StorageShare[] Shares {get;set;}=[];
     [Parameter] public bool CanMove {get;set;}
     [Parameter] public ProfileState? State {get;set;}
     string UsageFolder(string path)=>Usage.Inventory?.Items.FirstOrDefault(i=>i.Paths.Contains(path))?.BrowsePath(path)??path;
