@@ -44,7 +44,7 @@ async function fixtureRoute(route) {
 
 (async () => {
   fs.mkdirSync(captures, {recursive:true});
-  const dotnet = execFileSync('python3', ['eng/dotnet_sdk.py'], {encoding:'utf8'}).trim();
+  const dotnet = execFileSync('bash', ['eng/dotnet-sdk.sh'], {encoding:'utf8'}).trim();
   const localNames = [os.userInfo().username, os.hostname(), os.hostname().split('.')[0]].filter(Boolean);
   execFileSync(dotnet, ['run','--project','tests/Xur.Unit.Tests','-c','Release','--artifacts-path','.build/website-render','--','--website-render',fixtures], {
     stdio:'inherit'

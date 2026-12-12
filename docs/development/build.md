@@ -27,7 +27,8 @@ the ISO, checks embedded files and verifies the transferred ISO checksum.
 `eng/prepare-fedora-builder.sh` is the Fedora-only tool preparation script.
 
 The local QEMU/OVMF tool tree and KVM access must already be available, along
-with Python 3.12+, SSH/SCP, tar, iproute2, gpg, gpgv and dpkg-deb. `--check` reports missing
+with Python 3.12+, SSH/SCP, tar, iproute2, curl, jq, sha512sum, gpg, gpgv
+and dpkg-deb. `--check` reports missing
 prerequisites. The expected QEMU tree is
 `$XUR_BUILD_ROOT/qemu/usr` (default `~/.local/share/xur-build/qemu/usr`),
 including QEMU, genisoimage, firmware and their shared libraries. These are
@@ -127,9 +128,9 @@ from the repository root. The manager loads MsQuic from its own directory.
 OpenSSL 3 and libnuma must be available on the host.
 
 ```sh
-export XUR_DOTNET="$(python3 eng/dotnet_sdk.py)"
+export XUR_DOTNET="$(bash eng/dotnet-sdk.sh)"
 "$XUR_DOTNET" publish src/Xur.Control -c Release -r linux-x64 --self-contained true -o .build/test-control
-python3 eng/prepare-msquic.py .build/test-control
+"$XUR_DOTNET" run eng/prepare-msquic/app.cs -- .build/test-control
 XUR_CONTROL_BINARY="$PWD/.build/test-control/Xur.Control" python3 tests/Xur.Integration.Tests/browser-sessions.py --http3
 ```
 
@@ -356,7 +357,7 @@ Linux build host. On Ubuntu, install `clang zlib1g-dev`; the existing Fedora ima
 builder receives the compiled executable and needs no .NET SDK or runtime for it.
 
 ```bash
-"$(python3 eng/dotnet_sdk.py)" run --project tests/Xur.Util.Tests -c Release
+"$(bash eng/dotnet-sdk.sh)" run --project tests/Xur.Util.Tests -c Release
 bash eng/test-xurutil.sh
 ```
 

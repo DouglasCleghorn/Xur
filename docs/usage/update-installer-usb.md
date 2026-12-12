@@ -8,7 +8,7 @@ On Linux with .NET 11 installed, run from this checkout:
 ```
 
 The launcher finds `dotnet` on your PATH or uses `XUR_DOTNET` when set.
-To use the build SDK, run `export XUR_DOTNET="$(python3 eng/dotnet_sdk.py)"`
+To use the build SDK, run `export XUR_DOTNET="$(bash eng/dotnet-sdk.sh)"`
 before launching. The script uses sudo and runs the file-based C# app at
 `eng/update-usb/app.cs`. It finds the removable FAT32 USB that already contains
 Xur and exactly one `xur-diagnostics.yml` or `.yaml`. If several drives qualify,

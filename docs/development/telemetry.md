@@ -159,7 +159,7 @@ application bundle, including vendored dependency notices. Installation and upda
 Run the focused checks with the build SDK.
 
 ```sh
-export XUR_DOTNET="$(python3 eng/dotnet_sdk.py)"
+export XUR_DOTNET="$(bash eng/dotnet-sdk.sh)"
 "$XUR_DOTNET" run --project tests/Xur.Unit.Tests -c Release -- --telemetry
 python3 tests/Xur.Integration.Tests/victoriametrics.py
 ```

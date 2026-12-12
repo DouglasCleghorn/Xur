@@ -2,12 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 start=$SECONDS
-sdk="$(python3 eng/dotnet_sdk.py)"
+sdk="$(bash eng/dotnet-sdk.sh)"
 export XUR_DOTNET="$sdk"
 mkdir -p .build/fast
 python3 -m pip install --target .build/checks -r eng/requirements.txt > .build/fast/check-dependencies.log
 PYTHONPATH=.build/checks python3 eng/check-dependency-coverage.py > .build/fast/dependency-coverage.log
 PYTHONPATH=.build/checks python3 tests/Xur.Integration.Tests/dependency-coverage.py >> .build/fast/dependency-coverage.log
+"$sdk" run tests/Xur.Integration.Tests/dependency-tools/app.cs >> .build/fast/dependency-coverage.log
 python3 eng/check-web-assets.py > .build/fast/web-assets.log
 python3 tests/Xur.Integration.Tests/web-assets.py >> .build/fast/web-assets.log
 PYTHONPYCACHEPREFIX=.build/fast/pycache python3 tests/Xur.Integration.Tests/robotics-bridge.py > .build/fast/robotics-bridge.log 2>&1

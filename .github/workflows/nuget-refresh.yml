@@ -24,7 +24,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Refresh, audit and verify all NuGet lockfiles
-        run: python3 -B eng/nuget-locks.py --refresh
+        run: dotnet run eng/nuget-locks/app.cs -- --refresh
       - id: diff
         run: |
           git diff --output="$RUNNER_TEMP/nuget.patch" -- ':(glob)**/packages.lock.json'

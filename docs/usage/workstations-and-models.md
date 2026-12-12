@@ -114,7 +114,7 @@ capabilities are granted to work around the failure.
 Local checks without packaging:
 
 ```bash
-"$(python3 eng/dotnet_sdk.py)" run --project tests/Xur.Unit.Tests -c Release
+"$(bash eng/dotnet-sdk.sh)" run --project tests/Xur.Unit.Tests -c Release
 python3 tests/Xur.Integration.Tests/streaming-recovery.py
 ```
 

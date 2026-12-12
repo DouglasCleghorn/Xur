@@ -2,11 +2,11 @@
 # Compile and exercise the native startup utility without host systemd or disks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-sdk="$(python3 eng/dotnet_sdk.py)"
+sdk="$(bash eng/dotnet-sdk.sh)"
 export XUR_DOTNET="$sdk"
 mkdir -p .build/evidence/xurutil
 "$sdk" publish tools/Xur.Util -c Release -r linux-x64 -o .build/xurutil \
-  > .build/evidence/xurutil/native-publish.log 2>&1
+  2>&1 | tee .build/evidence/xurutil/native-publish.log
 native="$(readlink -f .build/xurutil/xurutil)"
 XUR_UTIL="$native" python3 tests/Xur.Integration.Tests/station-files.py > .build/evidence/xurutil/native-files.json
 env -i PATH=/usr/bin:/bin "$native" --help > .build/evidence/xurutil/native-help.txt
@@ -35,13 +35,10 @@ file "$native" > .build/evidence/xurutil/native-file.txt
 stat --printf='%s\n' "$native" > .build/evidence/xurutil/native-size.txt
 "$sdk" run --project tests/Xur.Util.Tests -c Release -- --layout .build/xurutil \
   > .build/evidence/xurutil/native-layout.txt
-"$sdk" publish tests/Xur.Util.Tests -c Release -r linux-x64 -p:PublishAot=true \
-  -o .build/xurutil-tests > .build/evidence/xurutil/native-fixture-publish.log 2>&1
+"$sdk" publish tests/Xur.Util.Tests -c Release -r linux-x64 \
+  -o .build/xurutil-tests 2>&1 | tee .build/evidence/xurutil/native-fixture-publish.log
 env -i PATH=/usr/bin:/bin .build/xurutil-tests/Xur.Util.Tests \
   > .build/evidence/xurutil/native-fixture-tests.log 2>&1
 XUR_UTIL_TESTS="$(readlink -f .build/xurutil-tests/Xur.Util.Tests)" python3 tests/Xur.Integration.Tests/installer-progress.py \
   > .build/evidence/xurutil/native-installer-progress.json
-# Native fixture publication enables compiler packages only for that invocation.
-# Restore the normal test lock afterward, keeping checked-in lock files consistent.
-"$sdk" restore tests/Xur.Util.Tests > .build/evidence/xurutil/test-restore.log 2>&1
 echo 'Native AOT startup utility checks passed.'

@@ -1,5 +1,11 @@
 # Repository rules
 
+## Tooling
+
+Prefer file-based C# apps run with `dotnet run path/to/app.cs` for new scripts
+and developer tools. Avoid adding Python tooling when a .NET app can do the job.
+Keep SDK bootstrapping usable on machines without .NET.
+
 ## Upstream updates
 
 Do not add fixed version pins for third-party software unless the user explicitly

@@ -90,13 +90,13 @@ fail CI. Fix a vulnerable dependency in the manifest or update the dependency
 that brings it in, then regenerate and review the affected locks in the same PR.
 Self-contained applications receive runtime fixes when rebuilt and distributed.
 
-Run the same lock checks from the repository root. The second command also
-updates the lockfiles, so use it only when preparing a dependency change.
+Run the file-based C# tool from the repository root. Use `--refresh` only
+when preparing a dependency change.
 
 ```sh
-export XUR_DOTNET="$(python3 eng/dotnet_sdk.py)"
-python3 -B eng/nuget-locks.py
-python3 -B eng/nuget-locks.py --refresh
+export XUR_DOTNET="$(bash eng/dotnet-sdk.sh)"
+"$XUR_DOTNET" run eng/nuget-locks/app.cs
+"$XUR_DOTNET" run eng/nuget-locks/app.cs -- --refresh
 ```
 
 The standalone T3 MCP tool retains its own update process. The file-based
@@ -122,8 +122,8 @@ release; they are deliberately manual checks, with no companion update service.
 | `src/Xur.Control/libman.json` | Check AG Grid Community releases during the weekly dependency review; update the library version, build Control to restore JavaScript and its MIT notice, and run Files UI checks. LibMan manifests are unsupported by Dependabot. |
 | `src/Xur.Domain/T3CodeWorkload.cs`, `src/Xur.Domain/t3-launcher.sh`, `src/Xur.Domain/t3-docker.py`, `src/Xur.Domain/t3-native.sh`, `src/Xur.Agent/t3-setup.py` | T3, Codex, Claude Code, OpenCode, GitHub CLI, uv, Docker Engine/Compose/Buildx and the conda-forge utility bundle follow upstream latest/stable channels and update independently at container startup. Runtimes, native update selections, package libraries and notices remain in the persistent home. Review upstream installer/checksum contracts, CLI authentication flags, credential storage, provider settings and model API compatibility. Run `dotnet run --project tests/Xur.Unit.Tests -- --t3-code` and `python3 -B tests/Xur.Integration.Tests/t3-setup.py`, inspect the rendered page with `t3-setup-fixture.py`, and verify native tools and configured storage mounts on a Xur host. Runtime switching, preflight failure, rollback/recovery, disabled intent, original-home reuse and native setup identities are covered by the T3 unit suite; `node tests/Xur.Integration.Tests/t3-runtime-ui.cjs` checks configuration progress and pairing-link retention. Verify a paired client reconnects without pairing again in both directions on a systemd/container-capable Xur host. Native mode uses host binaries with systemd filesystem aliases and a persistent conda-forge tool environment, without an OCI runtime. DinD package selection, offline reuse, readiness and failure/shutdown behavior are covered by `python3 -B tests/Xur.Integration.Tests/t3-docker.py`; on a container-capable host also run `docker info`, `docker run --rm mirror.gcr.io/library/alpine:latest true`, a bind-mounted build and Compose up/down inside T3. Docker packages use signed upstream stable APT metadata and package checksums; the outer privileged container supports a rootless daemon with persistent packages/data, without a host engine socket. These runtime downloads have no fixed dependency pins and do not need a Xur release for upstream updates. |
 | `containers/robot/libman.json` | LibMan restores the latest stable SignalR client, license and notices from the same package. Run the robot web suite against the Native AOT app to check negotiation, continuous updates, phase acknowledgements, authenticated proxy CSRF and long-poll shutdown. |
-| `eng/dotnet_sdk.py` | Verify the Linux x64 SDK archive against the SHA-512 in Microsoft's release metadata for the channel selected by `global.json`. |
-| `eng/prepare-msquic.py` | Verify the Microsoft Ubuntu 26.04 repository signature, index and package hashes. Stage the latest stable MsQuic 2.x and its matching notices with the manager. Run the HTTP/3 checks in the [build guide](build.md). |
+| `eng/dotnet-sdk.sh` | Verify the Linux x64 SDK archive against the SHA-512 in Microsoft's release metadata for the channel selected by `global.json`. |
+| `eng/prepare-msquic/app.cs` | Verify the Microsoft Ubuntu 26.04 repository signature, index and package hashes. Stage the latest stable MsQuic 2.x and its matching notices with the manager. Run the HTTP/3 checks in the [build guide](build.md). |
 | `eng/toolchain-lock.json` | Review Fedora cloud builder images/checksums, Image Builder source releases, Tailscale archives and recorded toolchain metadata. Historical host/engine version records do not select runtime images. |
 | `tools/Xur.Console/upstream-lock.json` | Check kmscon releases, refresh the source archive/checksum, and exercise console patches and PTY tests. |
 | `tools/Xur.Streaming/upstream-lock.json` | Check Sunshine releases, refresh the AppImage URL/checksum, and verify streaming and input adapters. |
