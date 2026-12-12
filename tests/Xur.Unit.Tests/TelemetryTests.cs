@@ -8,6 +8,7 @@ static class TelemetryTests
     // Protocol fixture for ordinary tests. The same assertions run against the pinned real server below.
     public sealed class Handler:HttpMessageHandler
     {
+        public string QueryResponse="";
         public bool Offline;public int Queries;public int Imports;public int Snapshots;readonly List<string> lines=[];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
@@ -15,7 +16,7 @@ static class TelemetryTests
             var path=request.RequestUri!.AbsolutePath;string body="";
             lock(lines)
             {
-                if(path=="/api/v1/query_range")Queries++;
+                if(path=="/api/v1/query_range"){Queries++;body=QueryResponse;}
                 if(path=="/api/v1/export")
                 {
                     var selector=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri.Query)["match[]"].ToString();

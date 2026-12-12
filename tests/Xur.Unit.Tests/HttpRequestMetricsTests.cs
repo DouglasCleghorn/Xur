@@ -10,6 +10,13 @@ using Xur.Domain;
 
 static class HttpRequestMetricsTests
 {
+    sealed class Clock:TimeProvider
+    {
+        public long Seconds;
+        public override long GetTimestamp()=>Seconds;
+        public override long TimestampFrequency=>1;
+    }
+
     public static async Task Run(Action<bool,string> check,VictoriaMetrics? real)
     {
         var handler=new TelemetryTests.Handler();
@@ -24,7 +31,8 @@ static class HttpRequestMetricsTests
         await using var app=builder.Build();
         app.MapGet("/fixture/{id}",(int id)=>Results.StatusCode(id));
         app.MapPost("/fixture/{id}",()=>Results.Ok());
-        app.MapHttpPerformance(store,collector);
+        var clock=new Clock();
+        app.MapHttpPerformance(store,collector,clock);
         var start=DateTimeOffset.UtcNow;
         await app.StartAsync();
         using var client=new HttpClient{BaseAddress=new Uri(app.Urls.Single())};
@@ -41,6 +49,13 @@ static class HttpRequestMetricsTests
                 var reports=await Task.WhenAll(Enumerable.Range(0,8).Select(_=>client.GetAsync("/api/monitoring/http")));
                 check(reports.All(r=>r.StatusCode==HttpStatusCode.ServiceUnavailable) && handler.Queries==1,
                     "Viewers share one query and a malformed response reports an outage instead of empty HTTP history");
+                handler.QueryResponse="""{"status":"success","data":{"result":[]}}""";
+                clock.Seconds=1;
+                check((await client.GetAsync("/api/monitoring/http")).IsSuccessStatusCode && handler.Queries==3,
+                    "HTTP reports recover one second after a failed query");
+                clock.Seconds=15;
+                check((await client.GetAsync("/api/monitoring/http")).IsSuccessStatusCode && handler.Queries==3,
+                    "Healthy reports keep their full 15-second cache lifetime");
                 check(handler.Imports==0,"Serving requests does not synchronously write HTTP histograms");
             }
             else

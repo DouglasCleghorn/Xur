@@ -156,7 +156,8 @@ report per service and time range. Allowed services are `control`, `agent` and
 and 15-minute intervals respectively. Full-range p50, p95 and p99 in milliseconds
 use `histogram_quantiles` over the sum of each bucket's deltas, so each request
 has the same weight. Gaps indicate missing samples. Reports share a 15-second
-cache and return HTTP 503 on query failure. Diagnostics and testing keys have
+cache and return HTTP 503 on query failure. Failed queries can be retried
+after one second. Diagnostics and testing keys have
 read access. To investigate update notice refreshes, compare Control's
 `GET /updates/notice` with Agent's `GET /updates/window` over the same range.
 The initial page render and local console also read the Agent endpoint, so
