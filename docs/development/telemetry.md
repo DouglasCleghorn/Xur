@@ -157,9 +157,11 @@ and 15-minute intervals respectively. Full-range p50, p95 and p99 in millisecond
 use `histogram_quantiles` over the sum of each bucket's deltas, so each request
 has the same weight. Gaps indicate missing samples. Reports share a 15-second
 cache and return HTTP 503 on query failure. Diagnostics and testing keys have
-read access. To investigate the update notice, compare Control's
-`GET /api/updates` with Agent's `GET /updates` over the same range. Each is
-a separate distribution and other callers also use the Agent endpoint.
+read access. To investigate update notice refreshes, compare Control's
+`GET /updates/notice` with Agent's `GET /updates/window` over the same range.
+The initial page render and local console also read the Agent endpoint, so
+the request counts can differ. For full OS update status, compare Control's
+`GET /api/updates` with Agent's `GET /updates`.
 
 ## Migration and recovery
 

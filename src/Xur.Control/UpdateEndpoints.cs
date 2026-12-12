@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Http.HttpResults;
+using Xur.Control.Components;
 using Xur.Domain;
 namespace Xur.Control;
 public static class UpdateEndpoints
@@ -48,6 +50,13 @@ public static class UpdateEndpoints
         }
         app.MapPost("/api/update-all",()=>UpdateAll(false));
         app.MapPost("/updates/all",()=>UpdateAll(true));
+        app.MapGet("/updates/notice",async Task<IResult>(string? shown,CancellationToken ct)=> {
+            if(device.Installer)return Results.NotFound();
+            var snapshot=await UpdateWindowNotice.Read(device,ct);
+            if(snapshot==null)return Results.StatusCode(503);
+            if((shown??"")==(snapshot.Window?.Id??""))return Results.NoContent();
+            return new RazorComponentResult<UpdateWindowNotice>(new { Snapshot=snapshot });
+        });
         app.MapGet("/api/updates",Status);
         app.MapPost("/api/updates",(OsUpdateAction request)=>Act(request));
         app.MapPost("/updates/action",(Func<HttpContext,Task<IResult>>)(async c=> {

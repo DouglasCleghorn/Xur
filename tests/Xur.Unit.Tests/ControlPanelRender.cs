@@ -58,6 +58,7 @@ static class ControlPanelRender
             new("External fixture","/mnt/archive/external.gguf","GGUF",3L<<30,1,"Attached storage",DeleteUnavailableReason:"Only models in Xur-managed storage can be deleted here.")
         ],[],[]));
         agent.MapGet("/storage/trim",()=>new TrimStatus(false,"ActiveState=active\nNextElapseUSecRealtime=Mon 2026-12-14 00:30:00 MST","Result=success\nExecMainExitTimestamp=Mon 2026-12-07 00:31:16 MST",[new("ssd","/etc","/dev/nvme0n1p2[/ostree/deploy/default/deploy/"+new string('a',64)+".0/etc]","btrfs",1000,400,500,true,true,false),new("readonly","/boot","/dev/nvme1n1p1","ext4",1000,400,500,true,false,true)],[]));
+        agent.MapGet("/updates/window",()=>new UpdateNotice(null));
         agent.MapGet("/updates",()=>new OsUpdateStatus(null,new("new","digest","image",false),null,null,false,true,false,null,""));
         agent.MapGet("/application-updates",()=>new ApplicationUpdateStatus("http://192.0.2.10:8088",new("current","1"),null,null,null,false,true,"local","-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----","http://192.0.2.10:8088"));
         agent.MapGet("/station-devices",()=>new StationDeviceInventory([new("usb:"+new string('a',64),"Desk hub","Serial","/usb/hub",true,false,[],[],Serial:"hub-serial"),new("usb:"+new string('b',64),"Keyboard","Port","/usb/keyboard",false,false,[],[]),new("usb:"+new string('c',64),"Second hub","Serial","/usb/hub2",true,false,[],[],Serial:"hub-serial")],[],[],[

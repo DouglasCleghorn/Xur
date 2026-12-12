@@ -1,69 +1,84 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xur.Domain;
+using Xur.Util;
 namespace Xur.Agent;
 
 public sealed class OsUpdates
 {
-    const string Program = "/var/lib/xur/app/current/host/os-update";
-    readonly Func<string,IEnumerable<string>,int,Task<ProcessResult>> run;
-    public OsUpdates(Func<string,IEnumerable<string>,int,Task<ProcessResult>>? run=null)
-        =>this.run=run ?? ((exe,args,timeout)=>Processes.Run(exe,args,timeout));
+    const string Program = "/var/lib/xur/app/current/host/xurutil";
+    readonly OsUpdate core=OsUpdate.Installed();
+    readonly Func<string,JsonObject?,CancellationToken,Task<JsonObject?>> execute;
+    readonly Func<string,IEnumerable<string>,int,CancellationToken,Task<ProcessResult>> run;
+
+    public OsUpdates(Func<string,JsonObject?,CancellationToken,Task<JsonObject?>>? execute=null,
+        Func<string,IEnumerable<string>,int,CancellationToken,Task<ProcessResult>>? run=null)
+    {
+        this.execute=execute ?? ((action,request,token)=>core.Execute(action,token,request:request));
+        this.run=run ?? Processes.Run;
+    }
+
     public static bool Allowed(string action)=>action is "check" or "stage" or "rollback" or "enable" or "disable" or "schedule" or "skip";
-    public async Task Initialize()
+
+    public async Task Initialize(CancellationToken token)
     {
-        if(!File.Exists(Program))return;
-        var result=await run(Program,["initialize"],40);
-        if(result.ExitCode!=0)throw new InvalidOperationException("Could not configure the automatic update timer. "+Redaction.Logs(result.Output));
+        if(File.Exists(Program))await execute("initialize",null,token);
     }
-    public async Task<bool> PowerBlocked()
+
+    // Always test the live lease, even if status collection is unavailable.
+    public Task<bool> PowerBlocked()=>Task.FromResult(core.PowerBlocked());
+
+    public async Task<OsUpdateStatus> Status(CancellationToken token=default)
     {
-        if(!File.Exists(Program))return false;
-        var result=await run(Program,["power-status"],5);
-        if(result.ExitCode!=0)throw new InvalidOperationException("Could not check for an active OS deployment. Review the system logs and retry.");
-        using var status=JsonDocument.Parse(result.Output);
-        if(status.RootElement.ValueKind!=JsonValueKind.Object || !status.RootElement.TryGetProperty("blocked",out var blocked) || blocked.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-            throw new InvalidOperationException("Invalid OS deployment guard status.");
-        return blocked.GetBoolean();
-    }
-    public async Task<OsUpdateStatus> Status()
-    {
-        var result=await run(Program,["status"],35);
-        if(result.ExitCode!=0)throw new InvalidOperationException("OS update status is unavailable.");
-        var status=JsonSerializer.Deserialize<OsUpdateStatus>(result.Output,new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        var result=await execute("status",null,token);
+        var status=result?.Deserialize<OsUpdateStatus>(JsonSerializerOptions.Web)
             ?? throw new InvalidOperationException("Invalid OS update status.");
-        var unit=await run("systemctl",["is-active","xur-os-manual.service"],10);
-        return status with { Busy=status.Busy || unit.Output.Trim() is "active" or "activating" };
+        var unit=await run("systemctl",["is-active","xur-os-manual.service"],10,token);
+        return status with {Busy=status.Busy || unit.Output.Trim() is "active" or "activating"};
     }
+
     public Task Start(string action)=>Start(new OsUpdateAction(action));
     public async Task Start(OsUpdateAction request)
     {
+        try { await Apply(request); }
+        catch(UserError e){throw new InvalidOperationException(e.Message,e);}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or OperationCanceledException or JsonException or System.ComponentModel.Win32Exception)
+        {throw new InvalidOperationException("Could not complete the OS update request. Check the system logs and retry.",e);}
+    }
+
+    async Task Apply(OsUpdateAction request)
+    {
         var action=request.Action;
         if(!Allowed(action))throw new InvalidOperationException("Unknown OS update action.");
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token=deadline.Token;
         if(action is "schedule" or "skip" or "enable" or "disable")
         {
-            if(action=="schedule" && (request.Schedule is not {} schedule ||
-                !System.Text.RegularExpressions.Regex.IsMatch(schedule.Time??"",@"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z") ||
-                schedule.Days is not {Length:>0} || schedule.Days.Any(d=>d is <0 or >6) || schedule.WarningMinutes is <5 or >120))
-                throw new InvalidOperationException("Choose a valid time, at least one day, and 5–120 minutes of advance notice.");
-            if(action=="skip" && (string.IsNullOrEmpty(request.WindowId) || request.WindowId.Length>20 || !request.WindowId.All(char.IsAsciiDigit)))
-                throw new InvalidOperationException("Refresh status and select the current update window.");
-            var changed=await run(Program,[action,JsonSerializer.Serialize(request,new JsonSerializerOptions(JsonSerializerDefaults.Web))],40);
-            if(changed.ExitCode!=0)
+            var payload=new JsonObject();
+            if(action=="schedule")
             {
-                string error="Could not change automatic update settings. Refresh status and retry.";
-                try {using var json=JsonDocument.Parse(changed.Output);if(json.RootElement.TryGetProperty("error",out var message))error=message.GetString()??error;}catch(JsonException){}
-                throw new InvalidOperationException(error);
+                var schedule=request.Schedule ?? throw new InvalidOperationException("Choose a valid schedule.");
+                payload["schedule"]=UpdateSchedule.Validate(schedule.Time,schedule.Days,schedule.WarningMinutes);
             }
+            if(action=="skip")
+            {
+                if(request.WindowId is not {Length:>0 and <=20} || !request.WindowId.All(char.IsAsciiDigit))
+                    throw new InvalidOperationException("Refresh status and select the current update window.");
+                payload["windowId"]=request.WindowId;
+            }
+            await execute(action,payload,token);
             return;
         }
-        if(await UpdateAll.Running())throw new InvalidOperationException("Wait for Update All to finish.");
-        var status=await Status();
+        if((await run("systemctl",["is-active","xur-update-all.service"],5,token)).Output.Trim() is "active" or "activating")
+            throw new InvalidOperationException("Wait for Update All to finish.");
+        // A cached display snapshot can never authorize a deployment.
+        var status=await Status(token);
         if(status.Busy)throw new InvalidOperationException("An OS update operation is already running.");
         if(action is "stage" or "rollback" && (status.Pending!=null || status.RollbackQueued))
             throw new InvalidOperationException("An OS deployment is already queued. Reboot to finish.");
         if(action=="rollback" && status.Previous==null)throw new InvalidOperationException("No previous deployment is available.");
         var result=await run("systemd-run",["--unit=xur-os-manual","--collect","--no-block","--property=Type=oneshot",
-            "--property=TimeoutStartSec=2h",Program,action],15);
+            "--property=TimeoutStartSec=2h",Program,"os-update",action],15,token);
         if(result.ExitCode!=0)throw new InvalidOperationException("Could not start the OS update operation.");
     }
 }

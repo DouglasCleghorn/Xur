@@ -7,7 +7,7 @@
     @foreach(var result in operation.Results) { <p><strong>@result.Name:</strong> @result.Message</p> }
     </section>
 }
-@if(all?.Busy==true) { <script src="/page-poll.js" data-path="/api/page-state/updates" data-version="@Canonical.Hash(all)" defer></script> }
+@if(!Device.Installer) { <script src="/application-updates.js" data-all="@(all?.Busy==true?Canonical.Hash(all):null)" defer></script> }
 
 @if(Device.Installer) { <p>Updates are available after installation.</p> }
 @if(!Device.Installer && application!=null)
@@ -27,7 +27,6 @@
         @if(application.Operation!=null) { <p role="status">@application.Operation.Stage · @application.Operation.Message</p><small>Operation @application.Operation.Id</small> }
         @if(application.Busy) { <p>The manager will reconnect after the update.</p> }
     </section>
-    <script src="/application-updates.js" defer></script>
 }
 @if(!Device.Installer && state==null) { <p role="alert">Could not load OS update status.</p><a href="/updates">Refresh</a> }
 else if(state!=null)

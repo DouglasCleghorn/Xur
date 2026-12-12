@@ -30,8 +30,8 @@ finish uses the existing reconnect page and retains the session signing key.
 Rollback queues the previous OS deployment; it does not roll back application
 data. A pending deployment is never replaced automatically.
 
-A persistent `xur-os-update.timer` runs the small host update script every minute,
-without the .NET manager or agent. It fetches directly from Bazzite's upstream
+A persistent `xur-os-update.timer` runs the native scheduler every minute,
+independently of the manager and Agent. It fetches directly from Bazzite's upstream
 registry. It needs neither Xur's GitHub repository nor a Xur server. The first
 timer tick occurs a minute after startup; update checks run only before a
 scheduled window. Automatic staging is on by default, scheduled for **Sunday
@@ -46,9 +46,11 @@ Pause automatic updates cancels an announced window and disables future windows.
 Reboot remains an explicit operator action.
 
 Before each window the host checks whether a newer OS deployment is available.
-Only an available update triggers an announcement: a live banner throughout the
-web manager, a notice on the physical/serial console, and an actionable Plasma
-notification on each running workstation. **Skip this window** cancels that one
+When an update is available, Xur shows a banner throughout the web manager,
+a notice on the physical or serial console and a Plasma notification on each
+running workstation. The banner appears in the initial page HTML. Visible tabs
+check for a new notice every 30 seconds and refresh an active notice every five
+seconds. Hidden tabs resume when you return. **Skip this window** cancels that one
 window for the whole host and leaves the recurring schedule enabled. On the
 console, open Updates and choose Skip this window; the CLI equivalent is
 `xur updates skip`. Workstation notifications run as the desktop user inside

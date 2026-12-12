@@ -226,7 +226,7 @@ async Task StartHost()
     app.UseAntiforgery();
     app.MapGet("/api/page-state/tailscale",async()=>{await appliance.RefreshTailscale();return new {version=PagePolling.Tailscale(appliance)};});
     app.MapGet("/api/page-state/models",async()=>new{version=Canonical.Hash(await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"))});
-    app.MapGet("/api/page-state/updates",async()=>new{version=Canonical.Hash(await appliance.Agent.GetFromJsonAsync<UpdateAllStatus>("/update-all"))});
+    app.MapGet("/api/page-state/updates",async (CancellationToken ct)=>await appliance.Agent.GetFromJsonAsync<UpdateProgress>("/updates/progress",ct));
     app.MapApiKeys(apiKeys);
     app.MapPost("/settings/huggingface",async Task<IResult>(HttpContext context)=> {
         var form=await context.Request.ReadFormAsync();
@@ -659,7 +659,8 @@ async Task StartHost()
         while(!app.Lifetime.ApplicationStopping.IsCancellationRequested)
         {
             await Task.Delay(5000);
-            if(!appliance.Installer)try{LocalConsole.UpdateWindow((await appliance.Agent.GetFromJsonAsync<OsUpdateStatus>("/updates"))?.Window);}catch{}
+            if(!appliance.Installer && await UpdateWindowNotice.Read(appliance,app.Lifetime.ApplicationStopping) is {} notice)
+                LocalConsole.UpdateWindow(notice.Window);
             if(!await networkRefreshGate.WaitAsync(0))continue;
             try{if(LocalConsole.ViewingMaintenance)
             {

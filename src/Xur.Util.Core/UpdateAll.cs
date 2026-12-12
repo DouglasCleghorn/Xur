@@ -29,8 +29,7 @@ public sealed class UpdateAll(string root, string host, Runtime runtime, Durable
     {
         if (invoke is not null) return await invoke(tool, action, token);
         // Resolve once at job startup: an app update may change the current link.
-        var command = tool == "app-update" ? new[] { Path.Combine(host, "xurutil"), "app-update", action }
-            : new[] { "/usr/bin/python3", Path.Combine(host, tool), action };
+        var command = new[] { Path.Combine(host, "xurutil"), tool, action };
         try
         {
             var output = await runtime.Run(command, tool == "os-update" ? 7500 : 3700, token);

@@ -24,6 +24,7 @@ if(args is ["--console-overlay-render",var overlayOutput]) { ConsoleKeyboardOver
 var results = new List<string>();
 void Check(bool value,string name) { if(!value) throw new Exception(name); results.Add(name); }
 if(args is ["--files"]){await FileEndpointTests.Run(Check);await FolderSizeCacheTests.Run(Check);ClientLibraryTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Files",passed=results}));return;}
+if(args is ["--update-schedule"]){await UpdateScheduleTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="UpdateSchedule",passed=results}));return;}
 if(args is ["--telemetry"]){await TelemetryTests.Run(Check);await ModelLabTests.Run(Check);await ModelLabApiTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Telemetry",passed=results}));return;}
 if(args is ["--telemetry-server",var telemetrySocket]){using var metricsHttp=Xur.IO.HttpClients.Unix(telemetrySocket,TimeSpan.FromSeconds(30));var store=new VictoriaMetrics(metricsHttp);await TelemetryTests.Run(Check,store);await ModelLabTests.Run(Check,store);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="VictoriaMetrics",passed=results}));return;}
 if(args is ["--manager-account"]){AccountTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="ManagerAccount",passed=results}));return;}
@@ -185,12 +186,15 @@ Check(System.Text.RegularExpressions.Regex.IsMatch(LocalConsole.Frame("QR","Scan
 Check(Xur.Agent.OsUpdates.Allowed("stage") && !Xur.Agent.OsUpdates.Allowed("switch") && !Xur.Agent.OsUpdates.Allowed("stage;reboot"),"OS actions accept a fixed command set only");
 var updateCalls=new List<string>();
 var updateState=new OsUpdateStatus(new("1","sha256:old","upstream",false),null,new("0","sha256:previous","upstream",false),null,false,true,false,null,"");
-var updater=new Xur.Agent.OsUpdates((exe,arguments,timeout)=> {
+var updater=new Xur.Agent.OsUpdates((action,_,_)=> {
+    Check(action=="status","Manual changes recheck live deployment state in process");
+    return Task.FromResult(System.Text.Json.JsonSerializer.SerializeToNode(updateState,System.Text.Json.JsonSerializerOptions.Web)?.AsObject());
+}, (exe,arguments,timeout,_)=> {
     updateCalls.Add(exe+" "+string.Join(' ',arguments));
-    return Task.FromResult(new ProcessResult(0,exe.EndsWith("os-update") ? System.Text.Json.JsonSerializer.Serialize(updateState) : "inactive"));
+    return Task.FromResult(new ProcessResult(0,"inactive"));
 });
 await updater.Start("stage");
-Check(updateCalls.Last().Contains("systemd-run --unit=xur-os-manual --collect --no-block") && updateCalls.Last().EndsWith("os-update stage"),"OS staging runs independently under systemd without blocking the manager");
+Check(updateCalls.Last().Contains("systemd-run --unit=xur-os-manual --collect --no-block") && updateCalls.Last().EndsWith("/xurutil os-update stage"),"OS staging runs independently under systemd without blocking the manager");
 updateState=updateState with {Pending=new("2","sha256:new","upstream",false)};
 bool updateBlocked=false;try{await updater.Start("stage");}catch(InvalidOperationException){updateBlocked=true;}
 Check(updateBlocked,"A queued OS deployment cannot be silently replaced");
