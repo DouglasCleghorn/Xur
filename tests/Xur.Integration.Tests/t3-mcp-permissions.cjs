@@ -13,7 +13,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
   return {ok:true,json:async()=>data};
  };
  const window={fetch,addEventListener(){}};
- vm.runInNewContext(fs.readFileSync('src/Xur.Control/wwwroot/t3-code.js','utf8'),{document,window,setInterval(){},Date,Error,navigator:{}});
+ vm.runInNewContext(fs.readFileSync('src/Xur.Control/wwwroot/t3-code.js','utf8'),{document,window,setTimeout(){},clearTimeout(){},Date,Error,navigator:{}});
  await new Promise(resolve=>setImmediate(resolve));
  const get=id=>element('t3-'+id);
  assert.equal(get('mcp-read').checked,true);

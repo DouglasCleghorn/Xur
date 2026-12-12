@@ -1,0 +1,78 @@
+using System.Text.Json;
+using Xur.Control.Components;
+using Xur.Domain;
+
+namespace Xur.Control;
+
+public static class LiveSources
+{
+    public static void RefreshAfterChanges(this WebApplication app, LiveFeed feed)
+    {
+        app.Use(async (context, next) =>
+        {
+            if (HttpMethods.IsPost(context.Request.Method) && context.GetEndpoint() is RouteEndpoint route)
+            {
+                context.Response.OnStarting(() =>
+                {
+                    if (context.Response.StatusCode is < 200 or >= 400) return Task.CompletedTask;
+                    switch (route.RoutePattern.RawText)
+                    {
+                        case "/api/updates" or "/updates/action" or "/local/updates/{action}":
+                        case "/api/update-all" or "/updates/all" or "/local/update-all/start":
+                            feed.Refresh("notice", "updates"); break;
+                        case "/api/application-updates" or "/application-updates/action" or "/local/application-updates/{action}":
+                            feed.Refresh("updates"); break;
+                        case "/api/storage/moves": feed.Refresh("moves", "locations"); break;
+                        case "/storage/trim": feed.Refresh("trim"); break;
+                        case "/api/t3-code/prepare" or "/api/container-jobs": feed.Refresh("jobs"); break;
+                        case "/api/t3-code/enabled" or "/api/t3-code/runtime": feed.Refresh("t3", "t3-runtime"); break;
+                        case "/api/profiles/apply" or "/api/profiles/resume" or "/api/profiles/cancel":
+                        case "/profiles/apply" or "/profiles/resume" or "/profiles/cancel":
+                            feed.Refresh("profile"); break;
+                    }
+                    return Task.CompletedTask;
+                });
+            }
+            await next();
+        });
+    }
+
+    public static void Register(this LiveFeed feed, Appliance device, ProfileManager profiles, UnslothServe serve, UnslothSession session)
+    {
+        void Agent(string name, int seconds, string path) =>
+            feed.Add(name, TimeSpan.FromSeconds(seconds), async stop =>
+                await device.Agent.GetFromJsonAsync<JsonElement>(path, stop));
+
+        feed.Add("notice", TimeSpan.FromSeconds(5), async stop =>
+            await UpdateWindowNotice.Read(device, stop) ?? throw new IOException("Update status unavailable."));
+        Agent("updates", 3, "/updates/progress");
+        Agent("system", 5, "/system");
+        Agent("gpu-sample", 10, "/gpu-telemetry/sample");
+        Agent("jobs", 3, "/container-jobs");
+        Agent("storage", 5, "/storage-usage");
+        Agent("locations", 2, "/storage/locations");
+        Agent("sizes", 2, "/files/size-revision");
+        Agent("trim", 3, "/storage/trim");
+        Agent("shares", 5, "/storage/network");
+        Agent("network-settings", 2, "/network/settings");
+        Agent("t3", 5, "/t3-code/status");
+        Agent("t3-runtime", 5, "/t3-code/runtime");
+
+        feed.Add("moves", TimeSpan.FromSeconds(2), _ => Task.FromResult<object?>(profiles.Transfer));
+        feed.Add("profile", TimeSpan.FromSeconds(3), async stop => await profiles.Progress(stop));
+        feed.Add("models", TimeSpan.FromSeconds(5), async stop =>
+            new { version = Canonical.Hash(await device.Agent.GetFromJsonAsync<ModelScanStatus>("/models", stop)) });
+        // The console already refreshes enrollment independently of web viewers.
+        feed.Add("tailscale", TimeSpan.FromSeconds(5), _ =>
+            Task.FromResult<object?>(new { version = PagePolling.Tailscale(device) }));
+        feed.Add("unsloth", TimeSpan.FromSeconds(5), async _ =>
+            await UnslothEndpoints.Refresh(device, serve, session));
+        foreach (var minutes in new[] { 15, 60, 1440 })
+        {
+            feed.Add($"gpu:{minutes}", TimeSpan.FromSeconds(15), async _ =>
+                await GpuStatusView.Observe(device, profiles, minutes));
+            feed.Add($"network:{minutes}", TimeSpan.FromSeconds(5), async stop =>
+                await device.Agent.GetFromJsonAsync<NetworkUsageSnapshot>($"/network-usage?minutes={minutes}", stop));
+        }
+    }
+}

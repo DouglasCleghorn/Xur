@@ -2,7 +2,7 @@
  if(!document.querySelector('#model-lab'))return;
  const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
  const token=$('lab-token').querySelector('input').value,number=id=>Number($(id).value),fmt=(n,suffix='',digits=1)=>n==null?'Unknown':Number(n).toFixed(digits)+suffix;
- let targets=[],selectedRun=null,lastRender="",history=[],chatAbort=null,messages=[],polling=false;
+ let targets=[],selectedRun=null,lastRender="",history=[],chatAbort=null,messages=[],stopRun;
  async function api(path,body){const r=await (window.xurFetch ?? window.fetch)(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json',RequestVerificationToken:token},body:JSON.stringify(body)});const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Request failed. Refresh and try again.');return data;}
  const target=()=>targets.find(t=>t.workload.id===$('lab-target').value);
  function controls(){const active=history.some(r=>['Running','Cancelling'].includes(r.state));$('bench-start').disabled=!target()||active;$('chat-send').disabled=!target()||!!chatAbort;$('lab-target').disabled=!!chatAbort;$('lab-refresh').disabled=!!chatAbort;$('chat-clear').disabled=!!chatAbort;}
@@ -12,7 +12,16 @@
  $('lab-target').onchange=()=>{clearChat();targetInfo();};$('lab-refresh').onclick=loadTargets;$('chat-clear').onclick=clearChat;
  function tab(chat){$('lab-chat').hidden=!chat;$('lab-bench').hidden=chat;for(const [id,on] of [['lab-chat-tab',chat],['lab-bench-tab',!chat]]){$(id).setAttribute('aria-pressed',on);$(id).classList.toggle('quiet',!on);}location.hash=chat?'chat':'benchmarks';}
  $('lab-chat-tab').onclick=()=>tab(true);$('lab-bench-tab').onclick=()=>tab(false);tab(location.hash==='#chat');
- async function loadHistory(){history=await api('/api/benchmarks');$('bench-history').replaceChildren();if(!history.length)$('bench-history').append(el('p','No benchmarks yet.'));
+ async function loadHistory(items){history=items??await api('/api/benchmarks');
+  if(history.some(r=>['Running','Cancelling'].includes(r.state))){
+   stopRun??=window.xurLive?.watch('benchmark',async (data,failed)=>{
+    if(failed){$('bench-status').textContent='Could not refresh benchmark progress. Retrying…';return;}
+    if(!data||!history.some(r=>r.id===data.run.id)){await loadHistory();return;}
+    await loadHistory(history.map(r=>r.id===data.run.id?data.summary:r));
+    if(selectedRun===data.run.id)await showRun(selectedRun,data);
+   });
+  }else{stopRun?.();stopRun=null;}
+  $('bench-history').replaceChildren();if(!history.length)$('bench-history').append(el('p','No benchmarks yet.'));
   for(const r of history){const row=el('div',null,'lab-history-row');row.setAttribute('role','listitem');const button=el('button',null,'quiet');button.type='button';button.append(el('strong',r.model),el('span',new Date(r.started).toLocaleString()+' · '+r.state),el('span',r.completed+'/'+r.requested+' requests · '+fmt(r.outputTokensPerSecond,' tokens/s')));button.setAttribute('aria-current',String(r.id===selectedRun));button.onclick=()=>showRun(r.id).catch(e=>$('bench-status').textContent=e.message);row.append(button);$('bench-history').append(row);}controls();
  }
  function chart(points,label){
@@ -22,7 +31,7 @@
   const draw=()=>{if(!segment.length)return;const line=document.createElementNS(ns,'polyline');line.setAttribute('points',segment.join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','currentColor');line.setAttribute('stroke-width','2');svg.append(line);segment=[];};
   for(const p of points){if(p.value==null){draw();continue;}const x=10+480*(p.at-start)/Math.max(1,end-start),y=85-70*p.value/max;segment.push(x+','+y);const dot=document.createElementNS(ns,'circle');dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r','2');dot.setAttribute('fill','currentColor');svg.append(dot);}draw();return svg;
  }
- async function showRun(id){selectedRun=id;const {run:r,summary:s}=await api('/api/benchmarks/'+id);if(selectedRun!==id)return;const signature=JSON.stringify([id,r.state,r.responses.length,r.samples.length,r.error,r.samples.map(p=>p.error)]);if(signature===lastRender)return;lastRender=signature;
+ async function showRun(id,snapshot){selectedRun=id;const {run:r,summary:s}=snapshot??await api('/api/benchmarks/'+id);if(selectedRun!==id)return;const signature=JSON.stringify([id,r.state,r.responses.length,r.samples.length,r.error,r.samples.map(p=>p.error)]);if(signature===lastRender)return;lastRender=signature;
   $('bench-detail').hidden=false;$('bench-title').textContent=s.model;$('bench-export').href='/api/benchmarks/'+id+'/export';$('bench-cancel').hidden=!['Running','Cancelling'].includes(r.state);$('bench-cancel').disabled=r.state==='Cancelling';
   $('bench-progress').textContent=r.state+' · '+s.completed+'/'+s.requested+' requests'+(r.error?' · '+r.error:'');
   $('bench-metrics').replaceChildren();for(const [label,value] of [['Mean first token',fmt(s.meanFirstTokenMs,' ms')],['Output throughput',fmt(s.outputTokensPerSecond,' tokens/s')],['Successful requests',r.responses.filter(x=>!x.warmup&&!x.error).length+'/'+r.settings.requests]]){const card=el('div');card.append(el('span',label,'secondary-text'),el('strong',value));$('bench-metrics').append(card);}
@@ -57,6 +66,9 @@
   finally{chatAbort=null;controls();$('chat-stop').hidden=true;$('chat-prompt').focus();}
  };
  $('chat-stop').onclick=()=>chatAbort?.abort();$('chat-prompt').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();$('chat-form').requestSubmit();}};
- async function refresh(){if(polling||document.hidden)return;polling=true;try{await loadHistory();if(!selectedRun&&history.length)selectedRun=history[0].id;if(selectedRun)await showRun(selectedRun);}catch(e){$('bench-status').textContent=e.message;}finally{polling=false;}}
- loadTargets();refresh();setInterval(()=>{if(!document.hidden&&history.some(r=>['Running','Cancelling'].includes(r.state)))refresh();},2500);
+ async function refresh(){
+  try{await loadHistory();if(!selectedRun&&history.length)await showRun(history[0].id);}
+  catch(e){$('bench-status').textContent=e.message;}
+ }
+ loadTargets();refresh();
 })();

@@ -9,12 +9,16 @@
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(value);status.textContent=label+' copied.';}catch{input.focus();input.select();status.textContent='Select and copy the highlighted URL.';}};
   row.append(field,copy);if(link){const a=el('a','Open','button quiet');a.href=value;a.setAttribute('aria-label','Open '+label);row.append(a);}card.append(row);
  }
- async function load(){
+ async function load(snapshot){
   if(busy)return;busy=true;refresh.disabled=true;
   try{
-   const response=await window.xurFetch('/api/model-lab/targets',{signal:AbortSignal.timeout(30000)});
-   if(!response.ok)throw Error('Could not refresh endpoints. Try again.');
-   const targets=await response.json();if(!Array.isArray(targets))throw Error('Could not read endpoints. Try again.');
+   let targets=snapshot;
+   if(targets===undefined){
+    const response=await window.xurFetch('/api/model-lab/targets',{signal:AbortSignal.timeout(30000)});
+    if(!response.ok)throw Error('Could not refresh endpoints. Try again.');
+    targets=await response.json();
+   }
+   if(!Array.isArray(targets))throw Error('Could not read endpoints. Try again.');
    const signature=JSON.stringify(targets.map(t=>[t.workload,t.instance.instanceId,t.gpus]));
    if(signature!==previous){
     list.replaceChildren();
@@ -31,6 +35,6 @@
   }catch(e){list.replaceChildren();previous=null;status.textContent=e.name==='TimeoutError'?'Endpoint refresh timed out. Try again.':e.message;}
   finally{busy=false;refresh.disabled=false;}
  }
- refresh.onclick=load;document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
- setInterval(()=>{if(!document.hidden)load();},15000);load();
+ refresh.onclick=()=>load();
+ if(window.xurLive)window.xurLive.watch('targets',load);else load();
 })();

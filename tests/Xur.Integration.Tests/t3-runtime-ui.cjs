@@ -1,6 +1,6 @@
 // Exercise the real configuration client without a browser or external assets.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const elements=new Map(),intervals=[];
+const elements=new Map(),subscriptions=new Map();
 function element(id){
  if(!elements.has(id))elements.set(id,{hidden:false,disabled:true,checked:false,value:'',textContent:'',listeners:{},
   addEventListener(type,callback){this.listeners[type]=callback;},replaceChildren(){this.innerHTML='';},focus(){},select(){}});
@@ -9,8 +9,8 @@ function element(id){
 const page={querySelector(){return {value:'fixture-csrf'};}};
 let runtime={mode:'Container',stage:'Ready'},state='Running';const calls=[];
 const context={document:{hidden:false,querySelector(){return page;},getElementById:element},
- window:{addEventListener(){}},navigator:{clipboard:{async writeText(){}}},Date,Error,JSON,console,
- setInterval(callback,period){intervals.push({callback,period});}};
+ window:{addEventListener(){},xurLive:{watch(topic,receive){subscriptions.set(topic,receive);}}},navigator:{clipboard:{async writeText(){}}},Date,Error,JSON,console,
+ setTimeout(callback,delay){assert(delay>0);context.expire=callback;return 1;},clearTimeout(){context.expire=null;}};
 context.window.fetch=async(path,options={})=>{
  calls.push({path,...options});let data;
  const route=path.split('/').pop();
@@ -25,10 +25,14 @@ context.window.fetch=async(path,options={})=>{
 };
 const find=id=>element('t3-'+id);
 async function settle(){for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));}
-async function poll(){intervals.find(i=>i.period===5000).callback();await settle();}
+async function publish(){
+ await subscriptions.get('t3-runtime')({...runtime});
+ await subscriptions.get('t3')({state,enabled:true,installed:true,workloadId:'same-t3'});
+ await settle();
+}
 (async()=>{
  vm.runInNewContext(fs.readFileSync('src/Xur.Control/wwwroot/t3-code.js','utf8'),context);
- await settle();
+ await publish();
  assert.equal(find('runtime-mode').value,'Container');
  await find('pair').listeners.click();const link=find('link').value;
  assert.ok(link.includes('same-host:3773'));
@@ -39,15 +43,18 @@ async function poll(){intervals.find(i=>i.period===5000).callback();await settle
  assert.equal(request.headers.RequestVerificationToken,'fixture-csrf');
  assert.equal(find('runtime-mode').disabled,true);
  state='Stopped';runtime={mode:'Native',target:'Native',stage:'Switching'};
- await poll();
+ await publish();
  assert.equal(find('link').value,link,'A temporary handoff must not discard an outstanding pairing link');
  assert.equal(find('storage-save').disabled,true);
- runtime={mode:'Native',stage:'Ready'};state='Running';await poll();
+ runtime={mode:'Native',stage:'Ready'};state='Running';await publish();
  assert.equal(find('runtime-mode').value,'Native');
  assert.equal(find('runtime-mode').disabled,false);
  assert.equal(find('link').value,link);
- runtime={mode:'Native',stage:'Failed',error:'Previous runtime restored.'};await poll();
+ runtime={mode:'Native',stage:'Failed',error:'Previous runtime restored.'};await publish();
  assert.equal(find('runtime-error').hidden,false);
  assert.equal(find('runtime-error').textContent,'Previous runtime restored.');
+ context.expire();
+ assert.equal(find('link').value,'');
+ assert.match(find('message').textContent,/expired/);
  console.log('T3 runtime UI: mode selection, authenticated request, progress, pairing retention and recovery passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -4,7 +4,8 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const assert=require('assert/strict');
 (async()=>{
  const evidence=path.resolve('.build/evidence');fs.mkdirSync(evidence,{recursive:true});
- const root=fs.mkdtempSync(path.join(evidence,'https-'));
+ // Keep the switcher socket below the Unix path length limit in worktrees.
+ const root=fs.mkdtempSync(path.resolve('.build/h-'));
  fs.mkdirSync(path.join(root,"bin"));fs.writeFileSync(path.join(root,"bin/tailscale"),"#!/bin/sh\necho '{\"BackendState\":\"NeedsLogin\"}'\n",{mode:0o700});
  let process,browser,agent;const tls='https://127.0.0.1:19063',plain='http://127.0.0.1:18700';
  const local=(socket,url,headers={})=>new Promise((resolve,reject)=>{http.get({socketPath:path.join(root,socket),path:url,headers},r=>{let body='';r.on('data',x=>body+=x);r.on('end',()=>resolve({status:r.statusCode,body,headers:r.headers}));}).on('error',reject);});
@@ -18,7 +19,18 @@ const assert=require('assert/strict');
   browser=await chromium.launch({headless:true});const context=await browser.newContext({ignoreHTTPSErrors:true});const request=context.request;
   const logBody='Synthetic workload log line without credentials.\n'.repeat(6000);
   const wifiRequests=[];
+  let windowNotice=null,noticeReads=0;
   agent=http.createServer(async(req,res)=>{
+   if(req.url==='/updates'&&req.method==='POST'){
+    let body='';for await(const chunk of req)body+=chunk;
+    const action=JSON.parse(body);
+    assert.equal(action.action,'skip');assert.equal(action.windowId,windowNotice.id);
+    windowNotice=null;res.statusCode=202;return res.end('{}');
+   }
+   if(req.url==='/updates/window'){
+    noticeReads++;res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({ready:true,window:windowNotice}));
+   }
    if(req.url==='/logs'){res.setHeader('Content-Type','text/plain');return res.end(logBody);}
    if(req.url.startsWith('/network/wifi')){
     let body='';for await(const chunk of req)body+=chunk;
@@ -81,8 +93,41 @@ const assert=require('assert/strict');
   assert.equal((await staleSetup.request.get(tls+'/setup-account/logs',{maxRedirects:0})).status(),302);await staleSetup.close();
 
   assert.equal((await request.post(tls+'/api/bootstrap',{data:{token:code}})).status(),401);
+  // Two independent manager circuits share a single Agent sampler. No browser
+  // status fetches, even when an update arrives after the initial render.
+  assert.equal((await request.post(tls+'/_blazor/negotiate?negotiateVersion=1')).status(),400);
+  assert.equal((await request.post(tls+'/_blazor/negotiate?negotiateVersion=1',{headers:{Origin:'https://evil.example'}})).status(),403);
+  const tabs=[signup,await context.newPage()],reads=[],sockets=[];
+  await signup.addInitScript(()=>{
+   window.WebSocket=class extends WebSocket {
+    constructor(...args){super(...args);window.managerSocket=this;}
+   };
+  });
+  for(const tab of tabs){
+   tab.on('request',req=>{if(/\/(updates\/notice|api\/monitoring\/http|api\/page-state)/.test(req.url()))reads.push(req.url());});
+   tab.on('websocket',ws=>sockets.push(new URL(ws.url()).pathname));
+   await tab.goto(tls+'/monitoring/http');
+   await tab.locator('#http-error').waitFor({state:'visible'}); // No metrics service in this fixture.
+   await tab.evaluate(()=>{window.noticeRegion=document.getElementById('update-window-notice');});
+  }
+  assert.deepEqual(sockets, ['/_blazor','/_blazor']);
+  const before=noticeReads;
+  windowNotice={id:'later',scheduledAt:1800000000,startsAt:1800000600,version:'test-live',state:'Waiting'};
+  await Promise.all(tabs.map(tab=>tab.getByText(/OS update test-live/).waitFor({timeout:12000})));
+  assert.equal(noticeReads-before,1,'Both visible tabs receive the same read');
+  for(const tab of tabs)assert(await tab.evaluate(()=>window.noticeRegion===document.getElementById('update-window-notice')));
+  assert.deepEqual(reads,[]);
+  // A dropped connection must resubscribe without losing unsaved page input.
+  await signup.locator('#http-filter').fill('unsaved');
+  await signup.evaluate(()=>window.managerSocket.close(4001,'test connection loss'));
+  await signup.waitForFunction(()=>window.managerSocket.readyState===WebSocket.OPEN);
+  await tabs[1].getByRole('button',{name:'Skip this window'}).click();
+  await signup.locator('#update-window-notice').waitFor({state:'hidden',timeout:4000});
+  assert.equal(await signup.locator('#http-filter').inputValue(),'unsaved');
+  assert.equal(sockets.length,3);
   const logoutToken=await signup.locator('meta[name=xur-csrf]').getAttribute('content');
-  await request.post(tls+'/auth/logout',{headers:{RequestVerificationToken:logoutToken}});await signup.close();
+  await request.post(tls+'/auth/logout',{headers:{RequestVerificationToken:logoutToken}});
+  for(const tab of tabs){await tab.waitForURL(tls+'/login',{timeout:10000});await tab.close();}
   let passwordSaves=0;
   const page=await context.newPage();
   await page.exposeFunction('verifyPasswordSave',async credential=>{
@@ -197,6 +242,6 @@ const assert=require('assert/strict');
   assert.equal((await context.cookies()).find(c=>c.name==='xur.session').sameSite,'Lax');
   assert.equal(passwordSaves,explicitSave?1:0,'Returning through an external link never submits credentials again');
   await returnPage.close();
-  console.log(JSON.stringify({suite:'HttpsLogin',result:'Passed',httpRedirect:true,plaintextMutationsDenied:true,oldFormSurvivesRestart:true,secureCookies:true,staleFormRecovery:true,privateServeSocket:true,loginSurvivesRestart:true,externalLinkPersistence:true,legacyStrictCookieRecovery:true,cancelRedirect:true,validatedCompression:true,conditionalPolling:true,privateLargeResponseSpool:true,precompressedStaticAssets:true,crossOriginDenied:true}));
+  console.log(JSON.stringify({suite:'HttpsLogin',result:'Passed',httpRedirect:true,plaintextMutationsDenied:true,oldFormSurvivesRestart:true,secureCookies:true,staleFormRecovery:true,privateServeSocket:true,loginSurvivesRestart:true,externalLinkPersistence:true,legacyStrictCookieRecovery:true,cancelRedirect:true,validatedCompression:true,conditionalPolling:true,liveNotice:true,sharedAgentReads:true,circuitReconnect:true,circuitLogout:true,privateLargeResponseSpool:true,precompressedStaticAssets:true,crossOriginDenied:true}));
  }finally{await stop();agent?.closeAllConnections();if(agent)await new Promise(resolve=>agent.close(resolve));await browser?.close();fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e.message);process.exitCode=1;});

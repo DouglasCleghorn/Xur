@@ -37,6 +37,12 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     {
         await gate.WaitAsync();try{return store.List<Profile>("profile");}finally{gate.Release();}
     }
+    public async Task<Transition?> Progress(CancellationToken stop=default)
+    {
+        await gate.WaitAsync(stop);
+        try { return View(store.Get<Journal>("journal","current")); }
+        finally { gate.Release(); }
+    }
     public async Task<ProfileState> State()
     {
         await gate.WaitAsync();try { return new(store.List<Profile>("profile").Select(StationNames).ToArray(),store.Get<Profile>("active","current") is {} active?StationNames(active):null,await runtime.Observe(),View(store.Get<Journal>("journal","current"))); }

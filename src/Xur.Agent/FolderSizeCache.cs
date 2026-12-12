@@ -9,7 +9,8 @@ public sealed class FolderSizeCache
     readonly Dictionary<string,DateTimeOffset> scanned=[];
     readonly HashSet<string> pending=[];
     readonly SemaphoreSlim workers=new(2);
-    long generation;
+    long generation,revision;
+    public long Revision { get { lock(gate)return revision; } }
     public Size Get(string scope,string path,bool refresh,Func<Task<Dictionary<string,Size>>> scan,bool requireChildren=false)
     {
         var key=scope+"\0"+path;
@@ -42,7 +43,7 @@ public sealed class FolderSizeCache
                         if(result.TryGetValue(path,out var measured))scanned[key]=measured.CapturedAt;
                     }
                 }
-                finally{lock(gate)pending.Remove(key);workers.Release();}
+                finally{lock(gate){pending.Remove(key);revision++;}workers.Release();}
             });
             return (prior??new(null,false,DateTimeOffset.UtcNow)) with{Scanning=true};
         }

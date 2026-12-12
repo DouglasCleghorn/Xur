@@ -158,7 +158,7 @@ public sealed class T3Models
         context.Request.Headers["X-Xur-Expected-Endpoint"]=instance.Endpoint;
         await StreamProxy.Forward(context,gateway,"http://localhost/"+Uri.EscapeDataString(workload.Route)+"/v1/"+path);
     }
-    public static void Map(WebApplication app,Appliance appliance,ProfileManager profiles,HttpClient gateway,HttpClient admin,ApiKeys keys)
+    public static void Map(WebApplication app,Appliance appliance,ProfileManager profiles,HttpClient gateway,HttpClient admin,ApiKeys keys,LiveFeed? live=null)
     {
         using var cert=LocalTls.Load(appliance.StateDirectory);var certificate=cert.ExportCertificatePem();
         var setupClient=LocalClient.Create(Path.Combine(appliance.RunDirectory,"agent.sock"));setupClient.Timeout=TimeSpan.FromMinutes(5);
@@ -176,7 +176,9 @@ public sealed class T3Models
             catch(Exception e)when(e is InvalidOperationException or ArgumentException or HttpRequestException or IOException or OperationCanceledException or TimeoutException)
             {return Results.Conflict(new{error=e is InvalidOperationException or ArgumentException?e.Message:"Model connection unavailable. Check the workload and retry."});}
         }
-        app.MapGet("/api/t3-code/models",()=>Safe(async()=>new{models=await models.Available(),connections=models.Connections()}));
+        async Task<object> Available()=>new{models=await models.Available(),connections=models.Connections()};
+        live?.Add("t3-models",TimeSpan.FromSeconds(15),async _=>await Available());
+        app.MapGet("/api/t3-code/models",()=>Safe(Available));
         app.MapPost("/api/t3-code/connect",(HttpContext context,T3ModelConnectRequest request)=>Safe(async()=>
         {
             // The browser may choose a reachable Xur address, but cannot turn this

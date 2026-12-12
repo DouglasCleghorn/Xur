@@ -53,17 +53,22 @@ does not affect the session. Browsers without that API use native form navigatio
 `app-fetch.js` supplies the per-page request token on same-origin requests only.
 Authenticated read APIs can use gzip/Brotli over HTTPS only after the server
 validates that token and its cookie. Invalid tokens are rejected. No-token reads
-remain uncompressed. Conditional polls use weak content ETags and `304` for
-unchanged bodies. The browser retains a bounded cache in page memory only, never
-localStorage, IndexedDB or the service worker. GPU and network history polls send
-`since` and merge only newer samples, resetting on range changes or invalid cursors.
-Profile progress polls reload the page only when the operation advances.
+remain uncompressed. Conditional reads use weak content ETags and `304` for
+unchanged bodies. The browser retains a bounded cache in page memory only.
+
+The manager's Blazor Interactive Server circuit uses the existing browser or
+trusted administrator identity and same-origin checks. SignalR negotiation
+sends the page's antiforgery token. Browser sign-out stops subscriptions for
+that session across connected tabs. Mutations still use the authenticated
+forms and APIs. The circuit accepts only registered reads with bounded ranges.
+T3 setup progress stays within the requesting circuit and requires the provider
+and existing flow ID. GPU and network history use per-viewer cursors, resetting
+on reconnect or a change of range.
 
 Login/setup HTML, credential minting, configuration exports, streaming inference
 and downloads are outside dynamic response compression. This avoids compressing
 credential-bearing or reflected HTML and does not delay streaming tokens. JSON
-responses retain `Cache-Control: no-store`; conditional polling is implemented in
-page memory rather than a shared/browser disk cache. Large responses spool to a
+responses retain `Cache-Control: no-store`. Conditional reads use only page memory. Large responses spool to a
 temporary file in an owner-only directory during ETag calculation; the spool is deleted when the request completes. TLS protects transport, while the request
 token and origin checks restrict access to the compression oracle (BREACH).
 

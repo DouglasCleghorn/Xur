@@ -6,7 +6,8 @@
  }
  const change=document.querySelector('#network-change');
  if(change&&['Applying','Confirm'].includes(change.dataset.stage)){
-  async function poll(){try{const response=await (window.xurFetch??window.fetch)('/api/network/settings');if(response.ok){const state=await response.json();if(state.pending?.id!==change.dataset.id||state.pending?.stage!==change.dataset.stage){location.reload();return;}}}catch{}setTimeout(poll,2000);}
-  setTimeout(poll,2000);
+  window.xurLive?.watch('network-settings',state=>{
+   if(state&&(state.pending?.id!==change.dataset.id||state.pending?.stage!==change.dataset.stage))location.reload();
+  });
  }
 })();

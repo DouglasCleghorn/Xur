@@ -74,21 +74,12 @@
  }
  const moving=()=>!!diskSearch?.value||document.querySelector('[data-mount-filter]:not([data-mount-filter="all"])[aria-pressed=true]')||!!document.querySelector('#data-storage[data-moving="true"],#data-storage[data-editing="true"],details[open]:not([hidden] *)');
  let previous;
- async function poll(){
-  try{
-   if(!moving()&&!document.hidden){
-    const response=await (window.xurFetch??window.fetch)('/api/storage/usage');
-    if(response.ok){
-     const data=await response.json(),state=JSON.stringify(data);
-     if(!moving()&&(previous!==undefined&&previous!==state||script?.dataset.scanning==='true'&&!data.scanning)){
-      location.reload();
-      return;
-     }
-     previous=state;
-    }
-   }
-  }catch{}
-  setTimeout(poll,script?.dataset.scanning==='true'?4000:60000);
+ function receive(data){
+  if(!data||moving())return;
+  const state=JSON.stringify(data);
+  if((previous!==undefined&&previous!==state)||(script?.dataset.scanning==='true'&&!data.scanning))location.reload();
+  previous=state;
  }
- poll();
+ if(window.xurLive)window.xurLive.watch('storage',receive);
+ else (window.xurFetch??window.fetch)('/api/storage/usage').then(r=>r.ok?r.json():null).then(receive).catch(()=>{});
 })();

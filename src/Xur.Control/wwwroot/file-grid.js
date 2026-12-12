@@ -294,6 +294,7 @@
     grid.setGridOption('rowData',rows);report();scheduleSizes();if(focus)requestAnimationFrame(()=>{if(gen===version&&rows.length){grid.ensureIndexVisible(0);grid.setFocusedCell(0,'name');}});
    }catch(e){if(gen===version&&e.name!=='AbortError'){request=null;status.textContent=e.message;}}finally{if(gen===version)grid.setGridOption('loading',false);}
   }
+  let stopSizes,changedDuringScan=false;
   function scheduleSizes(){clearTimeout(sizeTimer);sizeTimer=setTimeout(loadSizes,200);}
   async function loadSizes(){
    if(sizeBusy||root.hidden||request)return;
@@ -315,7 +316,14 @@
     for(let i=0;i<visible.length;i+=4){await Promise.all(visible.slice(i,i+4).map(row=>measure(row,row.kind==='root'?'':folder?folder+'/'+row.name:row.name,row.mount||location,refresh&&row.kind==='root')));if(gen!==version)break;}
     if(gen===version){grid.applyTransaction({update:visible});updateSizes();}
    }
-   finally{sizeBusy=false;if(gen!==version)scheduleSizes();else if(scanning)sizeTimer=setTimeout(loadSizes,1500);}
+   finally{
+    sizeBusy=false;
+    if(!scanning){stopSizes?.();stopSizes=null;}
+    if(gen!==version||changedDuringScan){changedDuringScan=false;scheduleSizes();}
+    else if(scanning)stopSizes??=window.xurLive?.watch('sizes',(_,failed)=>{
+     if(!failed){if(sizeBusy)changedDuringScan=true;else scheduleSizes();}
+    });
+   }
   }
   async function refreshSize(row){const gen=version;try{const data=await get(url('size',row.kind==='root'?'':target(row),{refresh:'true'},row.mount||selected));if(gen!==version)return;Object.assign(row,data);grid.applyTransaction({update:[row]});updateSizes();scheduleSizes();}catch(e){status.textContent=e.message;}}
   search.oninput=()=>{grid.setGridOption('quickFilterText',search.value);};

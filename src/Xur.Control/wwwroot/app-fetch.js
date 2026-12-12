@@ -28,9 +28,13 @@
   const url=new URL(path,location.href),previous=histories.get(path);
   if(previous?.capturedAt)url.searchParams.set('since',previous.capturedAt);
   const response=await window.xurFetch(url.href);if(!response.ok)throw Error('Could not refresh monitoring.');
-  const data=await response.json(),gpu=Array.isArray(data.cards),items=gpu?data.cards:data.adapters;
+  return window.xurMergeTelemetry(path,await response.json(),response.headers.get('X-Xur-History-Delta')==='true');
+ };
+ window.xurMergeTelemetry=(path,data,delta)=>{
+  const previous=histories.get(path),url=new URL(path,location.href);
+  const gpu=Array.isArray(data.cards),items=gpu?data.cards:data.adapters;
   const start=Date.parse(data.capturedAt)-Number(url.searchParams.get('minutes')??15)*60000;
-  if(response.headers.get('X-Xur-History-Delta')==='true'&&previous){
+  if(delta&&previous){
    for(const item of items){const current=gpu?item.telemetry:item;const old=gpu?previous.cards.find(c=>c.telemetry.device.pci===current.device.pci)?.telemetry:previous.adapters.find(a=>a.name===current.name);
     const points=new Map((old?.history??[]).map(p=>[p.at,p]));for(const point of current.history)points.set(point.at,point);
     current.history=[...points.values()].filter(p=>Date.parse(p.at)>=start).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));

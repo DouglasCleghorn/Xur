@@ -6,16 +6,19 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
  const browser=await chromium.launch({headless:true});
  try{
  const page=await browser.newPage();let mutations=0;
- await page.route('http://home.test/**',r=>{
-  const u=new URL(r.request().url());if(r.request().method()==='POST'){mutations++;return r.fulfill({body:'accepted'});}
-  if(u.pathname==='/api/monitoring/http'){
-   const service=u.searchParams.get('service'),minutes=Number(u.searchParams.get('minutes')),at='2026-11-01T12:00:00Z';
-   if(service==='gateway')return r.fulfill({status:503,body:'unavailable'});
+ await page.addInitScript(()=>{
+  window.xurLive={localTime(){},watch(topic,receive){
+   if(!topic.startsWith('http:'))return;
+   const [,service,range]=topic.split(':'),minutes=Number(range),at='2026-11-01T12:00:00Z';
+   if(service==='gateway')return receive(null,true);
    const routes=service==='agent'?[]:[
     {method:'GET',template:'/api/updates',requests:187,clientErrors:0,serverErrors:1,p99Ms:213,p95Ms:202,p50Ms:191,history:[{at,requests:3,p99Ms:221}]},
     {method:'POST',template:'/api/profiles/{id}/preview',requests:7,clientErrors:1,serverErrors:0,p99Ms:8,p95Ms:7,p50Ms:6,history:[{at,requests:2,p99Ms:8}]}];
-   return r.fulfill({json:{service,minutes,at,stepSeconds:({15:15,60:60,1440:900})[minutes],routes}});
-  }
+   receive({service,minutes,at,stepSeconds:({15:15,60:60,1440:900})[minutes],routes});
+  }};
+ });
+ await page.route('http://home.test/**',r=>{
+  const u=new URL(r.request().url());if(r.request().method()==='POST'){mutations++;return r.fulfill({body:'accepted'});}
   if(u.pathname.startsWith('/api/'))return r.fulfill({status:503,body:'unavailable'});
   const asset=/\.(css|js|ttf|svg)$/.test(u.pathname),file=asset?'src/Xur.Control/wwwroot'+u.pathname:path.join(out,u.pathname==='/monitoring/http'?'http-performance.html':u.pathname==='/monitoring'?'monitoring.html':'home.html');
   return r.fulfill({body:fs.readFileSync(file),contentType:u.pathname.endsWith('.css')?'text/css':u.pathname.endsWith('.js')?'application/javascript':u.pathname.endsWith('.ttf')?'font/ttf':u.pathname.endsWith('.svg')?'image/svg+xml':'text/html'});

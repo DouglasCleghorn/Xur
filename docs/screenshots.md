@@ -1,5 +1,13 @@
 # Screenshot and artwork register
 
+- 2026-12-12. Private browser test captures for the Interactive Server changes
+  on `a3e728a` are under `.build/evidence/live/ui/`. The `fast/` and `evidence/`
+  subdirectories cover Updates, control panel, endpoints, Model Lab, files,
+  storage and Wi-Fi at desktop and mobile widths. The tests use synthetic
+  workloads, paths, addresses and sign-in data. The Wi-Fi fixture clears its
+  test password before capture. Keep these files local and regenerate them
+  when the affected views change.
+
 - On 2026-12-12 we reviewed `image.png` in the private T3 conversation about
   profile switch performance. The Profiles page capture shows repeated update
   requests in the DevTools Network panel. The capture date and installed

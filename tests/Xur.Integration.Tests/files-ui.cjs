@@ -104,9 +104,16 @@ const fs=require('fs'),assert=require('assert/strict');
   fs.mkdirSync('.build/evidence/files-grid',{recursive:true});await page.screenshot({path:'.build/evidence/files-grid/files-'+width+'.png',fullPage:true});
  }
  usageScenario=true;
+ await page.addInitScript({path:'src/Xur.Control/wwwroot/live.js'});
  const orderedNames=()=>page.locator('#usage-list .ag-row').evaluateAll(rs=>rs.filter(r=>r.querySelector('[col-id=name]')).sort((a,b)=>Number(a.getAttribute('row-index'))-Number(b.getAttribute('row-index'))).map(r=>r.querySelector('[col-id=name] .file-label').textContent));
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:950});await page.goto('http://files.test/files');
+  if(width===1440){
+   await page.evaluate(()=>window.xurLive.attach({async invokeMethodAsync(_,topics){window.topics=topics;}}));
+   await page.waitForFunction(()=>window.topics?.includes('sizes'));
+   await page.evaluate(()=>window.xurLive.push('sizes',1,false));
+   await page.waitForFunction(()=>!window.topics.includes('sizes'));
+  }
   await page.waitForFunction(()=>document.querySelector('#usage-list').textContent.includes('858.3 MiB'));
   assert.equal((await orderedNames())[0],'/var','Mounts sort by measured directory usage, not identical filesystem capacity');
   assert.match(await page.locator('#usage-list').textContent(),/≥ 15.3 MiB/);

@@ -203,6 +203,7 @@ try{await updater.Start("rollback");}catch(InvalidOperationException){updateBloc
 Check(updateBlocked,"Rollback requires an observed previous deployment");
 await ConsoleMaintenanceTests.Run(Check);
 await UpdateScheduleTests.Run(Check);
+await LiveFeedTests.Run(Check);
 await NetworkSettingsTests.Run(Check);
 await WifiTests.Run(Check);
 await NetworkPersistenceTests.Run(Check);

@@ -4,7 +4,7 @@
  const number=new Intl.NumberFormat(),clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
  const duration=ms=>ms>=1000?(ms/1000).toFixed(2)+' s':ms<0.01?'<0.01 ms':ms.toFixed(ms<10?2:1)+' ms';
  const label=row=>row.method+' '+row.template;
- let data,selected,loading,slots=[],cursor=0;
+ let data,selected,unsubscribe,slots=[],cursor=0;
 
  function inspect(index){
   if(!slots.length)return;
@@ -59,7 +59,7 @@
   const query=filter.value.trim().toLowerCase();
   const rows=data?.routes.filter(row=>label(row).toLowerCase().includes(query))??[];
   el('chart').hidden=el('results').hidden=!rows.length;
-  if(!data){el('status').textContent=loading?'Loading HTTP history…':'';return;}
+  if(!data){el('status').textContent='Loading HTTP history…';return;}
   el('status').textContent=!data.routes.length?'No requests recorded for this range yet. Checking every 15 seconds.':
    !rows.length?'No matching routes.':number.format(rows.length)+(rows.length===1?' route':' routes')+' · Updated '+clock.format(Date.parse(data.at))+' · Refreshes every 15 seconds';
   const focus=el('rows').contains(document.activeElement)?document.activeElement.textContent:null;
@@ -92,28 +92,18 @@
   el('error').textContent=text??'';
   el('error').hidden=!text;
  }
- async function refresh(reset=false){
-  if(reset){
-   loading?.abort();data=null;notice(null);
-  }else if(loading||document.hidden)return;
-  const request=loading=new AbortController();
-  if(reset)render();
-  try{
-   const params=new URLSearchParams({service:service.value,minutes:minutes.value});
-   const response=await window.xurFetch('/api/monitoring/http?'+params,{signal:request.signal});
-   if(!response.ok)throw Error();
-   const report=await response.json();
-   if(loading!==request)return;
+ function subscribe(){
+  unsubscribe?.();data=null;notice(null);render();
+  unsubscribe=window.xurLive?.watch('http:'+service.value+':'+minutes.value,(report,failed)=>{
+   if(failed){
+    if(!data)el('status').textContent='';
+    notice('HTTP history is unavailable.'+(data?' Showing the last successful report.':'')+' Retrying every 15 seconds.');
+    return;
+   }
    data=report;notice(data.error);render();
-  }catch{
-   if(loading!==request)return;
-   if(!data)el('status').textContent='';
-   notice('HTTP history is unavailable.'+(data?' Showing the last successful report.':'')+' Retrying every 15 seconds.');
-  }finally{if(loading===request)loading=null;}
+  });
  }
- for(const control of [service,minutes])control.addEventListener('change',()=>refresh(true));
+ for(const control of [service,minutes])control.addEventListener('change',subscribe);
  filter.addEventListener('input',render);
- document.addEventListener('visibilitychange',()=>refresh());
- setInterval(()=>refresh(),15000);
- refresh();
+ subscribe();
 })();

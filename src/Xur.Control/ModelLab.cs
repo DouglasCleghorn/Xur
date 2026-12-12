@@ -125,6 +125,12 @@ public sealed class ModelLab
         if(!File.Exists(path+".legacy"))File.Copy(path,path+".legacy");
         run=run with{TelemetryVersion=1};Save(run);return run;
     }
+    // Live viewers only need the in-memory run. Avoid rereading the archived
+    // benchmark documents whenever another sample arrives.
+    public LabRun? Current()
+    {
+        lock(gate)return active;
+    }
     public LabSummary[] List()
     {
         lock(gate)return Directory.GetFiles(directory).Where(p=>p.EndsWith(".json",StringComparison.Ordinal)||p.EndsWith(".json.gz",StringComparison.Ordinal))
