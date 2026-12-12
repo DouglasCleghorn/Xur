@@ -14,7 +14,7 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
     }
     void RequireIdle()
     {
-        if(snapshot.Scanning||deleting||import?.Busy==true)throw new InvalidOperationException("Wait for the current model scan, deletion or move to finish.");
+        if(snapshot.Scanning||deleting||import?.Busy==true||storage?.Busy==true)throw new InvalidOperationException("Wait for the current model scan, deletion or move to finish.");
     }
     public void Invalidate()
     {
@@ -80,10 +80,15 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
                 if(allStorage)await ScanUnmounted(models,seen,roots,warnings,count,deadline);
                 // The managed filename is a checksum. Keep the original display
                 // name of an imported GGUF unless a matching recipe names it.
-                foreach(var prior in previous.Models)
-                    if(prior.Format=="GGUF"&&Path.GetDirectoryName(prior.Path)==caches[0]&&
-                        models.TryGetValue(prior.Path,out var current)&&current.Bytes==prior.Bytes)
-                        models[prior.Path]=current with{Name=prior.Name};
+                var placements=storage?.Config().Items;
+                foreach(var prior in previous.Models.Where(m=>m.Format=="GGUF"))
+                {
+                    var file=Path.GetFileName(prior.Path);
+                    if(file==prior.Name||!ManagedGgufName(file)||prior.Source!="Xur model storage"&&Path.GetDirectoryName(prior.Path)!=caches[0])continue;
+                    var path=placements?.GetValueOrDefault("models/"+file)?.Path??Path.Combine(caches[0],file);
+                    if(models.TryGetValue(path,out var current)&&current.Bytes==prior.Bytes)
+                        models[path]=current with{Name=prior.Name,Source="Xur model storage"};
+                }
                 var assets=CatalogAssets(models,warnings);
                 var value=new ModelScanStatus(DateTimeOffset.UtcNow,false,models.Values.OrderBy(m=>m.Name).ToArray(),roots.Distinct().ToArray(),warnings.Distinct().ToArray());
                 Directory.CreateDirectory(directory);using(var f=new FileStream(directory+"/model-library.json.tmp",FileMode.Create,FileAccess.Write)){JsonSerializer.Serialize(f,value);f.Flush(true);}File.Move(directory+"/model-library.json.tmp",directory+"/model-library.json",true);
@@ -132,7 +137,7 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
     static bool IsGguf(FileInfo f){try{if(Size(f)<4)return false;using var stream=f.OpenRead();Span<byte> magic=stackalloc byte[4];return stream.Read(magic)==4&&magic.SequenceEqual("GGUF"u8);}catch{return false;}}
     static bool TensorName(string name)=>name.EndsWith(".safetensors",StringComparison.OrdinalIgnoreCase)||
         name=="pytorch_model.bin"||name.StartsWith("pytorch_model-",StringComparison.Ordinal)&&name.EndsWith(".bin",StringComparison.Ordinal);
-    public static void Scan(string root,string source,Dictionary<string,ModelFolder> result,HashSet<string> seen,List<string> warnings,ref int count,DateTimeOffset deadline)
+    public static void Scan(string root,string source,Dictionary<string,ModelFolder> result,HashSet<string> seen,List<string> warnings,ref int count,DateTimeOffset deadline,bool recursive=true)
     {
         var pending=new Stack<string>();pending.Push(root);
         while(pending.TryPop(out var path))
@@ -152,7 +157,7 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
                     var tensors=weights.Where(w=>!w.Extension.Equals(".gguf",StringComparison.OrdinalIgnoreCase)).ToArray();
                     if(tensors.Length>0)result[path]=new(name,path,tensors.Any(w=>w.Extension==".safetensors")?"Safetensors":"PyTorch",tensors.Sum(Size),tensors.Length,source);
                 }
-                foreach(var child in directoryInfo.GetDirectories())if(child.LinkTarget==null&&
+                if(recursive)foreach(var child in directoryInfo.GetDirectories())if(child.LinkTarget==null&&
                     !(child.Name.StartsWith(".xur-import-",StringComparison.Ordinal)&&child.Name.EndsWith(".partial",StringComparison.Ordinal)))pending.Push(child.FullName);
             }catch(UnauthorizedAccessException){warnings.Add("Permission denied: "+path);}catch(IOException){warnings.Add("Unavailable folder: "+path);}
         }

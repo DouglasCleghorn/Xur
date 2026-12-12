@@ -87,8 +87,7 @@ public sealed partial class ModelLibrary
             DirectoryTree.Move(stage,"model",destination,Path.GetFileName(plan.Destination));
             committed=true;
             published();
-            var sync=await Processes.Run("sync",["-f",plan.Root],300);
-            if(sync.ExitCode!=0)throw new IOException("Could not flush the managed model.");
+            await (storage??new DataStorage(directory)).FlushCopy(plan.Root);
             // Verify the published location, including every directory and link,
             // before allowing even one original to be unlinked.
             if(ExternalPlan(plan.Model,plan.Source,moving:true).Digest!=plan.Manifest)throw new InvalidOperationException(Changed);
@@ -98,14 +97,18 @@ public sealed partial class ModelLibrary
         {
             // Never recursively remove a staging path that another process may
             // have replaced. A crash can leave hidden partial files for inspection.
-            try
+            if(!committed)foreach(var entry in created.AsEnumerable().Reverse())
             {
-                if(!committed)foreach(var entry in created.AsEnumerable().Reverse())
+                try
                 {
                     var (parent,name)=DirectoryTree.Parent(stage,Path.Combine("model",entry.Relative));
                     using(parent)
                         if(entry.Stat.SameFile(DirectoryTree.Inspect(parent,name)))DirectoryTree.Delete(parent,name,entry.Stat.Kind=="folder");
                 }
+                catch(IOException){ /* Continue cleaning up the other known entries. */ }
+            }
+            try
+            {
                 if(DirectoryTree.Inspect(stage).SameFile(DirectoryTree.Inspect(root.Root,staging)))DirectoryTree.Delete(root.Root,staging,true);
             }
             catch(IOException){ /* Retain unexpected entries. */ }

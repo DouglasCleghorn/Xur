@@ -30,6 +30,7 @@ static class ModelDeletionTests
             var sharedRepo=Path.Combine(models,"huggingface","hub","models--shared--fixture");
             var sharedSnapshot=Path.Combine(sharedRepo,"snapshots","rev");
             Write(Path.Combine(sharedSnapshot,"model.safetensors"));
+            Write(Path.Combine(models,"root.safetensors"));
             var prior=new ModelScanStatus(null,false,[new("External",outside,"GGUF",11,1,"Attached storage"),new("Traversal",traversal,"GGUF",11,1,"Xur model storage")],[],[]);
             File.WriteAllText(Path.Combine(state,"model-library.json"),JsonSerializer.Serialize(prior));
             var library=new ModelLibrary(state,volumes:volumes);library.Load();
@@ -37,6 +38,7 @@ static class ModelDeletionTests
             while(library.Status().Scanning&&DateTime.UtcNow<deadline)await Task.Delay(10);
             check(!library.Status().Scanning,"Model inventory finishes before deletion tests");
             ModelFolder Entry(string path)=>library.Status().Models.Single(m=>m.Path==path);
+            check(Entry(models) is {External:false,DeletePath:null},"A loose tensor at the shared library root cannot make the whole root movable or deletable");
             ModelDeleteRequest Request(string path)=>new(path,Entry(path).DeletePath??path,true);
             async Task Reject(ModelDeleteRequest request,Workload[]? workloads=null)
             {
@@ -90,6 +92,7 @@ static class ModelDeletionTests
             check(File.Exists(outside)&&File.Exists(privateFile),"Rejected deletions preserve private and external files");
             await External(root,check);
             await ModelImportTests.Run(root,check);
+            await ModelStorageEndpointTests.Run(root,check);
         }
         finally{Directory.Delete(root,true);}
     }

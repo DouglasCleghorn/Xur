@@ -296,44 +296,9 @@ async Task StartHost()
     });
     app.MapPost("/api/models/scan",async()=>Results.StatusCode((int)(await appliance.Agent.PostAsync("/models/scan",null)).StatusCode));
     app.MapPost("/models/scan",async()=>{await appliance.Agent.PostAsync("/models/scan",null);return Results.Redirect("/models");});
-    app.MapPost("/models/import/preview",async(HttpContext ctx)=>{
-        var form=await ctx.Request.ReadFormAsync();
-        // Hashing a large external GGUF can take longer than an ordinary agent request.
-        using var agent=Xur.IO.HttpClients.Unix(Path.Combine(appliance.RunDirectory,"agent.sock"),TimeSpan.FromHours(6));
-        using var response=await agent.PostAsJsonAsync("/models/import/preview",new ModelImportRequest(form["path"].ToString()),ctx.RequestAborted);
-        return Results.Content(await response.Content.ReadAsStringAsync(ctx.RequestAborted),"application/json",statusCode:(int)response.StatusCode);
-    });
-    app.MapPost("/models/import",async(HttpContext ctx)=>{
-        var form=await ctx.Request.ReadFormAsync();
-        try
-        {
-            var request=new ModelImportRequest(form["path"].ToString(),form["destination"],form["reviewDigest"],form["confirm"]=="true");
-            using var response=await appliance.Agent.PostAsJsonAsync("/models/import",request);
-            if(response.IsSuccessStatusCode)return Results.Redirect("/models");
-            var error=await response.Content.ReadFromJsonAsync<JsonElement>();
-            if(error.TryGetProperty("error",out var detail))return Results.Redirect("/models?error="+Uri.EscapeDataString(detail.GetString()??"Could not start the move."));
-        }
-        catch(Exception e) when(e is HttpRequestException or TaskCanceledException or JsonException){ }
-        return Results.Redirect("/models?error="+Uri.EscapeDataString("Could not confirm the move. Check both locations before retrying."));
-    });
-    app.MapPost("/models/delete/preview",async(HttpContext ctx)=>{
-        var form=await ctx.Request.ReadFormAsync();
-        using var response=await appliance.Agent.PostAsJsonAsync("/models/delete/preview",
-            new ModelDeleteRequest(form["path"].ToString(),form["deletePath"].ToString()),ctx.RequestAborted);
-        return Results.Content(await response.Content.ReadAsStringAsync(ctx.RequestAborted),"application/json",statusCode:(int)response.StatusCode);
-    });
-    app.MapPost("/models/delete",async(HttpContext ctx)=>{
-        var form=await ctx.Request.ReadFormAsync();
-        try
-        {
-            using var response=await appliance.Agent.PostAsJsonAsync("/models/delete",new ModelDeleteRequest(form["path"].ToString(),form["deletePath"].ToString(),form["confirm"]=="true",form["reviewDigest"]));
-            if(response.IsSuccessStatusCode)return Results.Redirect("/models?deleted=true");
-            var error="Could not delete this model.";
-            try{error=(await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString()??error;}catch(JsonException){}
-            return Results.Redirect("/models?error="+Uri.EscapeDataString(error));
-        }
-        catch(HttpRequestException){return Results.Redirect("/models?error="+Uri.EscapeDataString("Model storage is unavailable. Refresh the page and check whether the model was deleted before retrying."));}
-    });
+    // Hashing an external GGUF can take hours on a slow drive.
+    using var modelPreviews=Xur.IO.HttpClients.Unix(Path.Combine(appliance.RunDirectory,"agent.sock"),TimeSpan.FromHours(6));
+    app.MapModelStorage(appliance.Agent,modelPreviews);
     app.MapGet("/api/network-usage",async(int? minutes,DateTimeOffset? since,HttpResponse response)=>TelemetryDelta.Filter((await appliance.Agent.GetFromJsonAsync<NetworkUsageSnapshot>("/network-usage?minutes="+Math.Clamp(minutes??15,1,1440)))!,since,response));
     app.MapGet("/api/workstations",async()=>WorkstationView.Build(await profileManager.State(),await appliance.Agent.GetFromJsonAsync<StationStreamStatus[]>("/workstations")??[]));
     app.MapWorkstationPreviews(appliance.Agent);

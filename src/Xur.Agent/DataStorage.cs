@@ -39,6 +39,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
     }
     async Task Checked(string exe,string[] args,int timeout,string failure)
     {var result=await run(exe,args,timeout);if(result.ExitCode!=0)throw new InvalidOperationException(failure+" "+Redaction.Logs(result.Output));}
+    internal Task FlushCopy(string path)=>Checked("sync",["-f",path],300,"Could not flush the copied data.");
     async Task Save<T>(string path,T value)
     {
         Directory.CreateDirectory(state);
@@ -233,7 +234,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
                     await Checked("cp",["--archive","--reflink=auto","--",sources[i],Path.Combine(destination,Parts(group)[i])],86400,"Storage copy failed; original data remains selected.");
                 await Report("Verifying","Verifying every file in "+group+" before switching storage.");
                 for(int i=0;i<sources.Length;i++)await Verify(sources[i],Path.Combine(destination,Parts(group)[i]),connection==null);
-                await Checked("sync",["-f",destination],300,"Could not flush the copied data.");
+                await FlushCopy(destination);
                 next.Locations[group]=new(uuid,destination,connection);
             }
             await Save(ConfigPath,next);

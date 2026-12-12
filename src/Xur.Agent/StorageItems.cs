@@ -184,7 +184,7 @@ public sealed partial class DataStorage
         using var hash=SHA256.Create();
         using var output=new CryptoStream(Stream.Null,hash,CryptoStreamMode.Write);
         JsonSerializer.Serialize(output,trees.Select(t=>new{t.Key,t.Path,t.Drive,
-            Entries=t.Nodes.Select(n=>new{n.Relative,n.Link,n.Stat.Mount,n.Stat.Inode,n.Stat.Mode,n.Stat.Uid,n.Stat.Gid,
+            Entries=t.Nodes.Select(n=>new{n.Relative,n.Link,n.Stat.Mount,n.Stat.DeviceMajor,n.Stat.DeviceMinor,n.Stat.Inode,n.Stat.Mode,n.Stat.Uid,n.Stat.Gid,
                 n.Stat.Size,n.Stat.ModifiedSeconds,n.Stat.ModifiedNanoseconds,n.Stat.ChangedSeconds,n.Stat.ChangedNanoseconds})}));
         output.FlushFinalBlock();
         return Convert.ToHexStringLower(hash.Hash!);
@@ -192,7 +192,7 @@ public sealed partial class DataStorage
 
     // Unlink only entries in the reviewed manifest, children first. A new
     // child will prevent rmdir instead of being swept up in a recursive delete.
-    internal static void RemoveTree(Tree tree)
+    internal static void RemoveTree(Tree tree,Action? removed=null)
     {
         using var rootFolder=new DirectoryTree(Path.GetDirectoryName(tree.Path)!);
         foreach(var node in tree.Nodes.AsEnumerable().Reverse())
@@ -205,6 +205,7 @@ public sealed partial class DataStorage
                     now.Kind!="folder"&&!node.Stat.Unchanged(now))
                     throw new IOException("The source changed.");
                 DirectoryTree.Delete(parent,name,now.Kind=="folder");
+                removed?.Invoke();
             }
         }
     }

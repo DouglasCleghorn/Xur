@@ -80,8 +80,6 @@ each item before confirming. Stop any other applications using the original path
   for shared files in the review. Other files and subfolders stay in place.
 - A Hugging Face cache moves as a whole into the shared hub cache, including
   every downloaded revision, blob, internal link and extra file in the repository.
-  Each link must point directly to an existing file inside that repository
-  using a relative path.
 
 The move runs in the background. Return to **Models** to check its status.
 Xur verifies the copies with SHA-256 and flushes the managed data to disk
@@ -113,9 +111,11 @@ before choosing **Delete model**. Xur cannot restore external files.
   Cancel if you need to keep any of them. Managed caches also use this scope.
 
 Xur checks the external file list again before moving or deleting files. If the
-files changed, scan again and review the new list. Xur blocks either action if the review would
-exceed 10,000 entries or if it cannot inspect the complete set safely. This
-includes caches with links outside the repository.
+files changed, scan again and review the new list. Xur blocks either action
+while a workload has the source network share mounted, if the review exceeds
+10,000 entries or if Xur cannot inspect the complete set safely. Each cache
+link must point directly to an existing file inside that repository using a
+relative path.
 
 Attached-storage searches do not move or delete models. Known unmounted
 filesystems are searched through read-only block devices and read-only mounts

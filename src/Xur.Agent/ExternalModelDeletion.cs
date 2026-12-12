@@ -61,7 +61,7 @@ public sealed partial class ModelLibrary
         return files.ToArray();
     }
 
-    static DataStorage.Tree ExternalCache(ModelFolder model,string target,bool moving)
+    static DataStorage.Tree ExternalCache(ModelFolder model,string target)
     {
         var budget=ReviewLimit;
         var tree=DataStorage.ReadTree(model.Path,target,"external",ref budget);
@@ -84,7 +84,7 @@ public sealed partial class ModelLibrary
                 throw new InvalidOperationException("A cache link does not point directly to a file in this repository.");
             return (long)blob.Stat.Size;
         }
-        if(moving)foreach(var entry in tree.Nodes.Where(n=>n.Link!=null))FileSize(entry);
+        foreach(var entry in tree.Nodes.Where(n=>n.Link!=null))FileSize(entry);
         if(!tree.Nodes.Any(n=>n.Relative=="blobs"&&n.Stat.Kind=="folder")||weights.Length==0||
             weights.Length!=model.Files||weights.Sum(FileSize)!=model.Bytes)
             throw new InvalidOperationException(Changed);
@@ -93,7 +93,7 @@ public sealed partial class ModelLibrary
 
     static (DataStorage.Tree[] Trees,string Digest) ExternalPlan(ModelFolder model,string target,bool moving=false)
     {
-        DataStorage.Tree[] trees=target==model.Path?ExternalWeights(model,moving):[ExternalCache(model,target,moving)];
+        DataStorage.Tree[] trees=target==model.Path?ExternalWeights(model,moving):[ExternalCache(model,target)];
         var mount=trees[0].Nodes[0].Stat.Mount;
         var info=File.ReadLines("/proc/self/mountinfo").FirstOrDefault(line=>line.StartsWith(mount+" ",StringComparison.Ordinal))?.Split(' ');
         if(info is not {Length:>=10}||!info[5].Split(',').Contains("rw")||info[^1].Split(',').Contains("ro"))
@@ -109,24 +109,55 @@ public sealed partial class ModelLibrary
         return (trees,DataStorage.ManifestId(trees));
     }
 
-    public ModelDeleteReview ReviewDeletion(ModelDeleteRequest request)
+    public ModelDeleteReview ReviewDeletion(ModelDeleteRequest request,Workload[]? workloads=null)
     {
         lock(gate)RequireIdle();
         var model=ListedModel(request.Path);
         var (target,external)=DeleteTarget(model);
         if(!external||request.DeletePath!=target)throw new InvalidOperationException("The model location changed. Refresh the page and review it again.");
         CheckTarget(target);
+        RequireUnused(target,workloads??[]);
         var (trees,digest)=ExternalPlan(model,target);
         var entries=trees.SelectMany(t=>t.Nodes.Select(n=>new ModelStorageEntry(Path.Combine(t.Path,n.Relative),
             n.Stat.Kind,n.Stat.Kind=="file"?(long)n.Stat.Size:0))).ToArray();
         return new(model.Path,target,entries,digest);
     }
 
-    static void DeleteExternal(ModelFolder model,string target,string? digest)
+    void DeleteExternal(ModelFolder model,string target,string? digest)
     {
         if(string.IsNullOrEmpty(digest))throw new InvalidOperationException("Review the external model files before deleting them.");
         var plan=ExternalPlan(model,target);
         if(plan.Digest!=digest)throw new InvalidOperationException(Changed);
-        foreach(var tree in plan.Trees)DataStorage.RemoveTree(tree);
+        RemoveOriginals(model,target,plan.Trees);
+    }
+
+    internal void RemoveOriginals(ModelFolder model,string target,DataStorage.Tree[] trees)
+    {
+        var total=trees.Sum(tree=>tree.Nodes.Count);
+        var remaining=total;
+        try
+        {
+            foreach(var tree in trees)DataStorage.RemoveTree(tree,()=>remaining--);
+        }
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+        {
+            // A directory may still exist after all of its weights are gone.
+            // Discard only the affected rows and inspect the remaining files.
+            var found=new Dictionary<string,ModelFolder>();
+            var warnings=new List<string>();var count=0;
+            var cache=model.Path!=target;
+            if(Directory.Exists(target))
+                Scan(target,model.Source,found,[],warnings,ref count,DateTimeOffset.UtcNow.AddSeconds(10),recursive:cache);
+            else if(!cache&&File.Exists(target)&&model.Format=="GGUF")found[target]=model;
+            lock(gate)
+            {
+                bool Affected(ModelFolder m)=>m.Path==target||cache&&Within(m.Path,target);
+                snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,
+                    Models=snapshot.Models.Where(m=>!Affected(m)).Concat(found.Values.Where(Affected)).ToArray(),
+                    Warnings=[..snapshot.Warnings,..warnings]};
+                SaveInventory();
+            }
+            throw new InvalidOperationException($"Stopped removing originals at {target}. Xur could not confirm removal of {remaining} of {total} reviewed paths. The source changed or access was lost. Scan storage again.",error);
+        }
     }
 }

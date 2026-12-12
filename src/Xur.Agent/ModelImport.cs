@@ -7,6 +7,7 @@ namespace Xur.Agent;
 
 public sealed partial class ModelLibrary
 {
+    static bool ManagedGgufName(string name)=>Regex.IsMatch(name,@"\A[a-f0-9]{64}\.gguf\z");
     sealed record ImportPlan(ModelFolder Model,string Source,string Root,string Destination,string Digest,string Manifest,
         DataStorage.Tree[] Trees,bool Single,bool Cache)
     {
@@ -28,11 +29,12 @@ public sealed partial class ModelLibrary
         catch{handle.Dispose();throw;}
     }
 
-    async Task<ImportPlan> PlanImport(string path,string? reviewedDestination,CancellationToken token,bool staged=false)
+    async Task<ImportPlan> PlanImport(string path,string? reviewedDestination,CancellationToken token,bool staged=false,Workload[]? workloads=null)
     {
         var model=ListedModel(path);
         var (source,external)=DeleteTarget(model);
         if(!external)throw new InvalidOperationException("Select an external model to move into the library.");
+        if(workloads!=null)RequireUnused(source,workloads);
         CheckTarget(source);
         if(storage!=null)await storage.Require("models");
         var root=ModelsRoot;
@@ -53,12 +55,13 @@ public sealed partial class ModelLibrary
                 name=Convert.ToHexStringLower(await SHA256.HashDataAsync(input,token))+".gguf";
             }
             else name=Path.GetFileName(reviewedDestination);
-            if(!Regex.IsMatch(name,@"\A[a-f0-9]{64}\.gguf\z"))throw new InvalidOperationException(Changed);
+            if(!ManagedGgufName(name))throw new InvalidOperationException(Changed);
             key="models/"+name;
         }
         else key=cache?StorageItem.HubPrefix+Path.GetFileName(source):"models/imported-"+Path.GetFileName(source);
         if(!DataStorage.Supported(key))throw new InvalidOperationException("This model name cannot be used in managed storage.");
         var destination=Path.Combine(root,key["models/".Length..]);
+        if(workloads!=null)RequireUnused(destination,workloads);
         var parentPath=Path.GetDirectoryName(destination)!;
         DataStorage.NoLinks(parentPath);
         if(storage?.Config().Items.ContainsKey(key)==true||Path.Exists(destination)||new FileInfo(destination).LinkTarget!=null)
@@ -72,10 +75,30 @@ public sealed partial class ModelLibrary
         return new(model,source,root,destination,digest,manifest,trees,single,cache);
     }
 
-    public async Task<ModelImportReview> ReviewImport(string path,CancellationToken token=default)
+    public async Task<ModelImportReview> ReviewImport(string path,Workload[]? workloads=null,CancellationToken token=default)
     {
         lock(gate)RequireIdle();
-        return (await PlanImport(path,null,token)).Review();
+        return (await PlanImport(path,null,token,workloads:workloads)).Review();
+    }
+
+    // Keep both locations until cleanup has finished. In particular, a rescan
+    // after a flush failure needs the original display name of a hashed GGUF.
+    void RecordPublished(ImportPlan plan)
+    {
+        lock(gate)
+        {
+            ModelFolder Managed(ModelFolder m)
+            {
+                var path=m.Path==plan.Source?plan.Destination:Path.Combine(plan.Destination,Path.GetRelativePath(plan.Source,m.Path));
+                if(plan.Cache)avatarScan?.Relocate(m.Path,path);
+                var name=plan.Cache||plan.Single?m.Name:Path.GetFileName(path);
+                return m with{Path=path,Name=name,Source="Xur model storage",External=false,DeletePath=null,DeleteUnavailableReason=null};
+            }
+            var copies=snapshot.Models.Where(m=>m.Path==plan.Source||plan.Cache&&Within(m.Path,plan.Source)).Select(Managed);
+            var models=snapshot.Models.Where(m=>m.Path!=plan.Destination&&!Within(m.Path,plan.Destination)).Concat(copies);
+            snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,Models=models.ToArray()};
+            SaveInventory();
+        }
     }
 
     // Reserve the library synchronously so a scan cannot start between accepting
@@ -95,24 +118,15 @@ public sealed partial class ModelLibrary
             ModelImportStatus result;
             try
             {
-                var plan=await PlanImport(request.Path,request.Destination,CancellationToken.None);
+                var plan=await PlanImport(request.Path,request.Destination,CancellationToken.None,workloads:workloads);
                 if(plan.Digest!=request.ReviewDigest)throw new InvalidOperationException(Changed);
-                RequireUnused(plan.Source,workloads);
-                RequireUnused(plan.Destination,workloads);
                 lock(gate)import=new("Copying and verifying "+plan.Model.Name+"…",true);
-                await CopyImport(plan,()=>published=true);
+                await CopyImport(plan,()=>{published=true;RecordPublished(plan);});
                 lock(gate)import=new("Removing verified originals of "+plan.Model.Name+"…",true);
-                foreach(var tree in plan.Trees)DataStorage.RemoveTree(tree);
+                RemoveOriginals(plan.Model,plan.Source,plan.Trees);
                 lock(gate)
                 {
-                    ModelFolder Relocate(ModelFolder m)
-                    {
-                        if(m.Path!=plan.Model.Path&&!(plan.Cache&&Within(m.Path,plan.Source)))return m;
-                        var path=plan.Cache?Path.Combine(plan.Destination,Path.GetRelativePath(plan.Source,m.Path)):plan.Destination;
-                        if(plan.Cache)avatarScan?.Relocate(m.Path,path);
-                        return m with{Path=path,Source="Xur model storage",External=false,DeletePath=null,DeleteUnavailableReason=null};
-                    }
-                    var models=snapshot.Models.Where(m=>m.Path!=plan.Destination&&!Within(m.Path,plan.Destination)).Select(Relocate);
+                    var models=snapshot.Models.Where(m=>m.Path!=plan.Source&&!(plan.Cache&&Within(m.Path,plan.Source)));
                     snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,Models=models.ToArray()};
                     SaveInventory();
                 }

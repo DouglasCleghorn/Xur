@@ -72,7 +72,7 @@ public sealed partial class DataStorage
                 next.Items[tree.Key]=new(plan.Uuid,target,IsDirectory:copy.Nodes[0].Stat.Kind=="folder");
             }
         }
-        await Checked("sync",["-f",generation],300,"Could not flush the copied data.");
+        await FlushCopy(generation);
         // Recheck the mount and the complete source manifest just before the one
         // durable commit. Never remount a missing destination over a partial copy.
         var mounts=await StorageMounts.Read(run);
