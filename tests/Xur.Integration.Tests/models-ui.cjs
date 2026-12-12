@@ -5,8 +5,18 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
  const html=fs.readFileSync(path.join(output,'models.html'),'utf8');
  const browser=await chromium.launch({headless:true});
  try{
-  const page=await browser.newPage(),errors=[],requests=[];
+  const page=await browser.newPage(),errors=[],requests=[],outside=[];
   page.on('pageerror',e=>errors.push(e.message));
+  // Off-center artwork on a transparent square and a full-bleed image.
+  const [padded,full]=await page.evaluate(()=>{
+   const canvas=document.createElement('canvas');canvas.width=canvas.height=96;
+   const ctx=canvas.getContext('2d');
+   ctx.fillStyle='#0055ff';ctx.fillRect(24,16,64,48);
+   const padded=canvas.toDataURL();
+   ctx.fillRect(48,0,48,96);
+   return [padded,canvas.toDataURL()];
+  });
+  await page.route('**/*',route=>{outside.push(route.request().url());return route.abort();});
   await page.route('http://models.test/**',async route=>{
    const url=new URL(route.request().url());
    if(route.request().method()==='POST'){
@@ -14,15 +24,45 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
     return route.fulfill({body:'<!doctype html><p>Fixture deletion received.</p>',contentType:'text/html'});
    }
    if(url.pathname==='/models')return route.fulfill({body:html,contentType:'text/html'});
+   if(url.pathname==='/api/models/avatars/Qwen'||url.pathname==='/api/models/avatars/photo'){
+    const data=url.pathname.endsWith('/Qwen')?padded:full;
+    return route.fulfill({body:Buffer.from(data.split(',')[1],'base64'),contentType:'image/png'});
+   }
+   if(url.pathname==='/api/models/avatars/owner')return route.fulfill({contentType:'image/webp',body:'invalid image'});
+   if(url.pathname==='/api/models')return route.fulfill({json:{avatarsPending:false,models:[{path:'/var/lib/xur/models/fixture.gguf',avatarPublisher:'photo'}]}});
    const file=path.resolve('src/Xur.Control/wwwroot'+url.pathname);
    if(!fs.existsSync(file))return route.fulfill({status:404});
    return route.fulfill({path:file,contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':undefined});
   });
-  for(const [width,height] of [[1440,1000],[390,844]]){
+  for(const [width,height] of [[1440,1000],[931,850],[768,900],[390,844],[320,720]]){
    await page.setViewportSize({width,height});await page.goto('http://models.test/models');
    const gguf=page.getByRole('button',{name:'Delete model GGUF fixture <safe>',exact:true});
    const hf=page.getByRole('button',{name:'Delete model owner/fixture',exact:true});
    const external=page.getByRole('button',{name:'Delete model External fixture',exact:true});
+   const avatar=page.locator('[data-model="Qwen/Qwen4-32B"] .model-name img');
+   await avatar.waitFor({timeout:3000});
+   assert.equal(await avatar.getAttribute('src'),'/api/models/avatars/Qwen');
+   assert.equal(await avatar.getAttribute('alt'),'Hugging Face · Qwen');
+   const tile=page.locator('[data-model="Qwen/Qwen4-32B"] .model-icon');
+   const box=await tile.boundingBox(),img=await avatar.boundingBox();
+   assert.equal(box.width,width>550?44:40);assert.equal(box.height,box.width);
+   assert.equal(await tile.evaluate(el=>getComputedStyle(el).borderRadius),'20%');
+   assert(Math.abs(img.x+img.width*56/96-box.x-box.width/2)<.5,'Artwork centered horizontally');
+   assert(Math.abs(img.y+img.height*40/96-box.y-box.height/2)<.5,'Artwork centered vertically');
+   assert(Math.abs(img.width*64/96-box.width*.8)<.5,'Logo fills 80% of its tile');
+   if(width===320){
+    const title=page.locator('[data-model="Qwen/Qwen4-32B"] .model-name strong');
+    await title.evaluate(el=>el.textContent='Qwen/'+'model'.repeat(12));
+    const size=page.locator('[data-model="Qwen/Qwen4-32B"] .model-bytes');
+    assert(await title.evaluate(el=>el.getBoundingClientRect().right)<(await size.boundingBox()).x,'Long model names wrap before the size column');
+   }
+   assert.equal(await page.locator('[data-model="Qwen/Qwen4-32B"] .model-name svg').count(),0);
+   assert(await page.locator('[data-model="owner/fixture"] .model-name svg').isVisible());
+   assert(await page.locator('[data-model="External fixture"] .model-name svg').isVisible());
+   const late=page.locator('[data-model^="GGUF fixture"] .model-icon');
+   const before=await late.boundingBox();
+   await late.locator('img').waitFor({timeout:4000});
+   assert.deepEqual(await late.locator('img').boundingBox(),before,'Full-bleed images fill the reserved space without moving the layout');
    assert(await external.isDisabled());
    await page.locator('#model-filter').fill('owner/fixture');
    assert(!(await gguf.isVisible())&&await hf.isVisible());
@@ -46,7 +86,7 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
   assert.equal(requests[0].form.get('confirm'),'true');assert.equal(requests[0].form.get('__RequestVerificationToken'),'fixture-only');
   assert(requests[0].form.get('deletePath').endsWith('/models--owner--fixture'));
   assert(requests[0].form.get('path').endsWith('/snapshots/revision'));
-  assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({suite:'ModelsUi',result:'Passed',desktopAndMobile:true,confirmationAndCancel:true,repositoryWarning:true,csrfAndConfirmedTarget:true,externalProtected:true}));
+  assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
+  console.log(JSON.stringify({suite:'ModelsUi',result:'Passed',desktopAndMobile:true,localAvatarsAndFallback:true,confirmationAndCancel:true,repositoryWarning:true,csrfAndConfirmedTarget:true,externalProtected:true}));
  }finally{await browser.close();}
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1;});

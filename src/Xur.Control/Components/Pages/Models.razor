@@ -29,13 +29,13 @@ else
         </div>
         @if(status.Scanning) { <p role="status">Searching model folders…</p><script src="/page-poll.js" data-path="/api/page-state/models" data-version="@Canonical.Hash(status)" defer></script> }
         <div class="model-columns" aria-hidden="true"><span>Model</span><span>Storage</span><span>Size</span></div>
-        <div id="model-list">
+        <div id="model-list" data-avatars-pending="@(status.AvatarsPending?"true":null)">
         @foreach(var model in status.Models.OrderByDescending(m=>m.Bytes))
         {
             var folder=model.Format=="GGUF"?System.IO.Path.GetDirectoryName(model.Path)!:model.Path;
             <article class="model-library-row" data-model="@model.Name" data-format="@model.Format" data-bytes="@model.Bytes">
                 <div class="model-name">
-                    <StorageIcon Name="model" />
+                    <span class="model-icon" data-publisher="@model.AvatarPublisher"><StorageIcon Name="model" /></span>
                     <div><strong>@model.Name</strong><small>@model.Format · @model.Files @(model.Files==1?"file":"files")</small></div>
                 </div>
                 <span class="model-source">@model.Source</span>

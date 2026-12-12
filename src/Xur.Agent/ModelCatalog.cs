@@ -23,9 +23,16 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         if(!Regex.IsMatch(model,@"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") || revision!=null && !Regex.IsMatch(revision,@"^[0-9a-f]{40}$"))throw new InvalidOperationException("Invalid model identity.");
     }
     static void Engine(string engine) {if(engine is not ("llama.cpp" or "vLLM" or "vLLM-Omni"))throw new InvalidOperationException("Unknown model engine.");}
+    static string MetadataUrl(string model,string? revision)=>"https://huggingface.co/api/models/"+model+(revision==null?"":"/revision/"+revision)+"?blobs=true";
+    static string CachePath(string state,string url)=>Path.Combine(state,"catalog-cache",Canonical.Hash(url+"\n"+new HuggingFaceCredentials(state).Read())+".cache");
+    internal static JsonDocument? CachedMetadata(string state,string model,string revision)
+    {
+        var path=CachePath(state,MetadataUrl(model,revision));
+        return File.Exists(path)?JsonDocument.Parse(File.ReadAllBytes(path)):null;
+    }
     async Task<string> Cached(string url,TimeSpan age,bool tensorHeader=false)
     {
-        var folder=Path.Combine(state,"catalog-cache");Directory.CreateDirectory(folder);var path=Path.Combine(folder,Canonical.Hash(url+"\n"+new HuggingFaceCredentials(state).Read())+".cache");
+        var path=CachePath(state,url);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if(File.Exists(path) && DateTime.UtcNow-File.GetLastWriteTimeUtc(path)<age)return await File.ReadAllTextAsync(path);
         try
         {
@@ -59,7 +66,7 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         }
     }
     async Task<JsonDocument> Metadata(string model,string? revision=null)
-    {Validate(model,revision);return JsonDocument.Parse(await Cached("https://huggingface.co/api/models/"+model+(revision==null?"":"/revision/"+revision)+"?blobs=true",revision==null?TimeSpan.FromMinutes(10):TimeSpan.FromDays(365)));}
+    {Validate(model,revision);return JsonDocument.Parse(await Cached(MetadataUrl(model,revision),revision==null?TimeSpan.FromMinutes(10):TimeSpan.FromDays(365)));}
     public async Task<ModelChoice[]> Search(string? query,string engine)
     {
         Engine(engine);query=NormalizeQuery(query);if(query.Length>120)throw new InvalidOperationException("Search is too long.");

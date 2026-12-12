@@ -287,6 +287,13 @@ async Task StartHost()
         return Results.Redirect("/settings?error="+Uri.EscapeDataString(error));
     });
     app.MapGet("/api/models",async()=>await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"));
+    app.MapGet("/api/models/avatars/{publisher}",async Task<IResult>(string publisher,CancellationToken token)=>{
+        if(!ModelFolder.ValidPublisher(publisher))return Results.NotFound();
+        using var response=await appliance.Agent.GetAsync("/models/avatars/"+publisher,token);
+        var type=response.Content.Headers.ContentType?.MediaType;
+        if(!response.IsSuccessStatusCode||type is not ("image/png" or "image/jpeg" or "image/webp"))return Results.NotFound();
+        return Results.File(await response.Content.ReadAsByteArrayAsync(token),type);
+    });
     app.MapPost("/api/models/scan",async()=>Results.StatusCode((int)(await appliance.Agent.PostAsync("/models/scan",null)).StatusCode));
     app.MapPost("/models/scan",async()=>{await appliance.Agent.PostAsync("/models/scan",null);return Results.Redirect("/models");});
     app.MapPost("/models/delete",async(HttpContext ctx)=>{
