@@ -106,8 +106,8 @@ Disk metadata and endurance are sampled by the privileged agent every five
 minutes, even with no viewers, and stored in local VictoriaMetrics. Page requests
 reuse this cache; folder and volume size scans remain on demand. Opening the page immediately returns the last snapshot
 while a new scan runs. Refresh usage requests a scan without starting concurrent
-scans. The page polls while scanning and keeps disclosure panels open until the
-operator closes them. Errors are shown as unavailable, never as an invented zero.
+scans. The page receives scan updates from the manager and keeps disclosure
+panels open until the operator closes them. Errors are shown as unavailable, never as an invented zero.
 Background usage scans do not mount drives or change any files.
 
 Authenticated clients can read `GET /api/storage/usage` and request a scan with

@@ -1,0 +1,175 @@
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject Appliance Device
+@inject LiveFeed Feed
+@inject LiveConnection Connection
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ILogger<LivePanel> Log
+
+<div data-xur-live>
+    <UpdateWindowNotice Snapshot="Notice" />
+</div>
+
+@code {
+    [CascadingParameter] HttpContext? Context { get; set; }
+    [PersistentState] public UpdateNotice? Notice { get; set; }
+    DotNetObjectReference<LivePanel>? reference;
+    readonly Dictionary<string, CancellationTokenSource> active = [];
+    HashSet<string> requested = [];
+    bool disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Notice ??= new(null, false);
+        if (RendererInfo.IsInteractive) return;
+        await foreach (var frame in Feed.Watch("notice", Context?.RequestAborted ?? CancellationToken.None))
+        {
+            if (frame.Value is UpdateNotice notice) Notice = notice;
+            break;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                reference = DotNetObjectReference.Create(this);
+                Connection.Changed += ConnectionChanged;
+                await SyncConnection();
+            }
+            await JS.InvokeVoidAsync("xurLive.localTime");
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    void ConnectionChanged() => _ = InvokeAsync(SyncConnection);
+
+    async Task SyncConnection()
+    {
+        if (disposed) return;
+        if (!Connection.Connected || Connection.SignedOut)
+        {
+            Reconcile();
+            if (Connection.Connected) Navigation.NavigateTo("/login", forceLoad: true);
+            return;
+        }
+        // Visibility or the selected chart range may have changed while offline.
+        try { await JS.InvokeVoidAsync("xurLive.attach", reference); }
+        catch (JSDisconnectedException) { }
+    }
+
+    [JSInvokable]
+    public void Subscribe(string[] topics)
+    {
+        requested = topics.Where(t => t != null && Feed.Contains(t)).ToHashSet();
+        // Setup messages can include one-time codes. Only follow an existing
+        // flow in this circuit, never put credentials in the shared feed.
+        foreach (var provider in new[] { "codex", "claude", "opencode", "gh" })
+        {
+            var prefix = $"setup:{provider}:";
+            var topic = topics.FirstOrDefault(t => t != null && t.StartsWith(prefix, StringComparison.Ordinal)
+                && Guid.TryParseExact(t.AsSpan(prefix.Length), "N", out _));
+            if (topic != null) requested.Add(topic);
+        }
+        Reconcile();
+    }
+
+    async IAsyncEnumerable<LiveFeed.Frame> Setup(string name, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken stop)
+    {
+        var parts = name.Split(':');
+        var request = new T3SetupRequest("status", parts[1], parts[2]);
+        T3SetupState? previous = null;
+        var first = true;
+        while (!stop.IsCancellationRequested)
+        {
+            T3SetupState? status;
+            try
+            {
+                using var response = await Device.Agent.PostAsJsonAsync("/t3-code/setup", request, stop);
+                status = response.StatusCode == System.Net.HttpStatusCode.Conflict
+                    ? new T3SetupState("Failed", "Setup session ended. Refresh setup and try again.")
+                    : response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<T3SetupState>(stop) : null;
+            }
+            catch (Exception e) when (!stop.IsCancellationRequested && e is HttpRequestException or JsonException or OperationCanceledException)
+            {
+                status = null;
+            }
+            if (first || previous != status) yield return new(status, status == null);
+            if (status?.State == "Failed") yield break;
+            first = false;
+            previous = status;
+            await Task.Delay(TimeSpan.FromSeconds(5), stop);
+        }
+    }
+
+    void Reconcile()
+    {
+        var paused = disposed || Connection.SignedOut || !Connection.Connected;
+        foreach (var name in active.Keys.ToArray())
+            if (paused || !requested.Contains(name))
+            {
+                var source = active[name];
+                active.Remove(name);
+                source.Cancel();
+            }
+        if (paused) return;
+        foreach (var name in requested)
+        {
+            if (active.ContainsKey(name)) continue;
+            var source = active[name] = new();
+            _ = Stream(name, source);
+        }
+    }
+
+    async Task Stream(string name, CancellationTokenSource source)
+    {
+        var stop = source.Token;
+        DateTimeOffset? since = null;
+        try
+        {
+            var frames = Feed.Contains(name) ? Feed.Watch(name, stop) : Setup(name, stop);
+            await foreach (var frame in frames)
+            {
+                if (stop.IsCancellationRequested) return;
+                if (name == "notice")
+                {
+                    if (frame.Value is UpdateNotice next && Notice != next)
+                    {
+                        Notice = next;
+                        StateHasChanged();
+                    }
+                    continue;
+                }
+                var value = frame.Value;
+                if (value is GpuStatusView gpu) value = TelemetryDelta.Filter(gpu, since);
+                if (value is NetworkUsageSnapshot network) value = TelemetryDelta.Filter(network, since);
+                var delta = !ReferenceEquals(value, frame.Value);
+                await JS.InvokeVoidAsync("xurLive.push", stop, name, value, frame.Failed, delta);
+                since = value switch
+                {
+                    GpuStatusView g => g.CapturedAt,
+                    NetworkUsageSnapshot n => n.CapturedAt,
+                    _ => null
+                };
+            }
+        }
+        catch (Exception e) when (stop.IsCancellationRequested || e is JSDisconnectedException) { }
+        catch (Exception e) { Log.LogWarning(e, "Live delivery failed for {Topic}", name); }
+        finally
+        {
+            if (active.GetValueOrDefault(name) == source) active.Remove(name);
+            source.Dispose();
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Connection.Changed -= ConnectionChanged;
+        Reconcile();
+        reference?.Dispose();
+    }
+}

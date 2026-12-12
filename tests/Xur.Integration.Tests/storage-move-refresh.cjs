@@ -59,6 +59,25 @@ const fs=require('fs'),assert=require('assert/strict');
    }
    await page.close();
   }
-  console.log(JSON.stringify({suite:'StorageMoveRefresh',result:'Passed',inFlightUsage:true,profileReload:true,failureRecovery:true}));
+  // No second identical snapshot will arrive after the disclosure closes.
+  for(const topic of ['storage','trim']){
+   const page=await browser.newPage();
+   await page.route('https://storage.test/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('.js'))return route.fulfill({body:fs.readFileSync('src/Xur.Control/wwwroot'+path),contentType:'application/javascript'});
+    return route.fulfill({contentType:'text/html',body:`<section id="data-storage" data-editing="true"><details open><summary>Review</summary></details></section>
+     <script src="/live.js"></script><script src="/${topic==='storage'?'storage-usage':'trim-status'}.js" data-scanning="true"></script>`});
+   });
+   await page.goto('https://storage.test/storage');
+   await page.evaluate(topic=>window.xurLive.push(topic,{scanning:false,busy:false}),topic);
+   await page.evaluate(()=>{document.querySelector('details').open=false;});
+   await page.waitForTimeout(100);
+   assert.equal(await page.locator('#data-storage').getAttribute('data-editing'),'true');
+   const navigation=page.waitForEvent('framenavigated',{timeout:3000});
+   await page.evaluate(()=>{document.getElementById('data-storage').dataset.editing='false';});
+   await navigation;
+   await page.close();
+  }
+  console.log(JSON.stringify({suite:'StorageMoveRefresh',result:'Passed',inFlightUsage:true,profileReload:true,failureRecovery:true,deferredRefresh:true}));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

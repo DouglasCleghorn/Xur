@@ -10,8 +10,8 @@ public record T3AvailableModel(string WorkloadId,string Name,string Engine,strin
 public sealed class T3Models
 {
     readonly string path;
-    readonly Func<Task<ProfileState>> observe;
-    readonly Func<Task<BackendRoute[]>> routes;
+    readonly Func<CancellationToken,Task<ProfileState>> observe;
+    readonly Func<CancellationToken,Task<BackendRoute[]>> routes;
     readonly HttpClient gateway;
     readonly ApiKeys keys;
     readonly Func<T3SetupRequest,Task<T3SetupState>> setup;
@@ -20,7 +20,7 @@ public sealed class T3Models
     readonly object sync=new();
     T3Connection[] connections;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
-    public T3Models(string directory,Func<Task<ProfileState>> observe,Func<Task<BackendRoute[]>> routes,HttpClient gateway,ApiKeys keys,
+    public T3Models(string directory,Func<CancellationToken,Task<ProfileState>> observe,Func<CancellationToken,Task<BackendRoute[]>> routes,HttpClient gateway,ApiKeys keys,
         Func<T3SetupRequest,Task<T3SetupState>> setup,Func<string> certificate)
     {
         path=Path.Combine(directory,"t3-connections.json");this.observe=observe;this.routes=routes;this.gateway=gateway;this.keys=keys;this.setup=setup;this.certificate=certificate;
@@ -40,9 +40,10 @@ public sealed class T3Models
     static IEnumerable<Workload> Definitions(ProfileState state)=>(state.Active?.Workloads??[]).Concat(state.Profiles.SelectMany(p=>p.Workloads));
     public static bool IsTextModel(Workload w)=>w.Recipe.Kind=="Model"&&w.Recipe.Engine is "llama.cpp" or "vLLM";
     public static bool Ready(Workload w,ProfileState state,BackendRoute[] published)=>state.Runtime.Instances.Any(i=>i.Id==w.Id&&i.Fingerprint==w.Fingerprint&&i.State=="running"&&published.Any(r=>r.WorkloadId==w.Id&&r.Name==w.Route&&r.Endpoint==i.Endpoint));
-    async Task<Dictionary<string,int>> Models(Workload w)
+    async Task<Dictionary<string,int>> Models(Workload w,CancellationToken stop=default)
     {
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
         using var response=await gateway.GetAsync(Uri.EscapeDataString(w.Route)+"/v1/models",HttpCompletionOption.ResponseHeadersRead,timeout.Token);
         response.EnsureSuccessStatusCode();await response.Content.LoadIntoBufferAsync(1024*1024,timeout.Token);
         using var document=JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
@@ -68,17 +69,17 @@ public sealed class T3Models
                 var context=info.RootElement.GetProperty("default_generation_settings").GetProperty("n_ctx").GetInt32();
                 if(context is >=1024 and <=2097152)foreach(var id in result.Keys.ToArray())result[id]=context;
             }
-            catch(Exception e)when(e is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or OperationCanceledException){}
+            catch(Exception e)when(!stop.IsCancellationRequested && e is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or OperationCanceledException){}
         }
         return result;
     }
-    public async Task<T3AvailableModel[]> Available()
+    public async Task<T3AvailableModel[]> Available(CancellationToken stop=default)
     {
-        var state=await observe();var published=await routes();var result=new List<T3AvailableModel>();
+        var state=await observe(stop);var published=await routes(stop);var result=new List<T3AvailableModel>();
         foreach(var w in Definitions(state).Where(IsTextModel).DistinctBy(w=>w.Id))
         {
             var ready=Ready(w,state,published);Dictionary<string,int> ids=[];string? error=null;
-            if(ready)try{ids=await Models(w);if(ids.Count==0)throw new InvalidOperationException("No served models.");}catch(Exception e)when(e is HttpRequestException or JsonException or KeyNotFoundException or OperationCanceledException or InvalidOperationException)
+            if(ready)try{ids=await Models(w,stop);if(ids.Count==0)throw new InvalidOperationException("No served models.");}catch(Exception e)when(!stop.IsCancellationRequested && e is HttpRequestException or JsonException or KeyNotFoundException or OperationCanceledException or InvalidOperationException)
             {ready=false;error="Could not read the model list. Check the workload and retry.";}
             result.Add(new(w.Id,w.Name,w.Recipe.Engine,ready?"Ready":state.Runtime.Instances.Any(i=>i.Id==w.Id)?"Starting or unavailable":"Profile not loaded",
                 state.Profiles.Where(p=>p.Workloads.Any(x=>x.Id==w.Id&&x.Fingerprint==w.Fingerprint)).Select(p=>p.Name).ToArray(),ids.Keys.ToArray(),error,ids));
@@ -98,7 +99,7 @@ public sealed class T3Models
         await gate.WaitAsync();
         try
         {
-            var state=await observe();var published=await routes();
+            var state=await observe(default);var published=await routes(default);
             var w=Definitions(state).FirstOrDefault(w=>w.Id==request.WorkloadId&&IsTextModel(w)&&Ready(w,state,published))??throw new InvalidOperationException("Load this model's profile and wait for its endpoint to be ready.");
             var served=await Models(w);
             if(!served.TryGetValue(request.ModelId,out var reportedContext))throw new InvalidOperationException("Choose an exact model ID served by this workload.");
@@ -130,7 +131,7 @@ public sealed class T3Models
         {context.Response.StatusCode=403;return;}
         if(!(context.Request.Method=="GET"&&path=="models"||context.Request.Method=="POST"&&path==(connection.Harness=="codex"?"responses":"chat/completions")))
         {context.Response.StatusCode=404;return;}
-        var state=await observe();var published=await routes();
+        var state=await observe(context.RequestAborted);var published=await routes(context.RequestAborted);
         var workload=Definitions(state).FirstOrDefault(w=>w.Id==connection.WorkloadId&&w.Fingerprint==connection.Fingerprint&&Ready(w,state,published));
         if(workload==null)
         {context.Response.StatusCode=503;await context.Response.WriteAsJsonAsync(new{error=new{message="This Xur model is unavailable. Load a profile containing the original workload, then retry.",type="model_unavailable"}});return;}
@@ -158,12 +159,12 @@ public sealed class T3Models
         context.Request.Headers["X-Xur-Expected-Endpoint"]=instance.Endpoint;
         await StreamProxy.Forward(context,gateway,"http://localhost/"+Uri.EscapeDataString(workload.Route)+"/v1/"+path);
     }
-    public static void Map(WebApplication app,Appliance appliance,ProfileManager profiles,HttpClient gateway,HttpClient admin,ApiKeys keys)
+    public static void Map(WebApplication app,Appliance appliance,ProfileManager profiles,HttpClient gateway,HttpClient admin,ApiKeys keys,LiveFeed? live=null)
     {
         using var cert=LocalTls.Load(appliance.StateDirectory);var certificate=cert.ExportCertificatePem();
         var setupClient=LocalClient.Create(Path.Combine(appliance.RunDirectory,"agent.sock"));setupClient.Timeout=TimeSpan.FromMinutes(5);
         app.Lifetime.ApplicationStopped.Register(setupClient.Dispose);
-        var models=new T3Models(appliance.StateDirectory,profiles.State,async()=>await admin.GetFromJsonAsync<BackendRoute[]>("/routes")??[],gateway,keys,async request=>
+        var models=new T3Models(appliance.StateDirectory,profiles.State,async ct=>await admin.GetFromJsonAsync<BackendRoute[]>("/routes",ct)??[],gateway,keys,async request=>
         {
             using var response=await setupClient.PostAsJsonAsync("/t3-code/setup",request);
             if(!response.IsSuccessStatusCode)throw new InvalidOperationException("T3 setup is unavailable. Finish any current setup, then retry.");
@@ -176,7 +177,9 @@ public sealed class T3Models
             catch(Exception e)when(e is InvalidOperationException or ArgumentException or HttpRequestException or IOException or OperationCanceledException or TimeoutException)
             {return Results.Conflict(new{error=e is InvalidOperationException or ArgumentException?e.Message:"Model connection unavailable. Check the workload and retry."});}
         }
-        app.MapGet("/api/t3-code/models",()=>Safe(async()=>new{models=await models.Available(),connections=models.Connections()}));
+        async Task<object> Available(CancellationToken stop)=>new{models=await models.Available(stop),connections=models.Connections()};
+        live?.Add("t3-models",TimeSpan.FromSeconds(15),async stop=>await Available(stop));
+        app.MapGet("/api/t3-code/models",(CancellationToken stop)=>Safe(()=>Available(stop)));
         app.MapPost("/api/t3-code/connect",(HttpContext context,T3ModelConnectRequest request)=>Safe(async()=>
         {
             // The browser may choose a reachable Xur address, but cannot turn this

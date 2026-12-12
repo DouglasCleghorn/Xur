@@ -2,6 +2,7 @@
 <section id="update-window-notice" class="operation-strip" role="status" aria-live="polite" hidden="@(window==null)" data-ready="@(ready?"true":"false")">
     <strong>Automatic update approaching</strong>
     <p data-update-window-message>@if(window!=null) { <text>OS update @window.Version will be staged at <time datetime="@DateTimeOffset.FromUnixTimeSeconds((long)window.StartsAt).ToString("O")">@When(window.StartsAt)</time>. Reboot remains manual.</text> }</p>
+    <span role="alert" data-update-window-error @key="window?.Id"></span>
     <form method="post" action="/updates/action"><AntiforgeryToken />
         <input type="hidden" name="action" value="skip" />
         <input type="hidden" name="windowId" value="@window?.Id" />
@@ -13,10 +14,10 @@
     [Parameter] public UpdateNotice? Snapshot { get; set; }
     OsUpdateWindow? window;
     bool ready;
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnParametersSetAsync()
     {
         var notice=Snapshot??await Read(Device);
-        ready=notice!=null;
+        ready=notice?.Ready==true;
         window=notice?.Window;
     }
     public static async Task<UpdateNotice?> Read(Appliance device,CancellationToken stop=default)

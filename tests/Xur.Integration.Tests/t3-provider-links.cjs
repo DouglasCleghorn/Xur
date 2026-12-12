@@ -50,6 +50,20 @@ const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=re
   await context.fill('24576');await row.getByRole('button',{name:'Connect to T3',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.t3-model').textContent.includes('Connected.'));
   assert.equal(connections[2].contextTokens,24576);
+  // One changed snapshot can arrive while the operator edits a model. Apply
+  // it on leaving the fields even if the server has no further changes.
+  await page.addInitScript({path:'src/Xur.Control/wwwroot/live.js'});
+  await page.reload();
+  await page.evaluate(async()=>{
+   window.xurLive.push('t3-runtime',{mode:'Container',stage:'Ready'});
+   window.xurLive.push('t3',{state:'Running',enabled:true,installed:true});
+   window.xurLive.push('t3-models',await (await fetch('/api/t3-code/models')).json());
+  });
+  await context.fill('16384');
+  await page.evaluate(()=>window.xurLive.push('t3-models',{models:[],connections:[]}));
+  assert.equal(await context.inputValue(),'16384');
+  await page.locator('#t3-models-refresh').focus();
+  await page.getByText(/No saved language models/).waitFor({timeout:3000});
   assert.deepEqual(errors,[]);
   console.log('T3 provider links follow the reused instance after sign-in and page reload.');
  }finally{await browser.close();}

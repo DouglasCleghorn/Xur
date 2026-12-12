@@ -81,6 +81,10 @@ async Task StartHost()
     var auth = new Bootstrap(signingKey:Bootstrap.LoadSigningKey(identityDirectory),directory:identityDirectory);
     var apiKeys=new ApiKeys(identityDirectory);
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args=Array.Empty<string>(), ContentRootPath=AppContext.BaseDirectory });
+    // After the circuit pause, a vanished HTTP/3 peer can leave Kestrel
+    // waiting for QUIC acknowledgement. Bound the remaining host shutdown.
+    if (!appliance.Installer && builder.Configuration["shutdownTimeoutSeconds"] == null)
+        builder.Host.ConfigureHostOptions(options => options.ShutdownTimeout = TimeSpan.FromSeconds(3));
     builder.Logging.ClearProviders();
     var applicationLog = new ApplicationLog("xur-control");
     builder.Logging.AddProvider(applicationLog);
@@ -99,7 +103,12 @@ async Task StartHost()
     builder.Services.AddSingleton(profileManager);builder.Services.AddSingleton(catalog);
     var profileAccess=new ProfileAccessSettings(Path.Combine(appliance.StateDirectory,"profile-access.json"));builder.Services.AddSingleton(profileAccess);
     builder.Services.AddResponseCompression(o=>{o.EnableForHttps=true;});
-    builder.Services.AddRazorComponents(); builder.Services.AddHttpContextAccessor();
+    builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+    builder.Services.AddSingleton<LiveFeed>();
+    builder.Services.AddSingleton<LiveSessions>();
+    builder.Services.AddScoped<LiveConnection>();
+    builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(sp=>sp.GetRequiredService<LiveConnection>());
+    builder.Services.AddHttpContextAccessor();
     var formKeys=Path.Combine(identityDirectory,"form-keys");
     Directory.CreateDirectory(formKeys);File.SetUnixFileMode(formKeys,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
     builder.Services.AddDataProtection().SetApplicationName("Xur.Control").PersistKeysToFileSystem(new DirectoryInfo(formKeys));
@@ -137,6 +146,7 @@ async Task StartHost()
     var httpMetrics=new HttpRequestMetrics("control",httpStore,applicationLog);
     if(!appliance.Installer)builder.Services.AddHostedService(_=>httpMetrics);
     var app = builder.Build();
+    var sessions = app.Services.GetRequiredService<LiveSessions>();
     T3CodeEndpoints.MapEndpoints(app,appliance);
     T3Mcp.Map(app,appliance,apiKeys);
     var unslothServe=new UnslothServe(proxy:"unix:"+unslothSocket);
@@ -178,7 +188,7 @@ async Task StartHost()
         if(ctx.GetEndpoint()?.Metadata.GetMetadata<PublicStaticAsset>()==null)ctx.Response.Headers.CacheControl = "no-store";
         ctx.Response.Headers.XContentTypeOptions = "nosniff";
         ctx.Response.Headers["Referrer-Policy"] = "same-origin";
-        ctx.Response.Headers.ContentSecurityPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
+        ctx.Response.Headers.ContentSecurityPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'";
         bool local = ctx.Features.Get<EndpointIdentity>()?.Kind == "local";
         if (ctx.Request.Path.StartsWithSegments("/local"))
         { if (!local) { ctx.Response.StatusCode = 404; return; } await next(); return; }
@@ -196,6 +206,7 @@ async Task StartHost()
                 : await tailnetHttp3.IsAdministrator(ctx, admin));
         bool setupBearer=setupSession!=null && authorization=="Bearer "+setupSession;
         ctx.Items["setupSession"]=setupSession;
+        var circuitRequest = ctx.Request.Path.StartsWithSegments("/_blazor");
         if (authorized) ctx.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name,auth.Username ?? "xur")],"bootstrap"));
         var path = ctx.Request.Path.Value ?? "/";
         bool publicPath=ctx.GetEndpoint()?.Metadata.GetMetadata<PublicStaticAsset>()!=null || path is "/login" or "/auth/login" or "/auth/login-token" or "/api/bootstrap" or "/api/auth/login" or "/health" or "/api/status" or "/setup.css" or "/login.js" or "/fonts/IBMPlexSans.ttf" or "/manifest.webmanifest" or "/install-app.js" or "/sw.js" or "/icons/xur-icon.svg" or "/icons/xur-icon-180.png" or "/icons/xur-icon-192.png" or "/icons/xur-icon-512.png";
@@ -203,7 +214,7 @@ async Task StartHost()
         if(setupSession!=null && path=="/login") { ctx.Response.Redirect("/setup-account");return; }
         if(!authorized && !publicPath && !(setupSession!=null && setupPath))
         {
-            if(ctx.Request.Method=="GET" && path!="/updates/notice" && !path.StartsWith("/api/") && !path.StartsWith("/robot/api/"))ctx.Response.Redirect(setupSession!=null?"/setup-account":"/login");
+            if(ctx.Request.Method=="GET" && !circuitRequest && path!="/updates/notice" && !path.StartsWith("/api/") && !path.StartsWith("/robot/api/"))ctx.Response.Redirect(setupSession!=null?"/setup-account":"/login");
             else if(setupSession!=null) { ctx.Response.StatusCode=403;await ctx.Response.WriteAsJsonAsync(new {error="Create your account first",setupRequired=true}); }
             else ctx.Response.StatusCode=401;
             return;
@@ -215,7 +226,16 @@ async Task StartHost()
         // mutations still require CSRF; API mutations require an explicit bearer.
         if(path is "/api/bootstrap" or "/api/auth/login" or "/api/auth/setup" && ctx.Request.Method=="POST" && !ctx.Request.HasJsonContentType())
         { ctx.Response.StatusCode=415; return; }
-        if (ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && path is not ("/api/bootstrap" or "/api/auth/login") && !((bearer || setupBearer && path=="/api/auth/setup") && (path.StartsWith("/api/") || path.StartsWith("/robot/api/") || path.StartsWith("/inference/"))))
+        if (circuitRequest && bearer && remembered==null) { ctx.Response.StatusCode=403;return; }
+        if (path is "/_blazor/initializers" or "/_blazor/negotiate" && app.Lifetime.ApplicationStopping.IsCancellationRequested)
+        { ctx.Response.StatusCode=503;return; }
+        // Blazor's pagehide beacon carries the protected circuit ID but cannot set
+        // a request header. Require an explicit Origin validated by UseBrowserOrigin
+        // for this transport cleanup. Negotiation and other POSTs still require CSRF.
+        var disconnect = path=="/_blazor/disconnect" && HttpMethods.IsPost(ctx.Request.Method)
+            && ctx.Request.HasFormContentType && !string.IsNullOrWhiteSpace(ctx.Request.Headers.Origin);
+        var webSocket = ctx.Request.Path=="/_blazor" && ctx.WebSockets.IsWebSocketRequest;
+        if (!disconnect && !webSocket && ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && path is not ("/api/bootstrap" or "/api/auth/login") && !((bearer || setupBearer && path=="/api/auth/setup") && (path.StartsWith("/api/") || path.StartsWith("/robot/api/") || path.StartsWith("/inference/"))))
         {
             try { await ctx.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(ctx); }
             catch (AntiforgeryValidationException) {
@@ -223,6 +243,10 @@ async Task StartHost()
                 ctx.Response.StatusCode=400;await ctx.Response.WriteAsJsonAsync(new{error="This form expired. Refresh the page and try again."});return;
             }
         }
+        // Keep the same principal as the rendered form during CSRF validation.
+        // Only the circuit needs a session identifier for cross-tab sign-out.
+        if(circuitRequest && remembered!=null && ctx.User.Identity is ClaimsIdentity identity)
+            identity.AddClaim(new Claim(LiveSessions.ClaimType,Canonical.Hash(remembered)));
         if(ctx.Request.Method is "GET" or "HEAD" && ctx.GetEndpoint()?.Metadata.GetMetadata<PublicStaticAsset>()==null
             && remembered!=null)
             BrowserSecurity.SetSession(ctx,remembered,persistent:true);
@@ -231,7 +255,7 @@ async Task StartHost()
     });
     app.Use(async(ctx,next)=> {
         var path=ctx.Request.Path.Value ?? "";
-        var tracked=!appliance.Installer && (path.StartsWith("/inference/") || ctx.Request.Method!="GET" && !path.Contains("application-updates") && path!="/auth/login");
+        var tracked=!appliance.Installer && !ctx.Request.Path.StartsWithSegments("/_blazor") && (path.StartsWith("/inference/") || ctx.Request.Method!="GET" && !path.Contains("application-updates") && path!="/auth/login");
         if(!tracked){await next();return;}
         if(!maintenance.Enter()){ctx.Response.StatusCode=503;ctx.Response.Headers.RetryAfter="5";await ctx.Response.WriteAsync("Application update in progress. Retry shortly.");return;}
         try{await next();}finally{maintenance.Exit();}
@@ -392,7 +416,13 @@ async Task StartHost()
         return result.Session is { } session ? Results.Json(new {accessToken=session,tokenType="Bearer",expiresIn=28800,setupRequired=false})
             : Results.Json(new {error=result.Status==429?"Wait 30 seconds before retrying":"Invalid username or password"},statusCode:result.Status);
     });
-    app.MapPost("/auth/logout",(HttpContext ctx)=> { studioProxy.Revoke(ctx.Request.Cookies["xur.session"]);ctx.Response.Cookies.Delete("xur.session",new CookieOptions {Path="/"});return Results.Redirect("/login"); });
+    app.MapPost("/auth/logout",(HttpContext ctx)=> {
+        var cookie=ctx.Request.Cookies["xur.session"];
+        studioProxy.Revoke(cookie);
+        ctx.Response.Cookies.Delete("xur.session",new CookieOptions {Path="/"});
+        if(cookie!=null)ctx.Response.OnCompleted(()=>{sessions.End(cookie);return Task.CompletedTask;});
+        return Results.Redirect("/login");
+    });
     app.MapGet("/api/diagnostics/display",async()=> {
         System.Text.Json.Nodes.JsonObject report;
         try {
@@ -447,7 +477,13 @@ async Task StartHost()
         return Results.Content(await result.Content.ReadAsStringAsync(),"application/json",statusCode:(int)result.StatusCode);
     });
     app.MapPost("/local/{action}",async(string action)=>{ if(action is not ("reboot" or "poweroff")) return Results.BadRequest(); return Results.StatusCode((int)(await appliance.Agent.PostAsync("/power/"+action,null)).StatusCode); });
-    if(!appliance.Installer)app.MapHttpPerformance(httpStore,httpMetrics);
+    var live=app.Services.GetRequiredService<LiveFeed>();
+    if(!appliance.Installer)
+    {
+        live.Register(appliance,profileManager,unslothServe,studioSession);
+        app.RefreshAfterChanges(live);
+        app.MapHttpPerformance(httpStore,httpMetrics,live:live);
+    }
     app.MapProfiles(appliance,profileManager,catalog);
     app.MapNetworkShares(appliance);
     app.MapRobotProxy(appliance);
@@ -455,8 +491,8 @@ async Task StartHost()
     app.MapNetworkSettings(appliance);
     app.MapConsoleSetup(appliance);
     var gatewayData=LocalClient.Create(Path.Combine(appliance.RunDirectory,"gateway.sock"));gatewayData.Timeout=Timeout.InfiniteTimeSpan;
-    app.MapModelLab(appliance,profileManager,gatewayData,gatewayClient,maintenance);
-    if(!appliance.Installer)T3Models.Map(app,appliance,profileManager,gatewayData,gatewayClient,apiKeys);
+    app.MapModelLab(appliance,profileManager,gatewayData,gatewayClient,maintenance,live);
+    if(!appliance.Installer)T3Models.Map(app,appliance,profileManager,gatewayData,gatewayClient,apiKeys,live);
     app.Map("/inference/{**path}",async(HttpContext c,string? path)=> {
         if(appliance.Installer){c.Response.StatusCode=409;return;}
         if(c.Request.Method=="GET" && path is {} routePath && routePath.TrimEnd('/').IndexOf('/')<0)
@@ -471,7 +507,7 @@ async Task StartHost()
         }
         await StreamProxy.Forward(c,gatewayData,"http://localhost/"+(path??"")+c.Request.QueryString);
     });
-    app.MapRazorComponents<App>();
+    app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
     if(!appliance.Installer){var tokenPath=Path.Combine(identityDirectory,"bootstrap-token");auth.Initialize(!auth.AccountConfigured&&File.Exists(tokenPath)?File.ReadAllText(tokenPath).Trim():null);}
     using var setupClient=LocalClient.Create(socket);
     var consoleMenu=new ConsoleMaintenance(appliance.Agent,appliance.Installer,setupClient:setupClient);
@@ -657,15 +693,19 @@ async Task StartHost()
             finally{networkRefreshGate.Release();}
         }
     });
-    // Repair the separate workload proxy after tailscaled/control restarts and
-    // remove its handler after unload. Keep agent requests off the enrollment loop.
-    if(!appliance.Installer)_ = Task.Run(async()=>{
-        while(!app.Lifetime.ApplicationStopping.IsCancellationRequested)
-        {
-            try{await UnslothEndpoints.Refresh(appliance,unslothServe,studioSession);}catch{}
-            await Task.Delay(5000);
-        }
-    });
+    // The local console and proxy maintenance are always subscribers. Manager
+    // tabs join these reads, including the initial server-rendered notice.
+    if(!appliance.Installer)
+    {
+        _ = Task.Run(async()=>{
+            await foreach(var frame in live.Watch("notice",app.Lifetime.ApplicationStopping))
+                if(frame.Value is UpdateNotice notice)LocalConsole.UpdateWindow(notice.Window);
+        });
+        _ = Task.Run(async()=>{
+            // Repair the separate workload proxy after tailscaled/control restarts.
+            await foreach(var _ in live.Watch("unsloth",app.Lifetime.ApplicationStopping)) { }
+        });
+    }
     // Network enrollment must not wait behind journal or update requests.
     if(!appliance.Installer)_ = Task.Run(async()=>{
         while(!app.Lifetime.ApplicationStopping.IsCancellationRequested)
@@ -679,8 +719,6 @@ async Task StartHost()
         while(!app.Lifetime.ApplicationStopping.IsCancellationRequested)
         {
             await Task.Delay(5000);
-            if(!appliance.Installer && await UpdateWindowNotice.Read(appliance,app.Lifetime.ApplicationStopping) is {} notice)
-                LocalConsole.UpdateWindow(notice.Window);
             if(!await networkRefreshGate.WaitAsync(0))continue;
             try{if(LocalConsole.ViewingMaintenance)
             {
@@ -691,7 +729,11 @@ async Task StartHost()
             try { LocalConsole.UpdateLogs(await diagnosticLogs.Read(console:true)); } catch { }
         }
     });
-    await app.WaitForShutdownAsync();
+    // Stopping callbacks run in reverse order. Pause before the host starts
+    // closing the connections that carry the browser's checkpoint.
+    var shutdown = app.WaitForShutdownAsync();
+    using var pause = app.Lifetime.ApplicationStopping.Register(sessions.Pause);
+    await shutdown;
     await certificateMaintenance;
 }
 record EndpointIdentity(string Kind);

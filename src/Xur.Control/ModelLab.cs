@@ -7,8 +7,8 @@ public sealed class ModelLab
     readonly string directory;
     readonly VictoriaMetrics metrics;
     readonly SemaphoreSlim migration=new(1);
-    readonly Func<Task<ProfileState>> observe;
-    readonly Func<Task<BackendRoute[]>> routes;
+    readonly Func<CancellationToken,Task<ProfileState>> observe;
+    readonly Func<CancellationToken,Task<BackendRoute[]>> routes;
     readonly Func<CancellationToken,Task<GpuTelemetrySnapshot>> sample;
     readonly ModelChatClient chat;
     readonly ApplicationMaintenance maintenance;
@@ -18,7 +18,7 @@ public sealed class ModelLab
     readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     readonly JsonSerializerOptions documentJson=new(JsonSerializerDefaults.Web){DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull};
     LabRun? active;CancellationTokenSource? cancellation;bool archivePending;
-    public ModelLab(string directory,Func<Task<ProfileState>> observe,Func<Task<BackendRoute[]>> routes,Func<CancellationToken,Task<GpuTelemetrySnapshot>> sample,ModelChatClient chat,ApplicationMaintenance maintenance,CancellationToken shutdown=default,VictoriaMetrics? metrics=null)
+    public ModelLab(string directory,Func<CancellationToken,Task<ProfileState>> observe,Func<CancellationToken,Task<BackendRoute[]>> routes,Func<CancellationToken,Task<GpuTelemetrySnapshot>> sample,ModelChatClient chat,ApplicationMaintenance maintenance,CancellationToken shutdown=default,VictoriaMetrics? metrics=null)
     {
         this.metrics=metrics??VictoriaMetrics.Local();
         this.directory=directory;this.observe=observe;this.routes=routes;this.sample=sample;this.chat=chat;this.maintenance=maintenance;this.shutdown=shutdown;
@@ -45,9 +45,9 @@ public sealed class ModelLab
         return new LabRunningWorkload(i.Id,w?.Name??"Unknown workload",w?.Recipe.Kind??"Unknown",w?.Recipe.Engine??"Unknown",w?.Recipe.Image??"Unknown",i.Gpus,i.State,i.InstanceId,i.Fingerprint);
     }).ToArray(),state.Runtime.Gpus);
     static bool TextModel(Workload w)=>w.Recipe.Kind=="Model"&&w.Recipe.Engine is "llama.cpp" or "vLLM";
-    public async Task<LabTarget[]> Targets()
+    public async Task<LabTarget[]> Targets(CancellationToken stop=default)
     {
-        var state=await observe().WaitAsync(TimeSpan.FromSeconds(15));var published=await routes().WaitAsync(TimeSpan.FromSeconds(10));
+        var state=await observe(stop).WaitAsync(TimeSpan.FromSeconds(15),stop);var published=await routes(stop).WaitAsync(TimeSpan.FromSeconds(10),stop);
         return Definitions(state).Where(TextModel).DistinctBy(w=>(w.Id,w.Fingerprint,w.Route)).Select(w=>{
             var i=state.Runtime.Instances.FirstOrDefault(i=>i.Id==w.Id&&i.Fingerprint==w.Fingerprint&&i.State=="running");
             return i!=null&&published.Any(r=>r.Name==w.Route&&r.WorkloadId==w.Id&&r.Endpoint==i.Endpoint)?new LabTarget(w,i,state.Runtime.Gpus.Where(g=>w.Gpus.Contains(g.Pci)).ToArray()):null;
@@ -56,7 +56,7 @@ public sealed class ModelLab
     async Task<LabTarget> Target(string id)=>(await Targets()).FirstOrDefault(t=>t.Workload.Id==id)??throw new InvalidOperationException("Load a text-chat model and wait until its endpoint is ready.");
     public async Task<LabRun> Start(LabRequest request)
     {
-        Validate(request);var target=await Target(request.WorkloadId);var context=Context(await observe().WaitAsync(TimeSpan.FromSeconds(15)));
+        Validate(request);var target=await Target(request.WorkloadId);var context=Context(await observe(shutdown).WaitAsync(TimeSpan.FromSeconds(15)));
         lock(gate)
         {
             if(cancellation!=null)throw new InvalidOperationException("A benchmark is already running. Cancel it or wait for completion.");
@@ -125,6 +125,12 @@ public sealed class ModelLab
         if(!File.Exists(path+".legacy"))File.Copy(path,path+".legacy");
         run=run with{TelemetryVersion=1};Save(run);return run;
     }
+    // Live viewers only need the in-memory run. Avoid rereading the archived
+    // benchmark documents whenever another sample arrives.
+    public LabRun? Current()
+    {
+        lock(gate)return active;
+    }
     public LabSummary[] List()
     {
         lock(gate)return Directory.GetFiles(directory).Where(p=>p.EndsWith(".json",StringComparison.Ordinal)||p.EndsWith(".json.gz",StringComparison.Ordinal))
@@ -185,7 +191,7 @@ public sealed class ModelLab
                 try
                 {
                     var telemetry=await sample(sampling.Token).WaitAsync(TimeSpan.FromSeconds(10),sampling.Token);
-                    var context=Context(await observe().WaitAsync(TimeSpan.FromSeconds(10),sampling.Token));
+                    var context=Context(await observe(sampling.Token).WaitAsync(TimeSpan.FromSeconds(10),sampling.Token));
                     point=new(DateTimeOffset.UtcNow,telemetry.Gpus.Select(g=>g with{History=[]}).ToArray(),telemetry.Error,context.Workloads);
                     try{await metrics.Write("gpu",point.Gpus.Select(g=>VictoriaMetrics.Gpu(g.Device.Pci,g.Reading)),id,sampling.Token);}
                     catch(Exception e)when(VictoriaMetrics.Unavailable(e)){point=point with{Error="Could not send this sample to telemetry storage; its reading is retained in the benchmark result."};}
@@ -209,7 +215,7 @@ public sealed class ModelLab
             await Parallel.ForEachAsync(Enumerable.Range(1,run.Settings.Requests),new ParallelOptions{MaxDegreeOfParallelism=run.Settings.Concurrency,CancellationToken=stop.Token},async(n,_)=>await Request(n,false));
             await Sample();
             sampling.Cancel();if(sampler!=null)try{await sampler;}catch(OperationCanceledException){}
-            var end=Context(await observe().WaitAsync(TimeSpan.FromSeconds(10),stop.Token));
+            var end=Context(await observe(stop.Token).WaitAsync(TimeSpan.FromSeconds(10),stop.Token));
             Update(r=>r with{State=r.Responses.Any(x=>x.Error!=null)?"Completed with errors":"Completed",Finished=DateTimeOffset.UtcNow,EndContext=end});
         }
         catch(OperationCanceledException){Update(r=>r with{State=shutdown.IsCancellationRequested?"Interrupted":"Cancelled",Finished=DateTimeOffset.UtcNow,Error=shutdown.IsCancellationRequested?"Xur stopped. Partial results are retained.":"Stopped by cancellation or the 15-minute run limit. Partial results are retained."});}

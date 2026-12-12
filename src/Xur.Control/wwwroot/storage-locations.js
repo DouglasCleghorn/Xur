@@ -2,7 +2,6 @@
  const panel=document.querySelector('#data-storage');if(!panel)return;
  const forms=[...panel.querySelectorAll('form')],status=panel.querySelector('#storage-move-status');
  const token=panel.querySelector('[name=__RequestVerificationToken]')?.value;
- const sleep=()=>new Promise(resolve=>setTimeout(resolve,2000));
  const profileSave=document.querySelector('#profile-form .action-bar button');
  const disable=value=>{panel.dataset.moving=String(value);forms.forEach(form=>form.querySelectorAll('select,button').forEach(input=>input.disabled=value));if(profileSave)profileSave.disabled=value;};
  function finish(storage,message){
@@ -22,18 +21,22 @@
   const response=await (window.xurFetch??window.fetch)('/api/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json',RequestVerificationToken:token},body:JSON.stringify(body)});
   const value=await response.json().catch(()=>({}));if(!response.ok)throw Error(value.error||'Storage request failed. Refresh to check its status.');return value;
  }
- async function follow(id){
-  for(;;){
-   const move=await api('storage/moves');
-   if(!move||move.id!==id)throw Error('Storage status changed. Check Storage manager and Profiles.');
-   status.textContent=move.message;
-   if(!move.busy){
-    if(move.stage!=='Complete')throw Error(move.message);
-    finish(await api('storage/locations'),move.message);
-    return;
-   }
-   await sleep();
+ function follow(id){
+  const topic=id?'moves':'locations';
+  let unsubscribe;
+  async function receive(data,unavailable){
+   if(unavailable){status.textContent='Storage status unavailable. Reconnecting…';return;}
+   try{
+    if(!data||(id&&data.id!==id))throw Error('Storage status changed. Check Storage manager and Profiles.');
+    status.textContent=(id?data:data.job)?.message||'Preparing storage…';
+    if(data.busy)return;
+    unsubscribe?.();
+    if(id&&data.stage!=='Complete')throw Error(data.message);
+    finish(id?await api('storage/locations'):data,data.message);
+   }catch(error){unsubscribe?.();await failed(error);}
   }
+  if(window.xurLive)unsubscribe=window.xurLive.watch(topic,receive);
+  else api('storage/'+topic).then(receive).catch(failed);
  }
  async function failed(error){
   if(profileSave){
@@ -52,22 +55,15 @@
    const request={group:form.dataset.group,destination:form.elements.destination.value};
    const plan=await api('storage/moves/preview',request);
    const move=await api('storage/moves',{request:plan.request,digest:plan.digest});
-   await follow(move.id);
+   follow(move.id);
   }catch(error){await failed(error);}
  }));
  if(panel.dataset.operation){
   disable(true);
-  follow(panel.dataset.operation).catch(failed);
+  follow(panel.dataset.operation);
  }else if(forms.some(form=>form.querySelector('button').disabled)){
   disable(true);
   // A move started by another client can outlive the control service.
-  (async()=>{
-   for(;;){
-    const storage=await api('storage/locations');
-    status.textContent=storage.job?.message||'Preparing storage…';
-    if(!storage.busy){finish(storage);return;}
-    await sleep();
-   }
-  })().catch(failed);
+  follow();
  }
 })();

@@ -534,17 +534,43 @@ A probe that overlaps invalidation cannot publish its old result. Manual
 deployment decisions still check current state and power checks read the
 live lock. A failed background observation reports unavailable status.
 
-Blazor static SSR renders the initial update notice and any changed fragment.
-The console and component read only `/updates/window` on the Agent socket.
-Control returns 204 from `/updates/notice` for unchanged window identities.
-The Updates page uses `/api/page-state/updates` for compact progress without
-log or configuration payloads. To test this path, run the following commands.
+The manager renders the initial page on the server. Each signed-in manager tab
+then connects one Blazor Interactive Server component over SignalR. The update
+notice and local console share one read of `/updates/window` every five seconds.
+The Updates page subscribes to the compact `/updates/progress` snapshot, which
+omits deployment logs and configuration. The existing HTTP status endpoints
+remain available to other clients.
+
+For a new live view, register a named read with `LiveFeed` and subscribe through
+`window.xurLive.watch`. The return value unsubscribes the callback. Shared reads
+run while needed, with one pending snapshot per viewer. Slow connections skip
+intermediate frames. Successful job and update actions invalidate affected
+snapshots immediately. Other reads deliver changes, outages and recovery at
+the configured interval. Hidden or disconnected tabs pause their subscriptions
+and resume with a snapshot. The console notice and Unsloth proxy maintainer
+continue without web viewers.
+
+On a graceful manager stop, Xur asks .NET 11 to pause connected circuits and
+allows up to three seconds for clients to finish. A tab with a checkpoint can
+resume on the new process, keep the current document and reattach its live
+subscriptions. If the process crashes, the pause is missed or a new build
+rejects the checkpoint, the tab waits for the authenticated Blazor endpoint
+and reloads when the focused editor is idle. An expired session returns to
+sign-in. After the pause, the installed manager gives the host three seconds
+by default to drain remaining requests, so an unreachable HTTP/3 peer cannot
+hold up a restart until the QUIC timeout. Requests still open at the deadline
+can be interrupted. The reboot screen checks availability over HTTP because
+the manager process itself goes away.
+
+Run the following checks for this path. The HTTPS suite uses a built manager
+with precompressed assets and the local browser test dependencies.
 
 ```bash
 dotnet run --project tests/Xur.Unit.Tests -c Release -- --update-schedule
 python3 tests/Xur.Integration.Tests/update-schedule.py
 node tests/Xur.Integration.Tests/update-window.cjs
 node tests/Xur.Integration.Tests/updates-ui.cjs
+node tests/Xur.Integration.Tests/https-login.cjs
 ```
 
 Anaconda's `bootc-progress` path now launches `xurutil installer bootc`. Shared

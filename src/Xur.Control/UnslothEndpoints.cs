@@ -3,18 +3,18 @@ namespace Xur.Control;
 
 public static class UnslothEndpoints
 {
-    public static async Task<UnslothConnection> Refresh(Appliance appliance,UnslothServe serve,UnslothSession session)
+    public static async Task<UnslothConnection> Refresh(Appliance appliance,UnslothServe serve,UnslothSession session,CancellationToken stop=default)
     {
-        var status=await appliance.Agent.GetFromJsonAsync<UnslothStatus>("/unsloth/status")??new(false);
+        var status=await appliance.Agent.GetFromJsonAsync<UnslothStatus>("/unsloth/status",stop)??new(false);
         // Migrate the old direct route even while Studio is starting or awaiting
         // credentials. No externally reachable route may bypass Xur sign-in.
-        var connection=await serve.Refresh(status.Running,appliance.TailUrl);
+        var connection=await serve.Refresh(status.Running,appliance.TailUrl,stop:stop);
         if(!status.Ready)
         {
             await session.Invalidate();
             return connection with{Url=null,Message=status.Message??"Studio is not responding. Check its workload logs."};
         }
-        var login=await session.Prepare();
+        var login=await session.Prepare(stop:stop);
         return connection with{Url=login.Ready?connection.Url:null,Ready=login.Ready&&connection.Url!=null,NeedsPassword=login.NeedsPassword,Message=login.Ready?(connection.Url==null?connection.Message:login.Message):login.Message};
     }
     public static async Task<string> BootstrapPassword(Appliance appliance)

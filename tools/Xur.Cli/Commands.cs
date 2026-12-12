@@ -32,6 +32,9 @@ public static class Commands
         Add(all,"status","update-all",json:true);
         Add(all,"start","update-all/start");
         Add(root,"shutdown","poweroff"); Add(root,"reboot","reboot");
-        return root.Parse(args).InvokeAsync();
+        // The default action hosts ASP.NET Core. Let its lifetime handler
+        // drain browser circuits before SIGTERM ends the manager process.
+        return root.Parse(args).InvokeAsync(args.Length == 0
+            ? new InvocationConfiguration { ProcessTerminationTimeout = null } : null);
     }
 }

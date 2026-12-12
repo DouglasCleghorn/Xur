@@ -12,6 +12,7 @@ public static class FolderSizeCacheTests
         var capturedAt=DateTimeOffset.UtcNow;
         release.SetResult(new(){["folder"]=new(120,false,capturedAt),["folder/child"]=new(80,false,capturedAt),["folder/child/deeper"]=new(40,false,capturedAt),["folder/old"]=new(10,false,capturedAt.AddMinutes(-1))});
         await Wait(()=>!cache.Get("home","folder",false,Scan).Scanning);
+        check(cache.Revision==1,"A completed folder scan changes the shared size revision once");
         check(calls==1&&cache.Get("home","folder/child",false,Scan).Bytes==80,"Concurrent scans are deduplicated and immediate child sizes are preloaded");
         var children=cache.Children("home","folder",capturedAt);
         check(children.Count==1&&children["child"].Bytes==80&&cache.Children("other","folder",capturedAt).Count==0,"Batched sizes include only current direct children within the selected scope");

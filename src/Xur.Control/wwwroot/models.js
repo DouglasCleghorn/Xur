@@ -58,17 +58,14 @@
   image.src='/api/models/avatars/'+encodeURIComponent(publisher);
  }
  for(const tile of list.querySelectorAll('[data-publisher]'))showAvatar(tile,tile.dataset.publisher);
- async function refreshAvatars(){
-  try{
-   const response=await (window.xurFetch??window.fetch)('/api/models');
-   if(!response.ok)return;
-   const status=await response.json();
-   const publishers=new Map(status.models.map(model=>[model.path,model.avatarPublisher]));
+ if(list.dataset.avatarsPending){
+  const stop=window.xurLive?.watch('models',status=>{
+   if(!status)return;
+   const publishers=new Map(status.publishers.map(model=>[model.path,model.avatarPublisher]));
    for(const row of rows)showAvatar(row.querySelector('.model-icon'),publishers.get(row.querySelector('[data-delete-model]').dataset.deleteModel));
-   if(status.avatarsPending)setTimeout(refreshAvatars,2000);
-  }catch{} // Offline and failed lookups leave the library usable.
+   if(!status.avatarsPending)stop();
+  });
  }
- if(list.dataset.avatarsPending)setTimeout(refreshAvatars,1000);
  let onlyMovable=false;
  function filter(){
   const query=search.value.trim().toLowerCase();

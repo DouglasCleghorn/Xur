@@ -6,10 +6,10 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage(),errors=[],requests=[],outside=[];
-  let refresh;
   page.setDefaultTimeout(5000);
   const weights=['/mnt/archive/weights/part <one>.safetensors','/mnt/archive/weights/'+('long-name-'.repeat(12))+'two.safetensors'];
   let fail=false,pause;
+  await page.addInitScript({path:'src/Xur.Control/wwwroot/live.js'});
   page.on('pageerror',e=>errors.push(e.message));
   // Off-center artwork on a transparent square and a full-bleed image.
   const [padded,full]=await page.evaluate(()=>{
@@ -50,20 +50,12 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
     return route.fulfill({body:Buffer.from(data.split(',')[1],'base64'),contentType:'image/png'});
    }
    if(url.pathname==='/api/models/avatars/owner')return route.fulfill({contentType:'image/webp',body:'invalid image'});
-   if(url.pathname==='/api/models'){
-    await refresh;
-    return route.fulfill({json:{avatarsPending:false,models:[
-     {path:'/var/lib/xur/models/fixture.gguf',avatarPublisher:'photo'},
-     {path:'/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B/snapshots/example',avatarPublisher:null}
-    ]}});
-   }
+   if(url.pathname==='/api/models')errors.push('Unexpected browser poll of the model inventory');
    const file=path.resolve('src/Xur.Control/wwwroot'+url.pathname);
    if(!fs.existsSync(file))return route.fulfill({status:404});
    return route.fulfill({path:file,contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':undefined});
   });
   for(const [width,height] of [[1440,1000],[931,850],[768,900],[390,844],[320,720]]){
-   let finishRefresh;
-   refresh=new Promise(resolve=>finishRefresh=resolve);
    await page.setViewportSize({width,height});await page.goto('http://models.test/models');
    const gguf=page.getByRole('button',{name:'Delete model GGUF fixture <safe>',exact:true});
    const hf=page.getByRole('button',{name:'Delete model owner/fixture',exact:true});
@@ -90,11 +82,17 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
    assert(await page.locator('[data-model="External fixture"] .model-name svg').isVisible());
    const late=page.locator('[data-model^="GGUF fixture"] .model-icon');
    const before=await late.boundingBox();
-   finishRefresh();
+   await page.evaluate(()=>xurLive.push('models',null,true));
+   assert(await avatar.isVisible(),'A failed read retains the cached publisher logo');
+   await page.evaluate(()=>xurLive.push('models',{avatarsPending:false,publishers:[
+    {path:'/var/lib/xur/models/fixture.gguf',avatarPublisher:'photo'}
+   ]}));
    await late.locator('img').waitFor({timeout:4000});
    assert(await tile.locator('svg').isVisible()&&await avatar.count()===0,'A cleared publisher restores the cube');
    assert.equal(await tile.evaluate(el=>el.style.backgroundColor),'');
    assert.deepEqual(await late.locator('img').boundingBox(),before,'Full-bleed images fill the reserved space without moving the layout');
+   await page.evaluate(()=>xurLive.push('models',{avatarsPending:false,publishers:[]}));
+   assert(await late.locator('img').isVisible(),'Completed avatar refresh unsubscribes');
    assert(await external.isEnabled());
    assert(await page.getByRole('button',{name:'Delete model Unmounted fixture'}).isDisabled());
    await page.locator('#model-filter').fill('owner/fixture');

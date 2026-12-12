@@ -3,7 +3,7 @@
  const csrf=page.querySelector('[name=__RequestVerificationToken]').value;
  const error=document.getElementById('t3-setup-error'),modelStatus=document.getElementById('t3-models-status'),modelList=document.getElementById('t3-model-list');
  const origin=new URL(location.href);origin.protocol='http:';origin.port='3773';origin.pathname='/settings/providers';origin.search='';origin.hash='';
- const cards=[...page.querySelectorAll('[data-provider]')],flows=new Map(),busy=new Set();
+ const cards=[...page.querySelectorAll('[data-provider]')],flows=new Map(),follow=new Map(),busy=new Set();
  let running=false,modelsBusy=false,connecting=false,previous='';
  const active=s=>['Starting','Installing','Waiting','Verifying','Checking'].includes(s);
  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -16,7 +16,7 @@
  function fail(e){error.textContent=e.message;error.hidden=false;}
  function auth(card,data){
   const area=card.querySelector('.t3-auth'),provider=card.dataset.provider;
-  // Preserve a code being typed while polling an unchanged interaction.
+  // Preserve a code being typed when receiving an unchanged interaction.
   const signature=JSON.stringify([data.flowId,data.state,data.url,data.deviceCode,data.needsCode,data.needsCallback,data.providerInstanceId]);
   if(area.dataset.signature===signature)return;area.dataset.signature=signature;area.replaceChildren();area.hidden=!active(data.state)&&data.state!=='Succeeded';
   if(data.url){
@@ -75,7 +75,18 @@
    login.classList.toggle('quiet',signedIn);
    login.textContent=signedIn?'Sign in again':card.dataset.provider==='codex'?'Sign in with device code':card.dataset.provider==='gh'?'Sign in with GitHub':'Sign in with Claude';
   }
-  if(data.flowId&&active(data.state))flows.set(card.dataset.provider,data.flowId);else flows.delete(card.dataset.provider);
+  const provider=card.dataset.provider,flow=data.flowId&&active(data.state)?data.flowId:undefined;
+  if(flows.get(provider)!==flow){
+   follow.get(provider)?.();follow.delete(provider);flows.delete(provider);
+   if(flow){
+    flows.set(provider,flow);
+    follow.set(provider,window.xurLive?.watch('setup:'+provider+':'+flow,(state,failed)=>{
+     if(!running||busy.has(provider)||flows.get(provider)!==flow)return;
+     if(failed){fail(Error('Could not refresh sign-in progress. Retry setup if the session expired.'));return;}
+     render(card,state);
+    }));
+   }
+  }
   card.querySelectorAll('[data-action]').forEach(b=>b.disabled=!running||active(data.state)||busy.has(card.dataset.provider)||(['login','login-browser'].includes(b.dataset.action)&&data.state==='Missing'));
   card.querySelectorAll('[data-action="install"]').forEach(b=>b.hidden=data.state!=='Missing'&&data.state!=='Failed');
   card.dataset.state=data.state;
@@ -91,21 +102,29 @@
    actionError.textContent=e.message;actionError.hidden=false;card.querySelectorAll('button').forEach(b=>b.disabled=!running);}
  }
  cards.forEach(card=>card.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>action(card,b.dataset.action)));
- async function refresh(){
+ async function refresh(snapshot){
   try{
-   const status=await api('status');running=status.state==='Running';document.getElementById('t3-setup-stopped').hidden=running;
+   const status=snapshot===undefined?await api('status'):snapshot;if(!status)throw Error('T3 status unavailable.');running=status.state==='Running';document.getElementById('t3-setup-stopped').hidden=running;
    page.querySelectorAll('.t3-provider-link').forEach(a=>{a.setAttribute('aria-disabled',String(!running));a.tabIndex=running?0:-1;if(running)a.href=providerUrl(a.dataset.instance);else a.removeAttribute('href');});
-   if(!running){flows.clear();cards.forEach(c=>render(c,{state:'Stopped',message:'Enable T3 Code to continue.'}));return;}
+   if(!running){cards.forEach(c=>render(c,{state:'Stopped',message:'Enable T3 Code to continue.'}));return;}
    // gh auth status contacts GitHub. Recheck settled accounts only on request.
    const due=cards.filter(c=>c!==gh||!['Signed out','Signed in','Unverified','Cancelled','Failed'].includes(c.dataset.state));
    await Promise.all(due.map(c=>action(c,'status',flows.has(c.dataset.provider)?{flowId:flows.get(c.dataset.provider)}:{})));
   }catch(e){running=false;cards.forEach(c=>render(c,{state:'Unavailable',message:'Check the T3 workload and retry.'}));fail(e);}
  }
- async function models(){
-  if(modelsBusy||connecting)return;modelsBusy=true;
+ let pendingModels;
+ function flushModels(){
+  if(pendingModels!==undefined&&!modelsBusy&&!connecting&&!modelList.contains(document.activeElement))models(pendingModels);
+ }
+ modelList.addEventListener('focusout',()=>requestAnimationFrame(flushModels));
+ async function models(snapshot){
+  if(modelsBusy||connecting||modelList.contains(document.activeElement)){
+   if(snapshot!==undefined)pendingModels=snapshot;
+   return;
+  }
+  pendingModels=undefined;modelsBusy=true;
   try{
-   if(modelList.contains(document.activeElement))return;
-   const data=await api('models');const signature=JSON.stringify([data,running]);if(signature===previous)return;previous=signature;modelList.replaceChildren();
+   const data=snapshot===undefined?await api('models'):snapshot;if(!data)throw Error('Models unavailable.');const signature=JSON.stringify([data,running]);if(signature===previous)return;previous=signature;modelList.replaceChildren();
    modelStatus.textContent=data.models.length?'Choose a model below. Availability refreshes every 15 seconds.':'No saved language models. Add one to a profile first.';
    for(const model of data.models){
     const row=el('article',null,'t3-model'),name=el('h3',model.name),state=el('p',model.state+' · '+model.engine);row.append(name,state);
@@ -127,7 +146,7 @@
       connecting=true;button.disabled=true;result.textContent='Checking compatibility from T3. This can take a few minutes…';
       try{const connection=await api('connect',{workloadId:model.workloadId,harness:harness.value,modelId:select.value,origin:location.origin,contextTokens:Number(context.value)});
        result.textContent='Connected. In T3, refresh provider status and select this model. ';const link=el('a','Open model in T3');link.href=providerUrl(connection.id);link.target='_blank';link.rel='noopener noreferrer';result.append(link);
-      }catch(e){result.textContent=e.message;}finally{connecting=false;button.disabled=!running;}
+      }catch(e){result.textContent=e.message;}finally{connecting=false;button.disabled=!running;flushModels();}
      };
     }else{const link=el('a','Review profiles','button secondary');link.href='/profiles';row.append(link);}
     for(const connection of data.connections.filter(c=>c.workloadId===model.workloadId&&c.configured)){
@@ -136,10 +155,14 @@
     modelList.append(row);
    }
    const focus=new URL(location.href).searchParams.get('workload');if(focus){const index=data.models.findIndex(m=>m.workloadId===focus);if(index>=0)modelList.children[index]?.scrollIntoView({block:'nearest'});}
-  }catch(e){previous='';modelList.replaceChildren();modelStatus.textContent=e.message;}finally{modelsBusy=false;}
+  }catch(e){previous='';modelList.replaceChildren();modelStatus.textContent=e.message;}finally{modelsBusy=false;flushModels();}
  }
- document.getElementById('t3-setup-refresh').onclick=refresh;document.getElementById('t3-models-refresh').onclick=()=>{previous='';models();};
- refresh().then(models);setInterval(()=>{if(!document.hidden)refresh();},5000);setInterval(()=>{if(!document.hidden)models();},15000);
+ document.getElementById('t3-setup-refresh').onclick=()=>refresh();document.getElementById('t3-models-refresh').onclick=()=>{previous='';models();};
+ if(window.xurLive){
+  let latest;
+  window.xurLive.watch('t3',async status=>{await refresh(status);if(latest)models(latest);});
+  window.xurLive.watch('t3-models',snapshot=>{latest=snapshot;models(snapshot);});
+ }else refresh().then(()=>models());
  window.addEventListener('pagehide',()=>{ghCode.textContent='';gh.querySelector('.t3-auth').hidden=true;page.querySelectorAll('.t3-provider .t3-auth').forEach(a=>{a.replaceChildren();delete a.dataset.signature;});});
  window.addEventListener('pageshow',event=>{if(event.persisted)refresh();});
 })();

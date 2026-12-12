@@ -42,6 +42,9 @@ static class ModelStorageEndpointTests
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         builder.Services.AddAntiforgery();
         await using var control=builder.Build();
+        var feed=new LiveFeed(control.Services.GetRequiredService<ILogger<LiveFeed>>());
+        feed.Add("models",TimeSpan.FromHours(1),_=>Task.FromResult<object?>(PagePolling.Models(library.Status())));
+        control.RefreshAfterChanges(feed);
         control.MapGet("/token",(HttpContext ctx,IAntiforgery csrf)=>csrf.GetAndStoreTokens(ctx).RequestToken!);
         control.Use(async(ctx,next)=>{
             if(ctx.Request.Method=="POST"&&!await ctx.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(ctx))
@@ -66,7 +69,12 @@ static class ModelStorageEndpointTests
             "Browser deletion confirmation reaches only the reviewed file through Control and Agent");
         using var import=await Post("import/preview",new KeyValuePair<string,string>("path",move));
         var plan=(await import.Content.ReadFromJsonAsync<ModelImportReview>())!;
+        await using var updates=feed.Watch("models",timeout.Token).GetAsyncEnumerator();
+        await updates.MoveNextAsync();
+        var prior=updates.Current.Value;
         using var accepted=await Post("import",new("path",move),new("destination",plan.Destination),new("confirm","true"),new("reviewDigest",plan.Digest));
+        check(await updates.MoveNextAsync()&&!updates.Current.Failed&&!Equals(prior,updates.Current.Value),
+            "Accepting a model import refreshes live viewers before the next scheduled read");
         while(runtime.StorageMoveBusy)await Task.Delay(10,timeout.Token);
         check(accepted.Headers.Location?.OriginalString=="/models"&&!File.Exists(move)&&File.ReadAllText(plan.Destination)=="GGUFtest",
             "Browser import confirmation preserves the reviewed destination through Control and Agent");
