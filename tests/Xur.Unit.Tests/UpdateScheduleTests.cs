@@ -16,10 +16,13 @@ static class UpdateScheduleTests
     public static async Task Run(Action<bool,string> check)
     {
         await Cache(check);
-        var progress=UpdateProgress.From(new(null,null,null,null,false,true,true,null,"private operation log"),
-            new("private server",new("current","1"),null,null,null,false,PublicKey:"private key"),null);
+        var application=JsonSerializer.Deserialize<ApplicationUpdateStatus>("""
+            {"server":"private server","current":{"id":"current","version":"1"},"busy":false,"publicKey":"private key",
+             "available":{"id":"next","version":"2","sequence":42,"sha256":"private checksum","bytes":12345}}
+            """,JsonSerializerOptions.Web)!;
+        var progress=UpdateProgress.From(new(null,null,null,null,false,true,true,null,"private operation log"),application,null);
         check(progress is {Current:"current",OsBusy:true} && !JsonSerializer.Serialize(progress).Contains("private"),
-            "Update progress excludes logs, keys and repository settings");
+            "Update progress excludes logs, keys, release metadata and repository settings");
         var calls=new List<(string Action,JsonObject? Request)>();
         var updater=new Xur.Agent.OsUpdates((action,request,_)=>{calls.Add((action,request));return Task.FromResult<JsonObject?>(null);},
             (_,_,_,_)=>throw new Exception("A settings request spawned a process"));
@@ -42,6 +45,7 @@ static class UpdateScheduleTests
         UpdateNotice notice=new(null);
         int fullReads=0;
         agent.MapGet("/updates/window",()=>notice);
+        agent.MapGet("/application-updates",()=>Results.Json(application));
         agent.MapGet("/updates",()=>{fullReads++;return Results.Problem();});
         agent.MapPost("/updates",IResult(OsUpdateAction value)=>{received=value;return fail?Results.Conflict(new{error="This window has ended"}):Results.Accepted();});
         var controlBuilder=WebApplication.CreateBuilder();controlBuilder.Logging.ClearProviders();controlBuilder.WebHost.ConfigureKestrel(k=>k.Listen(IPAddress.Loopback,0));
@@ -53,6 +57,9 @@ static class UpdateScheduleTests
         try
         {
             await agent.StartAsync();await control.StartAsync();using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){BaseAddress=new Uri(control.Urls.Single())};
+            var available=(await client.GetFromJsonAsync<JsonObject>("/api/application-updates"))!["available"]!;
+            check(available["sequence"]?.GetValue<long>()==42 && available["sha256"]?.GetValue<string>()=="private checksum" &&
+                available["bytes"]?.GetValue<long>()==12345,"Cached application status preserves signed release metadata for API clients");
             check((await client.GetAsync("/updates/notice")).StatusCode==HttpStatusCode.NoContent,"Unchanged empty notices need no HTML");
             notice=new(new("123",1800000000,1800000000,"45 <test>","Waiting"));
             var fragment=await client.GetStringAsync("/updates/notice");
