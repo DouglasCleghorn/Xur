@@ -11,6 +11,7 @@
 .model-name{gap:var(--icon-gap)}
 .model-icon{display:flex;align-items:center;justify-content:center;width:var(--icon-size);height:var(--icon-size);flex:none;border-radius:20%;overflow:hidden;color:var(--accent);background:var(--raised)}
 .model-icon svg{width:72%;height:72%}
+.model-icon img+svg{display:none}
 .model-icon img{width:100%;height:100%;object-fit:contain}
 .model-name small{display:block;margin-top:2px}
 .model-name strong{font-weight:550;font-size:15px;overflow-wrap:anywhere}

@@ -27,7 +27,7 @@ else
             <span id="model-count" role="status"></span>
             <form method="post" action="/models/scan"><AntiforgeryToken /><button class="secondary" disabled="@status.Scanning" aria-label="Search attached storage" title="Search attached storage">Scan storage</button></form>
         </div>
-        @if(status.Scanning) { <p role="status">Searching model folders…</p><script src="/page-poll.js" data-path="/api/page-state/models" data-version="@Canonical.Hash(status)" defer></script> }
+        @if(status.Scanning) { <p role="status">Searching model folders…</p><script src="/page-poll.js" data-path="/api/page-state/models" data-version="@PagePolling.Models(status)" defer></script> }
         <div class="model-columns" aria-hidden="true"><span>Model</span><span>Storage</span><span>Size</span></div>
         <div id="model-list" data-avatars-pending="@(status.AvatarsPending?"true":null)">
         @foreach(var model in status.Models.OrderByDescending(m=>m.Bytes))

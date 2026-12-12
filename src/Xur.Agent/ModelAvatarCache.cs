@@ -77,22 +77,22 @@ public sealed class ModelAvatarCache(string state,HttpClient? client=null)
         var staleBefore=DateTime.UtcNow.AddDays(-7);
         void Publish(Source source,string owner)
         {
-            if(File.Exists(ImagePath(owner)))foreach(var path in sources[source])results[path]=owner;
+            var available=File.Exists(ImagePath(owner));
+            foreach(var path in sources[source])
+            {
+                if(available)results[path]=owner;
+                else results.TryRemove(path,out _);
+            }
         }
 
         // Make all cached images available before waiting on any network request.
         foreach(var source in sources.Keys)
         {
             token.ThrowIfCancellationRequested();
-            var owner=source.Owner;
-            if(source.Repository!=null)
-            {
-                var cached=CachedBase(source);
-                if(cached==null||source.Revision==null&&File.GetLastWriteTimeUtc(BasePath(source))<staleBefore)missing.Add(source);
-                owner=cached??owner;
-            }
-            publishers[source]=owner;
-            Publish(source,owner);
+            var cached=source.Repository==null?source.Owner:CachedBase(source);
+            if(cached==null||source.Repository!=null&&source.Revision==null&&File.GetLastWriteTimeUtc(BasePath(source))<staleBefore)missing.Add(source);
+            publishers[source]=cached??source.Owner;
+            if(cached!=null)Publish(source,cached);
         }
 
         // Deduplicate GGUF blobs and model sets by repository and revision,
@@ -107,6 +107,8 @@ public sealed class ModelAvatarCache(string state,HttpClient? client=null)
                 using var metadata=JsonDocument.Parse(await Download(url,token));
                 var owner=BaseOwner(metadata.RootElement)??source.Owner;
                 publishers[source]=owner;
+                // Retire the previous publisher even if the new image never arrives.
+                Publish(source,owner);
                 Save(BasePath(source),Encoding.UTF8.GetBytes(owner));
             }
             catch(Exception e)when(Unavailable(e)){}

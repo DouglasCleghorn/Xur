@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Xur.Agent;
+using Xur.Control;
 using Xur.Domain;
 
 static class ModelAvatarTests
@@ -16,6 +17,7 @@ static class ModelAvatarTests
         public readonly TaskCompletionSource Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource Cancelled=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Offline,HasCredentials;
+        public string LatestBase="Qwen/original";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             Started.TrySetResult();
@@ -28,7 +30,8 @@ static class ModelAvatarTests
             HttpResponseMessage Json(object data)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(data))};
             HttpResponseMessage Image(byte[] data)=>new(HttpStatusCode.OK){Content=new ByteArrayContent(data)};
             if(url==Hub+"models/unsloth/quant/revision/"+Revision+"?expand=cardData")return Json(new{cardData=new{base_model=new[]{"Qwen/original"}}});
-            if(url==Hub+"models/unsloth/latest?expand=cardData")return Json(new{cardData=new{base_model="Qwen/original"}});
+            if(url==Hub+"models/unsloth/latest?expand=cardData")return Json(new{cardData=new{base_model=LatestBase}});
+            if(url==Hub+"models/unsloth/new/revision/"+Revision+"?expand=cardData")return Json(new{cardData=new{base_model="invalid/original"}});
             if(url==Hub+"models/unsloth/merge/revision/"+Revision+"?expand=cardData")return Json(new{cardData=new{base_model=new[]{"Qwen/one","other/two"}}});
             return url switch
             {
@@ -93,6 +96,9 @@ static class ModelAvatarTests
             check((await Wait(library,avatars:false)).AvatarsPending,"A new inventory supersedes the previous background avatar requests");
             source.Ready.SetResult();
             var status=await Wait(library);
+            var scanning=status with{Scanning=true};
+            var refreshing=scanning with{AvatarsPending=true,Models=status.Models.Select(m=>m with{AvatarPublisher=null}).ToArray()};
+            check(PagePolling.Models(refreshing)==PagePolling.Models(scanning)&&PagePolling.Models(scanning)!=PagePolling.Models(status),"Only scan completion triggers a page reload when avatars finish during a scan");
             string? Publisher(string path)=>status.Models.Single(m=>m.Path==path).AvatarPublisher;
             check(Publisher(blob)=="Qwen"&&Publisher(set)=="Qwen"&&Publisher(Snapshot("Qwen--model"))=="Qwen","Blob, set and Hub snapshot share the original developer avatar");
             check(Publisher(Snapshot("unsloth--cached")+"/model.gguf")=="deepseek-ai"&&source.Requests.All(r=>!r.Contains("unsloth/cached")),"Pinned catalog metadata supplies a string base_model without another request");
@@ -109,6 +115,12 @@ static class ModelAvatarTests
             foreach(var path in Directory.GetFiles(root+"/model-avatars"))File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-10));
             library.Start(false);status=await Wait(library);
             check(source.Requests.Contains(Hub+"organizations/Qwen/overview")&&Publisher(blob)=="Qwen"&&Publisher(latest)=="Qwen"&&cache.Read("Qwen")!=null,"Failed refresh preserves stale avatars and attribution");
+            var added=Snapshot("unsloth--new")+"/model.gguf";
+            Write(added);
+            source.Offline=false;source.LatestBase="invalid/original";
+            library.Start(false);status=await Wait(library);
+            check(cache.Read("unsloth")!=null&&Publisher(added)==null,"A new GGUF with a known developer but no usable image never inherits the cached Unsloth logo");
+            check(Publisher(latest)==null&&Publisher(blob)=="Qwen","A changed base publisher clears the old logo only for the affected model");
         }
         finally{source.Ready.TrySetResult();Directory.Delete(root,true);}
     }

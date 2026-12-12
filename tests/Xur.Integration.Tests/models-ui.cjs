@@ -6,6 +6,7 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage(),errors=[],requests=[],outside=[];
+  let refresh;
   page.on('pageerror',e=>errors.push(e.message));
   // Off-center artwork on a transparent square and a full-bleed image.
   const [padded,full]=await page.evaluate(()=>{
@@ -29,12 +30,20 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
     return route.fulfill({body:Buffer.from(data.split(',')[1],'base64'),contentType:'image/png'});
    }
    if(url.pathname==='/api/models/avatars/owner')return route.fulfill({contentType:'image/webp',body:'invalid image'});
-   if(url.pathname==='/api/models')return route.fulfill({json:{avatarsPending:false,models:[{path:'/var/lib/xur/models/fixture.gguf',avatarPublisher:'photo'}]}});
+   if(url.pathname==='/api/models'){
+    await refresh;
+    return route.fulfill({json:{avatarsPending:false,models:[
+     {path:'/var/lib/xur/models/fixture.gguf',avatarPublisher:'photo'},
+     {path:'/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B/snapshots/example',avatarPublisher:null}
+    ]}});
+   }
    const file=path.resolve('src/Xur.Control/wwwroot'+url.pathname);
    if(!fs.existsSync(file))return route.fulfill({status:404});
    return route.fulfill({path:file,contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':undefined});
   });
   for(const [width,height] of [[1440,1000],[931,850],[768,900],[390,844],[320,720]]){
+   let finishRefresh;
+   refresh=new Promise(resolve=>finishRefresh=resolve);
    await page.setViewportSize({width,height});await page.goto('http://models.test/models');
    const gguf=page.getByRole('button',{name:'Delete model GGUF fixture <safe>',exact:true});
    const hf=page.getByRole('button',{name:'Delete model owner/fixture',exact:true});
@@ -56,12 +65,15 @@ const fs=require('fs'),path=require('path'),assert=require('assert/strict');
     const size=page.locator('[data-model="Qwen/Qwen4-32B"] .model-bytes');
     assert(await title.evaluate(el=>el.getBoundingClientRect().right)<(await size.boundingBox()).x,'Long model names wrap before the size column');
    }
-   assert.equal(await page.locator('[data-model="Qwen/Qwen4-32B"] .model-name svg').count(),0);
+   assert(await tile.locator('svg').isHidden());
    assert(await page.locator('[data-model="owner/fixture"] .model-name svg').isVisible());
    assert(await page.locator('[data-model="External fixture"] .model-name svg').isVisible());
    const late=page.locator('[data-model^="GGUF fixture"] .model-icon');
    const before=await late.boundingBox();
+   finishRefresh();
    await late.locator('img').waitFor({timeout:4000});
+   assert(await tile.locator('svg').isVisible()&&await avatar.count()===0,'A cleared publisher restores the cube');
+   assert.equal(await tile.evaluate(el=>el.style.backgroundColor),'');
    assert.deepEqual(await late.locator('img').boundingBox(),before,'Full-bleed images fill the reserved space without moving the layout');
    assert(await external.isDisabled());
    await page.locator('#model-filter').fill('owner/fixture');

@@ -35,8 +35,11 @@
  }
  // Keep the built-in icon until the locally cached image has loaded.
  function showAvatar(tile,publisher){
-  if(!publisher||tile.dataset.requested===publisher)return;
-  tile.dataset.requested=publisher;
+  if(tile.dataset.requested===(publisher??''))return;
+  tile.dataset.requested=publisher??'';
+  tile.querySelector('img')?.remove();
+  tile.style.backgroundColor='';
+  if(!publisher)return;
   const image=new Image();
   image.alt=image.title='Hugging Face · '+publisher;
   image.onload=()=>{
@@ -48,7 +51,7 @@
    const layout=layouts.get(publisher);
    tile.style.backgroundColor=layout?.background??'white';
    image.style.transform=layout?.transform??'none';
-   tile.replaceChildren(image);
+   tile.prepend(image);
   };
   image.src='/api/models/avatars/'+encodeURIComponent(publisher);
  }

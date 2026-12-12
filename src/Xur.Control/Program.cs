@@ -247,7 +247,7 @@ async Task StartHost()
     app.MapStaticAssets().WithMetadata(new PublicStaticAsset());
     app.UseAntiforgery();
     app.MapGet("/api/page-state/tailscale",async()=>{await appliance.RefreshTailscale();return new {version=PagePolling.Tailscale(appliance)};});
-    app.MapGet("/api/page-state/models",async()=>new{version=Canonical.Hash(await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"))});
+    app.MapGet("/api/page-state/models",async()=>new{version=PagePolling.Models(await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"))});
     app.MapApiKeys(apiKeys);
     app.MapPost("/settings/huggingface",async Task<IResult>(HttpContext context)=> {
         var form=await context.Request.ReadFormAsync();
