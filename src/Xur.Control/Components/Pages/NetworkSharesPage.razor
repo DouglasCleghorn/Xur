@@ -175,7 +175,7 @@ else
         try{status=await Device.Agent.GetFromJsonAsync<NetworkSharesStatus>("/storage/network");}catch{return;}
         if(status==null || (status.Hosted.Length==0 && !status.Connections.Any(c=>c.Mounted)))return;
         // Keep the share controls usable even when a filesystem stops responding.
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var timeout=new CancellationTokenSource(StorageUsagePage.MountTimeout);
         try{mounts=await Device.Agent.GetFromJsonAsync<StorageMount[]>("/storage/mounts",timeout.Token)??[];}
         catch(Exception e) when(e is HttpRequestException or IOException or OperationCanceledException or JsonException){}
     }

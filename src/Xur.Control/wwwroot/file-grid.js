@@ -23,10 +23,11 @@
   const colors=new Map();
   let managed=new Map(),canMove=false;
   const source=m=>m.source.split('[')[0];
+  // Managed CIFS mount paths end in the saved share ID. Match StorageDrive.ShareColorStyle.
+  const shareSuffix=m=>m?.type==='cifs'&&m.path.match(/^\/var\/mnt\/xur-smb\/smb-[a-f0-9]{24}([a-f0-9]{8})$/)?.[1];
   function driveColor(m){
-   // Managed CIFS mount paths end in the saved share ID. Match StorageDrive.ShareColorStyle.
-   const share=m?.type==='cifs'&&m.path.match(/^\/var\/mnt\/xur-smb\/smb-[a-f0-9]{24}([a-f0-9]{8})$/);
-   if(share)return 'var(--drive-'+(parseInt(share[1],16)%12)+')';
+   const share=shareSuffix(m);
+   if(share)return 'var(--drive-'+(parseInt(share,16)%12)+')';
    return m&&colors.has(source(m))?'var(--drive-'+(colors.get(source(m))%12)+')':'var(--accent)';
   }
   const freeSpace=mount=>mount?.usageAvailable===false?null:mount?.available;
@@ -259,7 +260,7 @@
    if(selected){const b=button('',()=>copy(absolute(path)).then(()=>status.textContent='Directory path copied.').catch(e=>status.textContent=e.message),'quiet copy-path');b.prepend(icon('copy'));b.title='Copy '+absolute(path);b.setAttribute('aria-label','Copy directory path');nav.append(b);}
   }
   function mountRow(m){
-   if(!colors.has(source(m)))colors.set(source(m),colors.size);
+   if(!shareSuffix(m)&&!colors.has(source(m)))colors.set(source(m),colors.size);
    const shared=roots.filter(r=>r.id!==m.id&&(m.uuid?r.uuid===m.uuid:source(r)===source(m))).map(r=>r.path);
    const details=m.source+' · '+size(m.bytes)+' capacity · '+freeLabel(m)+
     (shared.length?' · Shares filesystem with '+shared.join(', '):'')+(m.readOnly?' · Read only':'');

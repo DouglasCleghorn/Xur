@@ -132,9 +132,9 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
                 :"The move was interrupted. Originals and any partial copies were retained. Check the selected locations before retrying."};
         }
     }
-    public async Task<DataStorageStatus> Status()
+    public async Task<DataStorageStatus> Status(CancellationToken cancellation=default)
     {
-        var config=Config();var mounts=await StorageMounts.Read(run);var network=await NetworkShares.Status();var rows=new List<DataStorageGroup>();
+        var config=Config();var mounts=await StorageMounts.Read(execute,cancellation);var network=await NetworkShares.Status();var rows=new List<DataStorageGroup>();
         var shares=StorageShare.Build(network,mounts);
         foreach(var group in groups)
         {

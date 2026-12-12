@@ -314,7 +314,7 @@
 .share-space meter::-webkit-meter-bar{height:100%}
 .share-remaining{display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
 .share-space.drive-low .drive-free{color:var(--amber)}
-.overview-shares{border-top:1px solid var(--rule);padding-top:18px;margin-top:18px}
+.drive-scale:not([hidden])~.overview-shares{border-top:1px solid var(--rule);padding-top:18px;margin-top:18px}
 .overview-shares .section-heading{margin-bottom:6px;font-size:14px}
 .overview-share{display:grid;grid-template-columns:minmax(160px,19%) minmax(0,1fr);gap:var(--gap);align-items:center;font-size:14px;padding:11px 0}
 .overview-share .storage-device a{color:var(--text);font-weight:500}

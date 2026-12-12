@@ -9,7 +9,8 @@ const fs=require('fs'),assert=require('assert/strict');
   page.setDefaultTimeout(7500);
   page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied=text}}));
-  const html=fs.readFileSync((process.env.XUR_RENDER_OUTPUT||'.build/evidence/network-shares-render')+'/network-shares.html','utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')+'<script src="/network-shares.js"></script>';
+  const fixture=name=>fs.readFileSync((process.env.XUR_RENDER_OUTPUT||'.build/evidence/network-shares-render')+'/'+name+'.html','utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')+'<script src="/network-shares.js"></script>';
+  let html=fixture('network-shares');
   await page.route('https://smb.test/**',route=>{
    const request=route.request(),path=new URL(request.url()).pathname;
    if(request.method()==='POST'){requests.push({path,headers:request.headers(),body:request.postDataJSON()});return route.fulfill({contentType:'application/json',body:'{}'});}
@@ -74,6 +75,14 @@ const fs=require('fs'),assert=require('assert/strict');
   assert.equal(saved.body.password,'synthetic-password');assert.equal(saved.body.uid,1000);assert.equal(saved.body.readOnly,true);assert.equal(saved.body.encrypt,true);
   assert(saved.headers.requestverificationtoken,'Mutations include CSRF token');
   assert(!page.url().includes('synthetic-password'));
+  html=fixture('network-shares-unavailable');
+  await page.goto('https://smb.test/storage/network');
+  assert.equal(await models.locator('.share-space').innerText(),'Usage unavailable');
+  assert.equal(await models.locator('meter').count(),0);
+  assert(await models.getByRole('button',{name:'Disconnect',exact:true}).isEnabled());
+  assert.equal(await datasets.locator('.share-space').innerText(),'Connect to see usage');
+  await page.locator('[data-share-tab=hosted]').click();
+  assert.equal(await page.locator('.hosted-grid .share-space').innerText(),'Usage unavailable');
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({suite:'NetworkSharesUi',result:'Passed',desktopAndMobile:true,csrf:true,passwordPostOnly:true,testFeedback:true,allowedSystems:true}));
  }finally{await browser.close();}

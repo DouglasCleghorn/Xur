@@ -4,6 +4,7 @@
  if(overview){
   const list=overview.querySelector('.drive-list'),strip=overview.querySelector('.capacity-strip');
   const rows=[...overview.querySelectorAll('.drive-rail')];
+  const scale=overview.querySelector('.drive-scale');
   const shares=overview.querySelector('.overview-shares'),shareList=shares?.querySelector('.overview-share-list');
   const shareRows=[...overview.querySelectorAll('.overview-share')];
   const views=[...overview.querySelectorAll('[data-view]')];
@@ -17,6 +18,7 @@
    sort.parentElement.hidden=folders;
    const entries=[...rows,...shareRows];
    for(const row of entries)row.hidden=mode==='low'&&!row.classList.contains('drive-low');
+   if(scale)scale.hidden=!rows.some(r=>!r.hidden);
    if(shares)shares.hidden=!shareRows.some(r=>!r.hidden);
    document.getElementById('no-low-drives').hidden=mode!=='low'||entries.length===0||entries.some(r=>!r.hidden);
   }

@@ -35,7 +35,7 @@ else
         @if(usage.Error!=null) { <p class="notice error" role="alert">@usage.Error</p> }
         @if(usage.TelemetryError!=null) { <p class="notice error" role="alert">@usage.TelemetryError</p> }
         <div data-storage-panel="overview" hidden="@(Active!="overview")">
-            <StorageOverview Usage="usage" Drives="drives" Shares="@(locations?.ShareUsage??[])" State="profiles" CanMove="@(locations?.Drives.Length>0)" />
+            <StorageOverview Usage="usage" Drives="drives" Shares="shares" State="profiles" CanMove="@(locations?.Drives.Length>0)" />
         </div>
         @if(locations==null)
         {
@@ -56,6 +56,8 @@ else
     [SupplyParameterFromQuery] public string? View {get;set;}
     string Active=>TrimStarted||TrimError?"trim":View is "move" or "disks" or "trim" or "defaults"?View:"overview";
     TrimStatus? trim;StorageUsageSnapshot? usage;ProfileState? profiles;DataStorageStatus? locations;
+    StorageShare[] shares=[];
+    internal static readonly TimeSpan MountTimeout=TimeSpan.FromSeconds(3);
     public static string Size(decimal bytes)
     {
         string[] units=["B","KiB","MiB","GiB","TiB","PiB","EiB","ZiB","YiB"];var unit=0;
@@ -65,10 +67,23 @@ else
     protected override async Task OnInitializedAsync()
     {
         if(Device.Installer)return;
+        using var mounts=new CancellationTokenSource(MountTimeout);
         async Task Usage(){try{usage=await Device.Agent.GetFromJsonAsync<StorageUsageSnapshot>("/storage-usage");}catch{}}
         async Task ProfilesRead(){try{profiles=await Profiles.State();}catch{}}
-        async Task TrimRead(){try{trim=await Device.Agent.GetFromJsonAsync<TrimStatus>("/storage/trim");}catch{}}
-        async Task Locations(){try{locations=await Device.Agent.GetFromJsonAsync<DataStorageStatus>("/storage/locations");}catch{}}
+        async Task TrimRead(){try{trim=await Device.Agent.GetFromJsonAsync<TrimStatus>("/storage/trim",mounts.Token);}catch{}}
+        async Task Locations()
+        {
+            try{locations=await Device.Agent.GetFromJsonAsync<DataStorageStatus>("/storage/locations",mounts.Token);}catch{}
+            if(locations?.ShareUsage is {} readings){shares=readings;return;}
+            // A failed space probe must not hide saved shares or invent move destinations.
+            using var timeout=new CancellationTokenSource(MountTimeout);
+            try
+            {
+                if(await Device.Agent.GetFromJsonAsync<NetworkSharesStatus>("/storage/network",timeout.Token) is {} status)
+                    shares=StorageShare.Build(status,[]);
+            }
+            catch(Exception e) when(e is HttpRequestException or IOException or OperationCanceledException or JsonException){}
+        }
         await Task.WhenAll(Usage(),ProfilesRead(),TrimRead(),Locations());
     }
 }

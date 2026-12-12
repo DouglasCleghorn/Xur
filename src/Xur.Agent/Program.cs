@@ -337,9 +337,9 @@ app.MapPost("/storage/estimate",async Task<IResult>(DataStorageRequest request)=
     try{return Results.Json(await dataStorage.Estimate(request));}
     catch(Exception e)when(e is InvalidOperationException or IOException or UnauthorizedAccessException){return Results.Conflict(new{error=e.Message});}
 });
-app.MapGet("/storage/locations",async Task<IResult>()=>{
+app.MapGet("/storage/locations",async Task<IResult>(CancellationToken cancellation)=>{
     if(installer)return Results.Conflict();
-    try{return Results.Json((await dataStorage.Status()) with{Busy=workloads.StorageMoveBusy,PersistedBusy=workloads.PersistedBusy});}
+    try{return Results.Json((await dataStorage.Status(cancellation)) with{Busy=workloads.StorageMoveBusy,PersistedBusy=workloads.PersistedBusy});}
     catch(Exception e)when(e is InvalidOperationException or IOException){return Results.Conflict(new{error=e.Message});}
 });
 app.MapPost("/storage/locations",async Task<IResult>(DataStorageRequest request)=>{
@@ -551,7 +551,7 @@ app.MapGet("/gpu-telemetry/sample",async()=>installer?Results.Conflict():Results
 app.MapGet("/gpu-telemetry",async(int? minutes,CancellationToken ct)=>installer?Results.Conflict():Results.Json(await gpuMonitor.Read(minutes??15,ct)));
 new StorageExplorer().Map(app,installer);
 var storageTrim=new StorageTrim(stateDir);
-app.MapGet("/storage/trim",async Task<IResult>()=>{if(installer)return Results.Conflict();try{return Results.Json(await storageTrim.Read());}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
+app.MapGet("/storage/trim",async Task<IResult>(CancellationToken cancellation)=>{if(installer)return Results.Conflict();try{return Results.Json(await storageTrim.Read(cancellation));}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
 app.MapPost("/storage/trim",async Task<IResult>(TrimRequest request)=>{if(installer)return Results.Conflict();try{return Results.Json(await storageTrim.Start(request.Id),statusCode:202);}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
 
 if(!installer)_=Task.Run(()=>storageUsage.Run(app.Lifetime.ApplicationStopping));

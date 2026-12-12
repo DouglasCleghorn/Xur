@@ -10,14 +10,15 @@ static class NetworkSharesTests
         Directory.CreateDirectory(root);
         var calls=new List<(string Exe,string[] Args)>();bool mounted=false,offline=false,wrongSource=false,wrongUuid=false;
         SmbConnection? connection=null;
+        static ProcessResult WithWarning(string json)=>new(0,json+"\nprobe warning"){StandardOutput=json,StandardError="probe warning"};
         Task<ProcessResult> Run(string exe,string[] args,int timeout)
         {
             calls.Add((exe,args));
             if(exe=="systemd-escape")return Task.FromResult(new ProcessResult(0,"var-mnt-xur\\x2dsmb-test.mount\n"));
             if(exe=="systemctl"&&args[0]=="start"&&args[1].EndsWith(".mount"))mounted=true;
             if(exe=="systemctl"&&args[0]=="stop")mounted=false;
-            if(exe=="lsblk")return Task.FromResult(new ProcessResult(0,"""{"blockdevices":[]}"""));
-            if(exe=="findmnt"&&args.Contains("--df"))return Task.FromResult(new ProcessResult(0,JsonSerializer.Serialize(new{filesystems=new[]{
+            if(exe=="lsblk")return Task.FromResult(WithWarning("""{"blockdevices":[]}"""));
+            if(exe=="findmnt"&&args.Contains("--df"))return Task.FromResult(WithWarning(JsonSerializer.Serialize(new{filesystems=new[]{
                 new{source="//nas.home/data",target=root+"/mounts/"+connection!.Id,fstype="cifs",size=1000,used=420,avail=580}}})));
             if(exe=="findmnt"&&args.Contains("--target"))return Task.FromResult(new ProcessResult(0,JsonSerializer.Serialize(new{filesystems=new[]{new{fstype="ext4",uuid=wrongUuid?"wrong-uuid":"fixture-uuid"}}})));
             if(exe=="findmnt")return Task.FromResult(new ProcessResult(mounted?0:1,mounted?JsonSerializer.Serialize(new{filesystems=new[]{new{source=wrongSource?"//other/wrong":"//nas.home/data",fstype="cifs",options="rw,vers=3,mfsymlinks"}}}):""));
@@ -84,7 +85,18 @@ static class NetworkSharesTests
         var connected=reread.Connections.Single();
         var overview=await new DataStorage(root,Run,networkShares:shares).Status();
         check(overview.ShareUsage?.Single() is {Kind:StorageShareKind.Mounted,Space:{Bytes:1000,Used:420,Available:580}} && overview.Drives.Length==0,
-            "Storage locations report mounted shares separately from local drive destinations");
+            "Storage locations report mounted shares separately from drive destinations even when findmnt and lsblk write warnings");
+        await Reject(()=>StorageMounts.Read((exe,_,_)=>Task.FromResult(new ProcessResult(0,exe=="findmnt"?"invalid":"""{"blockdevices":[]}"""))),
+            "Malformed mount data reports a storage read failure");
+        using(var stop=new CancellationTokenSource())
+        {
+            var stalled=new TaskCompletionSource<ProcessResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending=StorageMounts.Read((_,_,_)=>stalled.Task,stop.Token);
+            stop.Cancel();
+            try{await pending.WaitAsync(TimeSpan.FromSeconds(1));throw new Exception("Ignored mount cancellation");}
+            catch(OperationCanceledException){check(pending.IsCanceled,"Cancelling a mount request stops waiting for the probe");}
+            finally{stalled.TrySetCanceled();}
+        }
         var remote=new StorageMount("remote",connected.Path,"//nas.home/data","cifs",1000,420,580,false,false,false);
         var disk=new StorageMount("local","/","/dev/sda1","ext4",500,250,230,true,true,false,"disk-uuid");
         StorageMount[] mounts=[disk,remote];
@@ -97,12 +109,17 @@ static class NetworkSharesTests
             && StorageShare.For(connected,[]).Space==null,"Missing or unusable readings show unavailable capacity");
         var partial=StorageMounts.Parse("""{"filesystems":[{"source":"//nas.home/data","target":"/remote","fstype":"cifs","size":1000,"used":500,"avail":null}]}""","""{"blockdevices":[]}""");
         check(partial.Length==1 && StorageShare.For(connected with{Path="/remote"},partial).Space==null,"A missing free-space reading keeps the mount visible without reporting it as full");
+        var missingUsed=StorageMounts.Parse("""{"filesystems":[{"source":"//nas.home/data","target":"/remote","fstype":"cifs","size":1000,"avail":500}]}""","""{"blockdevices":[]}""");
+        check(missingUsed.Length==1 && StorageShare.For(connected with{Path="/remote"},missingUsed).Space==null,"Missing used space is not reported as an empty share");
         check(StorageShare.For(connected,[remote with{Used=0,Available=1000}]).Space?.UsedPercent==0 &&
             StorageShare.For(connected,[remote with{Used=1000,Available=0}]).Space is {Low:true,UsedPercent:100},"Empty and full shares keep their actual readings");
         var folder=new SmbHostedShare("hosted","data","/srv/data","reader",1000,1000,true,disk.Uuid!);
         var subvolume=StorageMounts.Parse("""{"filesystems":[{"source":"/dev/sda1[/@srv]","target":"/srv","fstype":"btrfs","size":500,"used":250,"avail":230,"maj:min":"0:42"}]}""",
             """{"blockdevices":[{"path":"/dev/sda1","uuid":"disk-uuid","maj:min":"8:1"}]}""");
         check(StorageShare.For(folder,subvolume).Space==new ShareCapacity(500,250,230),"A hosted Btrfs subvolume can have a different device number from its block device");
+        var mapped=StorageMounts.Parse("""{"filesystems":[{"source":"/dev/dm-0[/@srv]","target":"/srv","fstype":"btrfs","uuid":"disk-uuid","size":500,"used":250,"avail":230,"maj:min":"0:42"}]}""",
+            """{"blockdevices":[{"path":"/dev/mapper/root","uuid":"disk-uuid","maj:min":"253:0"}]}""");
+        check(StorageShare.For(folder,mapped).Space==new ShareCapacity(500,250,230),"Hosted Btrfs folders use the mount UUID even when device paths are aliases");
         check(StorageShare.For(folder,[disk,disk with{Path="/srv/dat",Uuid="other"}]).Space==new ShareCapacity(500,250,230),"Hosted space follows directory boundaries and reports free bytes separately from reserved space");
         check(StorageShare.For(folder,[disk,disk with{Path="/srv",Uuid="other"}]).Space==null && StorageShare.For(folder with{FilesystemUuid="missing"},mounts).Space==null,
             "A replaced or missing hosted filesystem never borrows another disk's usage");

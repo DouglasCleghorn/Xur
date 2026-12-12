@@ -85,7 +85,7 @@ public sealed class StorageUsage(VictoriaMetrics? metrics=null,Func<Task<(Storag
     {
         var result=await Processes.Run("findmnt",["--json","--df","--bytes","--output","SOURCE,TARGET,FSTYPE,SIZE,USED,AVAIL"],20);
         if(result.ExitCode!=0)throw new IOException();
-        var filesystems=Filesystems(result.Output);
+        var filesystems=Filesystems(result.StandardOutput);
         var nodes=await Storage.Nodes();
         var disks=nodes.Where(n=>S(n,"type")=="disk" && !S(n,"path").StartsWith("/dev/zram")).Select(n=>new StorageDiskUsage(S(n,"path"),S(n,"model"),N(n,"size"),Storage.Flatten(n).Where(c=>c.GetProperty("mountpoints").EnumerateArray().Any(m=>m.ValueKind==JsonValueKind.String)).Select(c=>S(c,"path")).Distinct().ToArray(),Storage.Flatten(n).SelectMany(c=>c.GetProperty("mountpoints").EnumerateArray().Where(m=>m.ValueKind==JsonValueKind.String).Select(m=>m.GetString()!)).Distinct().ToArray())).ToArray();
         for(var i=0;i<disks.Length;i++)
