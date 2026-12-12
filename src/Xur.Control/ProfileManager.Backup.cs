@@ -8,7 +8,7 @@ public sealed partial class ProfileManager
         await gate.WaitAsync();
         try
         {
-            if(worker is {IsCompleted:false})throw new InvalidOperationException("Wait for the profile change to finish before taking a backup.");
+            if(UpdateBusy)throw new InvalidOperationException("Wait for the profile or storage change to finish before taking a backup.");
             store.Backup(destination);
             return new(store.List<Profile>("profile"),store.List<StationDefinition>("station"));
         }

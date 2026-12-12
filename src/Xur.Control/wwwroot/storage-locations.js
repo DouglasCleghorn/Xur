@@ -5,7 +5,7 @@
  const sleep=()=>new Promise(resolve=>setTimeout(resolve,2000));
  const profileSave=document.querySelector('#profile-form .action-bar button');
  const disable=value=>{panel.dataset.moving=String(value);forms.forEach(form=>form.querySelectorAll('select,button').forEach(input=>input.disabled=value));if(profileSave)profileSave.disabled=value;};
- function finish(storage){
+ function finish(storage,message){
   if(!profileSave){location.reload();return;}
   // Refresh only the library controls so a move preserves unsaved workload edits.
   const group=storage.groups?.find(g=>g.id==='models');
@@ -15,53 +15,59 @@
     const path=group.paths[i],url=new URL(link.href);url.searchParams.set('location',path);link.href=url;link.querySelector('code').textContent=path;
    });
   }
-  status.textContent=group?.error||storage.job?.message||'Download location updated.';
+  status.textContent=group?.error||message||storage.job?.message||'Download location updated.';
   disable(false);
  }
  async function api(path,body){
   const response=await (window.xurFetch??window.fetch)('/api/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json',RequestVerificationToken:token},body:JSON.stringify(body)});
   const value=await response.json().catch(()=>({}));if(!response.ok)throw Error(value.error||'Storage request failed. Refresh to check its status.');return value;
  }
- async function profileFinished(){
-  for(;;){const op=await api('profiles/progress');if(!op||op.stage==='Complete')return;if(['Failed','Cancelled'].includes(op.stage))throw Error(op.error||'Profile change did not complete. Open Profiles to inspect it.');await sleep();}
- }
- async function moved(previousId){
-  for(;;){const value=await api('storage/locations');status.textContent=value.job?.message||'Preparing storage move…';
-   if(!value.busy){if(!value.job||value.job.id===previousId)throw Error('The move did not record a result. Check Diagnostics before retrying.');if(value.job.stage!=='Complete')throw Error(value.job.message);return value;}
+ async function follow(id){
+  for(;;){
+   const move=await api('storage/moves');
+   if(!move||move.id!==id)throw Error('Storage status changed. Check Storage manager and Profiles.');
+   status.textContent=move.message;
+   if(!move.busy){
+    if(move.stage!=='Complete')throw Error(move.message);
+    finish(await api('storage/locations'),move.message);
+    return;
+   }
    await sleep();
   }
  }
- forms.forEach(form=>form.addEventListener('submit',async event=>{
-  event.preventDefault();disable(true);
-  let storage;
-  try{
-   storage=await api('storage/locations');if(storage.busy)throw Error('A storage move is already running. Refresh to check its status.');
-   const selection=form.dataset.group==='default'?storage.defaultSelection:storage.groups?.find(group=>group.id===form.dataset.group)?.selection;
-   if(selection===form.elements.destination.value){status.textContent='This storage location is already selected.';disable(false);return;}
-   const service=await api('t3-code/status');
-   if(service.enabled||service.state==='Running')throw Error('Disable T3 Code before moving storage.');
-   const current=await api('profiles'),reload=current.active?.id;
-   if(current.active||current.runtime?.instances?.length){
-    status.textContent='Unloading the profile before moving storage…';
-    const plan=await api('profiles/unload/preview',{});await api('profiles/apply',{id:plan.id,digest:plan.digest});await profileFinished();
-   }
-   status.textContent='Preparing storage move…';
-   await api('storage/locations',{group:form.dataset.group,destination:form.elements.destination.value});
-   storage=await moved(storage.job?.id);
-   if(reload){status.textContent='Storage verified. Reloading the previous profile…';await api('profiles/'+encodeURIComponent(reload)+'/load',{});await profileFinished();}
-   finish(storage);
-  }catch(error){
-   if(profileSave){
-    const latest=await api('storage/locations').catch(()=>storage);
-    if(latest)finish(latest);
-   }
-   status.textContent=error.message+' Original files were retained. Check Storage and Profiles before retrying.';disable(false);
+ async function failed(error){
+  if(profileSave){
+   const latest=await api('storage/locations').catch(()=>null);
+   if(latest)finish(latest);
   }
- }));
- // A copy continues on the appliance when the browser closes. A reopened page
- // reports it without assuming permission to reload a different profile.
- if(forms.some(form=>form.querySelector('button').disabled)){
+  status.textContent=error.message+' Original files were retained. Check Storage manager and Profiles before retrying.';
+  disable(false);
+ }
+ forms.forEach(form=>form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(panel.dataset.moving==='true')return;
   disable(true);
-  (async()=>{try{for(;;){const value=await api('storage/locations');status.textContent=value.job?.message||'Preparing storage move…';if(!value.busy){finish(value);return;}await sleep();}}catch(error){status.textContent=error.message;disable(false);}})();
+  status.textContent='Checking storage and profiles…';
+  try{
+   const request={group:form.dataset.group,destination:form.elements.destination.value};
+   const plan=await api('storage/moves/preview',request);
+   const move=await api('storage/moves',{request:plan.request,digest:plan.digest});
+   await follow(move.id);
+  }catch(error){await failed(error);}
+ }));
+ if(panel.dataset.operation){
+  disable(true);
+  follow(panel.dataset.operation).catch(failed);
+ }else if(forms.some(form=>form.querySelector('button').disabled)){
+  disable(true);
+  // A move started by another client can outlive the control service.
+  (async()=>{
+   for(;;){
+    const storage=await api('storage/locations');
+    status.textContent=storage.job?.message||'Preparing storage…';
+    if(!storage.busy){finish(storage);return;}
+    await sleep();
+   }
+  })().catch(failed);
  }
 })();

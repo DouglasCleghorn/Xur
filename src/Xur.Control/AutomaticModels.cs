@@ -23,7 +23,7 @@ public sealed partial class ProfileManager
     {
         await gate.WaitAsync();try
         {
-            if(worker is {IsCompleted:false} || store.Get<Journal>("journal","current") is {Stage:not ("Complete" or "Cancelled")})return;
+            if(UpdateBusy || store.Get<Journal>("journal","current") is {Stage:not ("Complete" or "Cancelled")})return;
             var profile=store.Get<Profile>("active","current");if(profile==null)return;
             var models=profile.Workloads.Where(w=>w.Recipe.Kind=="Model"||UnslothWorkload.Is(w.Recipe)).ToArray();if(models.Length==0)return;
             var observed=await runtime.Observe();var now=time??DateTimeOffset.UtcNow;

@@ -14,6 +14,15 @@ public sealed class StorageUsage(VictoriaMetrics? metrics=null,Func<Task<(Storag
     StorageUsageSnapshot snapshot=new(null,false,[],[],[]);
     Task? worker;
     public StorageUsageSnapshot Current {get{lock(gate)return snapshot;}}
+    public void Invalidate()
+    {
+        lock(gate)
+        {
+            // A scan already walking the old locations cannot refresh this move.
+            if(worker is {IsCompleted:false})_ = worker.ContinueWith(_=>Status(true),TaskScheduler.Default);
+            else Status(true);
+        }
+    }
     public StorageUsageSnapshot Status(bool refresh=false)
     {
         lock(gate)
@@ -95,17 +104,27 @@ public sealed class StorageUsage(VictoriaMetrics? metrics=null,Func<Task<(Storag
             var categories=new List<StorageCategory>();
             var caches=ModelCaches("/var/lib/containers/storage/volumes");
             string[] localModels=storage?.StorageConnections().Length>0?[]:[storage?.PathFor("models","models")??"/var/lib/xur/models",storage?.PathFor("models","model-sets")??"/var/lib/xur/model-sets"];
-            categories.Add(await Measure("Models",[..localModels,..caches]));
-            if(storage?.Selected("unsloth")==true)categories.Add(await Measure("Unsloth data",[storage.PathFor("unsloth","workspace"),storage.PathFor("unsloth","studio")]));
+            StorageInventory? inventory=null;
+            if(storage!=null)
+            {
+                try{inventory=await storage.Inventory();}
+                catch(Exception e)when(e is IOException or InvalidOperationException or UnauthorizedAccessException){inventory=new([],["Could not list movable data. Refresh usage to retry."]);}
+            }
+            var items=storage?.Config().Items??[];
+            var models=items.Where(p=>!p.Key.StartsWith("workspace/")).Select(p=>p.Value.Path).ToArray();
+            var workspace=items.Where(p=>p.Key.StartsWith("workspace/")).Select(p=>p.Value.Path).ToList();
+            categories.Add(await Measure("Models",[..localModels,..caches,..models]));
+            if(storage?.Selected("unsloth")==true)workspace.AddRange([storage.PathFor("unsloth","workspace"),storage.PathFor("unsloth","studio")]);
+            if(workspace.Count>0)categories.Add(await Measure("Unsloth data",workspace.ToArray()));
             categories.Add(await Measure("Workstation streaming",["/var/lib/xur-streaming","/var/lib/xur-streaming-runtime"]));
             categories.Add(await Measure("Containers & engines",["/var/lib/containers/storage"],caches));
             categories.Add(await Measure("User files",["/var/home"]));
             categories.Add(await Measure("Xur application versions",["/var/lib/xur/app"]));
             categories.Add(await Measure("System logs",["/var/log"]));
             var other=Directory.Exists("/var/lib/xur")?Directory.GetFileSystemEntries("/var/lib/xur").Where(p=>Path.GetFileName(p) is not ("models" or "model-sets" or "app")).ToArray():[];
-            categories.Add(await Measure("Xur settings & state",other));
+            categories.Add(await Measure("Xur settings & state",other,[..localModels,..models,..workspace]));
             var volumes=await ContainerLibrary.Volumes();
-            lock(gate)snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,Scanning=false,Categories=categories.ToArray(),Volumes=volumes};
+            lock(gate)snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,Scanning=false,Categories=categories.ToArray(),Volumes=volumes,Inventory=inventory};
         }
         catch {lock(gate)snapshot=snapshot with {CapturedAt=DateTimeOffset.UtcNow,Scanning=false,Error="Storage usage could not be read. Refresh to retry."};}
     }

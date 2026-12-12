@@ -482,7 +482,11 @@ async Task StartHost()
         return data;
     });
     if(!appliance.Installer)switcher.Start(ProfileSwitcherTransport.SocketPath(appliance.RunDirectory),app.Lifetime.ApplicationStopping);
-    if(!appliance.Installer && !File.Exists(ApplicationMaintenance.Marker))await profileManager.Resume(automatic:true);
+    if(!appliance.Installer && !File.Exists(ApplicationMaintenance.Marker))
+    {
+        if(profileManager.Transfer is {Busy:true})_=profileManager.RecoverStorage(appliance.Agent,app.Lifetime.ApplicationStopping);
+        else await profileManager.Resume(automatic:true);
+    }
     if(!appliance.Installer)_=Task.Run(()=>profileManager.WatchModels(app.Lifetime.ApplicationStopping));
     File.SetUnixFileMode(socket,UnixFileMode.UserRead|UnixFileMode.UserWrite);
     if(!appliance.Installer){File.SetUnixFileMode(serveSocket,UnixFileMode.UserRead|UnixFileMode.UserWrite);File.SetUnixFileMode(unslothSocket,UnixFileMode.UserRead|UnixFileMode.UserWrite);}

@@ -212,7 +212,7 @@ profile references are retired while their original revisions remain available.
 Migration adopts the existing runtime identity and volume; it does not create a
 second server. If several independent T3 volumes exist and none is active, Xur
 reports the ambiguity instead of choosing one or creating empty storage.
-Volumes are visible on **Storage**. Back up project and credential data separately
+Volumes appear in **Storage manager → Overview → Categories**. Back up project and credential data separately
 from Xur's configuration export.
 
 ### Server drives and model files

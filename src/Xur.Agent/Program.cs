@@ -268,12 +268,14 @@ app.MapPost("/approve", async (Approval approval) => {
 });
 app.MapGet("/display-consoles",()=>Results.Json(new{error=displayConsoles.Error}));
 var dataStorage=new DataStorage(stateDir);
+if(!installer)await dataStorage.RestoreLocalMounts();
 var recipeCatalog=new RecipeCatalog(Environment.GetEnvironmentVariable("XUR_CATALOG") ?? "/usr/share/xur/catalog",Path.Combine(stateDir,"catalog-selected"));
 var workloads=new WorkloadRuntime(Path.Combine(stateDir,"workloads"),recipeCatalog,displayConsoles,dataStorage){IndependentT3=true};
 if(!installer)workloads.NetworkShares.CleanInterruptedPassword();
 app.MapNetworkShares(workloads,installer);
 var persisted=new PersistedCompute(stateDir,new PersistedRuntime(workloads),workloads.StartPersisted);
 workloads.PersistedOwner=persisted.Owns;
+workloads.PersistedEnabled=()=>persisted.Services().Any(s=>s.Enabled||persisted.Starting(s.Id));
 if(!installer)
 {
     try{await workloads.InitializeRoboticsSetup();}
@@ -283,14 +285,27 @@ if(!installer)
             "Robotics container setup requires inspection; gamepads remain reserved. "+Redaction.Logs(error.Message));
     }
 }
+var metrics=VictoriaMetrics.Local();
+var storageUsage=new StorageUsage(metrics,storage:dataStorage);
+var modelLibrary=new ModelLibrary(stateDir,dataStorage);
+app.MapGet("/storage/move",()=>installer?Results.Conflict():Results.Json(new StorageMoveState(workloads.StorageMoveBusy,dataStorage.LastJob)));
+app.MapPost("/storage/estimate",async Task<IResult>(DataStorageRequest request)=>{
+    if(installer)return Results.Conflict();
+    try{return Results.Json(await dataStorage.Estimate(request));}
+    catch(Exception e)when(e is InvalidOperationException or IOException or UnauthorizedAccessException){return Results.Conflict(new{error=e.Message});}
+});
 app.MapGet("/storage/locations",async Task<IResult>()=>{
     if(installer)return Results.Conflict();
-    try{return Results.Json((await dataStorage.Status()) with{Busy=workloads.StorageMoveBusy});}
+    try{return Results.Json((await dataStorage.Status()) with{Busy=workloads.StorageMoveBusy,PersistedBusy=workloads.PersistedBusy});}
     catch(Exception e)when(e is InvalidOperationException or IOException){return Results.Conflict(new{error=e.Message});}
 });
 app.MapPost("/storage/locations",async Task<IResult>(DataStorageRequest request)=>{
     if(installer)return Results.Conflict();
-    try{await workloads.MoveStorage(request);return Results.Accepted();}
+    try
+    {
+        var id=await workloads.MoveStorage(request,()=>{StationFiles.InvalidateSizes();storageUsage.Invalidate();modelLibrary.Invalidate();});
+        return Results.Accepted(value:new {id});
+    }
     catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
 app.MapGet("/unsloth/status",async()=>installer?Results.Conflict():Results.Json(await workloads.UnslothStatus()));
@@ -485,7 +500,6 @@ app.MapPost("/gpu-power",async Task<IResult>(GpuPowerRequest request)=> {
     try{await gpuPower.Set(request);return Results.Ok();}
     catch(Exception e) when(e is InvalidOperationException or IOException or UnauthorizedAccessException){return Results.Conflict(new {error=e is InvalidOperationException?e.Message:"Could not save the GPU power setting."});}
 });
-var metrics=VictoriaMetrics.Local();
 if(!installer)try{await TelemetryService.Ensure();}
 catch(Exception e){applicationLog.Write("TelemetryStorage",Microsoft.Extensions.Logging.LogLevel.Error,Redaction.Logs(e.Message));}
 var gpuMonitor=new GpuMonitor(stateDir,metrics);
@@ -496,11 +510,15 @@ new StorageExplorer().Map(app,installer);
 var storageTrim=new StorageTrim(stateDir);
 app.MapGet("/storage/trim",async Task<IResult>()=>{if(installer)return Results.Conflict();try{return Results.Json(await storageTrim.Read());}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
 app.MapPost("/storage/trim",async Task<IResult>(TrimRequest request)=>{if(installer)return Results.Conflict();try{return Results.Json(await storageTrim.Start(request.Id),statusCode:202);}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
-var storageUsage=new StorageUsage(metrics,storage:dataStorage);
+
 if(!installer)_=Task.Run(()=>storageUsage.Run(app.Lifetime.ApplicationStopping));
 app.MapGet("/storage-usage",()=>installer?Results.Conflict():Results.Json(storageUsage.Status()));
-app.MapPost("/storage-usage/refresh",()=>installer?Results.Conflict():Results.Json(storageUsage.Status(true)));
-var modelLibrary=new ModelLibrary(stateDir,dataStorage);
+app.MapPost("/storage-usage/refresh",async Task<IResult>()=>{
+    if(installer)return Results.Conflict();
+    await dataStorage.RestoreLocalMounts();
+    return Results.Json(storageUsage.Status(true));
+});
+
 if(!installer)modelLibrary.Load();
 app.MapGet("/models",()=>installer?Results.Conflict():Results.Json(modelLibrary.Status()));
 app.MapPost("/models/scan",()=>{if(installer)return Results.Conflict();modelLibrary.Start(true);return Results.Accepted();});

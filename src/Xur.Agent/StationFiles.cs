@@ -5,6 +5,7 @@ namespace Xur.Agent;
 public static class StationFiles
 {
     static readonly FolderSizeCache Sizes=new();
+    internal static void InvalidateSizes()=>Sizes.Invalidate();
     public record Change(string? Destination=null,bool Confirm=false);
     record Root(string User,string Home,bool ReadOnly,string Scope);
     public static void Map(WebApplication app,bool installer)

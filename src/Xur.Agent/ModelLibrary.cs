@@ -3,19 +3,50 @@ using Xur.Domain;
 namespace Xur.Agent;
 public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataStorage? storage=null,string volumes="/var/lib/containers/storage/volumes")
 {
-    readonly object gate=new();ModelScanStatus snapshot=new(null,false,[],[],[]);bool deleting;
+    readonly object gate=new();ModelScanStatus snapshot=new(null,false,[],[],[]);bool deleting,refreshPending;
     public ModelScanStatus Status(){lock(gate)return snapshot with{Models=snapshot.Models.Select(DeletionInfo).ToArray()};}
+    public void Invalidate()
+    {
+        lock(gate)
+        {
+            if(snapshot.Scanning)refreshPending=true;
+            else Start(false);
+        }
+    }
+    void Finish(ModelScanStatus value)
+    {
+        lock(gate)
+        {
+            snapshot=value;
+            if(refreshPending){refreshPending=false;Start(false);}
+        }
+    }
     public void Start(bool allStorage)
     {
-        lock(gate){if(snapshot.Scanning||deleting)return;snapshot=snapshot with{Scanning=true};}
+        ModelScanStatus previous;
+        lock(gate){if(snapshot.Scanning||deleting)return;previous=snapshot;snapshot=snapshot with{Scanning=true};}
         _=Task.Run(async()=>{
             var models=new Dictionary<string,ModelFolder>();var roots=new List<string>();var warnings=new List<string>();
             try
             {
-                if(!allStorage)foreach(var entry in Status().Models)if(Directory.Exists(entry.Path)||File.Exists(entry.Path))models[entry.Path]=entry;
-                if(storage!=null)await storage.Require("models");
+                var replaced=new HashSet<string>(StringComparer.Ordinal);
+                var libraryOnline=true;
+                if(storage!=null)
+                {
+                    try{await storage.Require("models");}
+                    catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException)
+                    {libraryOnline=false;warnings.Add("The default library is unavailable. "+e.Message);}
+                    roots.AddRange(await storage.ModelScanRoots(warnings,replaced));
+                }
                 var caches=new[]{storage?.PathFor("models","models")??directory+"/models",storage?.PathFor("models","model-sets")??directory+"/model-sets"};
-                foreach(var root in caches)if(Directory.Exists(root))roots.Add(root);
+                if(!libraryOnline)replaced.UnionWith(caches);
+                if(!allStorage)foreach(var entry in previous.Models)
+                {
+                    string? path=entry.Path;
+                    while(!string.IsNullOrEmpty(path)&&!replaced.Contains(path))path=Path.GetDirectoryName(path);
+                    if(string.IsNullOrEmpty(path)&&Path.Exists(entry.Path))models[entry.Path]=entry;
+                }
+                if(libraryOnline)foreach(var root in caches)if(Directory.Exists(root))roots.Add(root);
                 if(Directory.Exists(volumes))roots.AddRange(Directory.GetDirectories(volumes,"xur-cache-*").Select(p=>p+"/_data"));
                 if(allStorage)
                 {
@@ -37,8 +68,8 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
                 } catch(IOException) { warnings.Add("Catalog names could not be loaded; model paths are still listed."); }
                 var value=new ModelScanStatus(DateTimeOffset.UtcNow,false,models.Values.OrderBy(m=>m.Name).ToArray(),roots.Distinct().ToArray(),warnings.Distinct().ToArray());
                 Directory.CreateDirectory(directory);using(var f=new FileStream(directory+"/model-library.json.tmp",FileMode.Create,FileAccess.Write)){JsonSerializer.Serialize(f,value);f.Flush(true);}File.Move(directory+"/model-library.json.tmp",directory+"/model-library.json",true);
-                lock(gate)snapshot=value;
-            }catch(Exception e){lock(gate)snapshot=snapshot with{Scanning=false,Warnings=["Model scan could not finish: "+e.Message]};}
+                Finish(value);
+            }catch(Exception e){Finish(previous with{Scanning=false,Warnings=["Model scan could not finish: "+e.Message]});}
         });
     }
     public void Load()

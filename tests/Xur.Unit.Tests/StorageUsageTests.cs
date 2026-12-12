@@ -1,4 +1,5 @@
 using Xur.Agent;
+using Xur.Control;
 using Xur.Domain;
 static class StorageUsageTests
 {
@@ -43,5 +44,12 @@ static class StorageUsageTests
         check(rows.Length==4 && rows[0].Disks.SequenceEqual(new[]{a,b}) && rows[1].Disks.SequenceEqual(new[]{a}),"Unified rows match mapper aliases and retain all observed disks for a shared filesystem");
         check(rows.Count(r=>r.Filesystem==root)==1 && rows.Sum(r=>r.Filesystem?.Bytes??0)==1200,"Shared filesystem capacity is not duplicated across physical disks");
         check(rows[2].Disks.Length==0 && rows[2].Filesystem==other && rows[3].Filesystem==null && rows[3].Disks[0]==c,"Unmapped filesystems and unmounted disks both remain visible");
+        var usage=new StorageUsageSnapshot(null,false,[root,boot with{Available=10},other with{Used=85,Available=9}],[a,b,c],[]);
+        var locations=new DataStorageStatus("system",[new("data","/other","/dev/loop0","ext4",100,85,9,false,false,false,"1234-abcd")],[],false,null);
+        var drives=StorageDrive.Build(usage,locations);
+        check(drives.Length==3&&drives.Sum(d=>d.Filesystem.Bytes)==1200,"The capacity strip counts each mounted filesystem once and omits unmounted disks");
+        check(drives[0].Id=="1234-abcd"&&drives[0].Low&&drives.Count(d=>d.Low)==1,"Fullest first uses occupied space and the warning uses strictly less than 10% available");
+        check(drives.Single(d=>d.Id=="system").Filesystem==root&&drives.Select(d=>d.Color).Distinct().Count()==3,"The system mount and movable drives share their chart identities with the library");
+        check(StorageDrive.Build(usage with{Filesystems=[boot with{Bytes=0}]},null).Length==0,"Unavailable capacities are excluded from percentages and totals");
     }
 }

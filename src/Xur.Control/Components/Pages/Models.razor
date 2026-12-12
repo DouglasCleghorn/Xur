@@ -1,34 +1,74 @@
+@using static Xur.Control.Components.Pages.StorageUsagePage
 @page "/models"
 @inject Appliance Device
 <PageTitle>Models · Xur</PageTitle>
-<div class="page-heading models-heading"><h1>Models</h1><a class="button quiet" href="/model-lab">Benchmark &amp; test chat</a><form method="post" action="/models/scan"><AntiforgeryToken /><button disabled="@(status?.Scanning==true)">Search attached storage</button></form></div>
+<StorageHeader Active="models"><a href="/model-lab" title="Benchmark and test chat">Model lab</a></StorageHeader>
 @if(Device.Installer) { <p>Models are available after installation.</p> }
 else if(status==null) { <p role="alert">Model storage is unavailable.</p> }
 else
 {
     @if(!string.IsNullOrEmpty(Error)) { <p class="notice error" role="alert">@Error</p> }
     @if(Deleted==true) { <p class="notice" role="status">Model deleted. Shared copies at other locations may still use disk space.</p> }
-    <ModelDownloadStorage />
-    <p class="secondary-text">Downloaded models stay on disk between reboots and profile changes.</p>
-    @if(status.Scanning) { <p role="status">Searching model folders…</p><script src="/page-poll.js" data-path="/api/page-state/models" data-version="@Canonical.Hash(status)" defer></script> }
-    <section class="panel"><div class="section-heading"><h2>@status.Models.Length model @(status.Models.Length==1?"location":"locations")</h2><label class="search-field"><span class="sr-only">Filter models</span><input type="search" id="model-filter" placeholder="Search models or paths" /></label></div>
-    @foreach(var model in status.Models)
-    {
-        <article class="model-library-row" data-model="@(model.Name+" "+model.Path)"><div><strong>@model.Name</strong><span class="secondary-text">@model.Format · @model.Source</span></div><span>@((model.Bytes/1073741824d).ToString("0.00")) GiB</span>
-            <button type="button" class="quiet danger-text" aria-label="Delete model @model.Name" data-delete-model="@model.Path" data-delete-path="@model.DeletePath" data-delete-name="@model.Name" disabled="@(status.Scanning||model.DeletePath==null)">Delete</button>
-            <a href="@StorageFiles.Url(model.Format=="GGUF"?System.IO.Path.GetDirectoryName(model.Path)!:model.Path)"><code>@model.Path</code></a>
-            @if(model.DeleteUnavailableReason!=null) { <p class="secondary-text model-delete-reason">@model.DeleteUnavailableReason</p> }
-        </article>
-    }
-    @if(status.Models.Length==0) { <p>No downloaded models found. Load a model in a <a href="/profiles">profile</a>, or search attached storage.</p> }
+    <section class="model-browser" aria-labelledby="model-heading">
+        <div class="storage-toolbar">
+            <div class="storage-switch" role="group" aria-label="Filter model locations">
+                <button type="button" id="model-all" aria-pressed="true">All models <span>@status.Models.Length</span></button>
+                <button type="button" id="model-movable" aria-pressed="false" hidden><StorageIcon Name="move" /> Movable <span></span></button>
+            </div>
+            <StorageSearch Id="model-filter" Label="Search models, formats or paths" Placeholder="Search models" Target="model-list" />
+            <select id="model-order" aria-label="Sort models">
+                <option value="size">Largest first</option>
+                <option value="name">Name</option>
+                <option value="format">Format</option>
+            </select>
+        </div>
+        <div class="section-heading models-heading">
+            <h2 id="model-heading">Downloaded models</h2>
+            <span id="model-count" role="status"></span>
+            <form method="post" action="/models/scan"><AntiforgeryToken /><button class="secondary" disabled="@status.Scanning" aria-label="Search attached storage" title="Search attached storage">Scan storage</button></form>
+        </div>
+        @if(status.Scanning) { <p role="status">Searching model folders…</p><script src="/page-poll.js" data-path="/api/page-state/models" data-version="@Canonical.Hash(status)" defer></script> }
+        <div class="model-columns" aria-hidden="true"><span>Model</span><span>Storage</span><span>Size</span></div>
+        <div id="model-list">
+        @foreach(var model in status.Models.OrderByDescending(m=>m.Bytes))
+        {
+            var folder=model.Format=="GGUF"?System.IO.Path.GetDirectoryName(model.Path)!:model.Path;
+            <article class="model-library-row" data-model="@model.Name" data-format="@model.Format" data-bytes="@model.Bytes">
+                <div class="model-name">
+                    <StorageIcon Name="model" />
+                    <div><strong>@model.Name</strong><small>@model.Format · @model.Files @(model.Files==1?"file":"files")</small></div>
+                </div>
+                <span class="model-source">@model.Source</span>
+                <strong class="model-bytes">@Size(model.Bytes)</strong>
+                <div class="model-actions">
+                    <a class="model-change" hidden><StorageIcon Name="move" /> Change drive</a>
+                    <button type="button" class="quiet" aria-label="Delete model @model.Name" title="@(model.DeleteUnavailableReason??"Delete model")" data-delete-model="@model.Path" data-delete-path="@model.DeletePath" data-delete-name="@model.Name" disabled="@(status.Scanning||model.DeletePath==null)">
+                        <StorageIcon Name="delete" />
+                    </button>
+                </div>
+                <a class="model-path" href="@StorageFiles.Url(folder)" title="@("Browse "+folder)" aria-label="@("Show in Files · "+model.Path)"><code>@model.Path</code></a>
+                @if(model.DeleteUnavailableReason!=null) { <p class="secondary-text model-delete-reason">@model.DeleteUnavailableReason</p> }
+            </article>
+        }
+        </div>
+        @if(status.Models.Length==0) { <p>No downloaded models found. Load a model in a <a href="/profiles">profile</a>, or search attached storage.</p> }
+        else { <p class="empty-state" id="no-models" hidden>No matching models. <button type="button" class="quiet" id="model-reset">Clear filters</button></p> }
+        <ModelDownloadStorage />
+        <details class="storage-help">
+            <summary>Scan details</summary>
+            <p>Search checks mounted filesystems and opens supported unmounted partitions read-only. Mount encrypted or unsupported filesystems first. A scan leaves files and profile assignments unchanged.</p>
+            <p>Use <a href="/storage?view=move">Move files</a> to change drives. Moving a cached repository includes its downloaded revisions.</p>
+            @foreach(var root in status.Searched) { <p><code>@root</code></p> }
+            @foreach(var warning in status.Warnings) { <p>@warning</p> }
+        </details>
     </section>
-    <details><summary>Scan details</summary><p>Mounted filesystems and unmounted supported data partitions are searched. Unmounted partitions are opened read-only. Encrypted or unsupported filesystems must be mounted first. Found models are listed without changing their files or automatically assigning them to a workload.</p>@foreach(var root in status.Searched) { <p><code>@root</code></p> }@foreach(var warning in status.Warnings) { <p>@warning</p> }</details>
     <dialog id="delete-model-dialog" aria-labelledby="delete-model-heading" aria-describedby="delete-model-description"><form method="post" action="/models/delete"><AntiforgeryToken /><input type="hidden" name="path" /><input type="hidden" name="deletePath" /><input type="hidden" name="confirm" value="true" />
         <h2 id="delete-model-heading">Delete model?</h2><p id="delete-model-description">Permanently delete this model location and all its contents? This cannot be undone.</p>
         <p><code id="delete-model-path"></code></p><p id="delete-model-repository" hidden>This deletes the entire cached Hugging Face repository, including its weight files and all downloaded revisions.</p>
         <p>Saved profiles stay. Loading a workload that needs these files will download them again. Shared copies at other locations may still use disk space.</p>
         <div class="actions"><button type="button" class="secondary" id="cancel-model-delete" autofocus>Cancel</button><button class="danger">Delete model</button></div></form>
     </dialog>
+    <script src="/storage-inventory.js" defer></script>
     <script src="/models.js" defer></script>
 }
 @code {

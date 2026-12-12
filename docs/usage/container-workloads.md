@@ -25,7 +25,8 @@ application HTML or provide a generic WebSocket proxy.
 
 Add named persistent volumes or reuse an existing one by selecting it. Each mount
 has an explicit destination. Arbitrary host directories and privileged containers
-are not exposed by this form. Storage lists names, paths, measured usage, and
+are not exposed by this form. **Storage manager → Overview → Categories** lists
+names, paths, measured usage, and
 saved workloads using each volume. Volumes are included in Containers & engines
 filesystem usage; their detailed rows are a breakdown, not additional usage.
 Unload, stop, and profile deletion preserve volumes. Volume deletion and export
@@ -91,14 +92,16 @@ Xur-owned volumes:
   `/shared-models/huggingface`.
 - `/opt/unsloth-studio`: Studio accounts, settings, chats and training outputs.
 
-Use **Storage → Workload storage** to select an existing ext4 or XFS data drive
-as the default, or override the drive separately for Unsloth and Xur's model
-library. **Unload profile and move** stops the loaded profile, copies and verifies
-the data, then reloads that profile while the page remains open. The move
-continues if the browser closes; check Storage and reload the profile afterward.
-Original files remain in place. Keep sufficient room for model downloads and
-temporary files; Xur never automatically deletes caches or training outputs.
-A missing selected drive blocks startup instead of filling the system disk.
+Use [Storage manager → Move files](storage.md#move-selected-items) to
+move individual datasets, model repositories, GGUF sets or other workspace
+files and folders. Xur verifies the copy, switches the saved locations and
+removes verified originals. Paths inside the workload stay the same.
+
+Use **Storage manager → Defaults** to select an ext4 or XFS drive for new data. You
+can override the drive separately for Unsloth and the model library. Changing
+a default retains the original files and leaves individually moved items in
+place. Both kinds of move unload the active profile and reload it on the server,
+even if the browser closes. A missing drive blocks affected workloads.
 These choices do not move container images or legacy private caches. The model library
 can also use a writable network share; Studio settings and workspaces stay local.
 

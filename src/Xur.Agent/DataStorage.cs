@@ -6,7 +6,7 @@ namespace Xur.Agent;
 
 // Configuration stays on the system disk. Each move writes a fresh generation;
 // the only commit point is the durable, atomic replacement of storage-locations.json.
-public sealed class DataStorage(string state,Func<string,string[],int,Task<ProcessResult>>? execute=null,string mountRoot="/var/mnt/xur",string volumes="/var/lib/containers/storage/volumes",Func<string,long>? available=null,NetworkShares? networkShares=null)
+public sealed partial class DataStorage(string state,Func<string,string[],int,Task<ProcessResult>>? execute=null,string mountRoot="/var/mnt/xur",string volumes="/var/lib/containers/storage/volumes",Func<string,long>? available=null,NetworkShares? networkShares=null,int inventoryLimit=250000)
 {
     readonly Func<string,string[],int,Task<ProcessResult>> run=execute??((exe,args,seconds)=>Processes.Run(exe,args,seconds));
     public NetworkShares NetworkShares {get;}=networkShares??new(state,runner:execute);
@@ -29,6 +29,14 @@ public sealed class DataStorage(string state,Func<string,string[],int,Task<Proce
     public bool Selected(string group)=>Config().Locations.ContainsKey(group);
     static bool Uuid(string value)=>Regex.IsMatch(value,@"\A[a-fA-F0-9][a-fA-F0-9-]{3,63}\z");
     static bool Candidate(StorageMount mount)=>mount.Type is "ext4" or "xfs" && mount.Bytes>20L*1024*1024*1024 && !mount.ReadOnly && mount.Uuid is {} uuid && Uuid(uuid);
+    StorageMount[] DataDrives(StorageMount[] mounts)
+    {
+        // The system filesystem may itself be ext4/XFS and have bind aliases.
+        // Present it once, as "system", and deduplicate other mounts by UUID.
+        var system=mounts.Where(m=>m.Path=="/"||state==m.Path||state.StartsWith(m.Path+"/",StringComparison.Ordinal))
+            .OrderByDescending(m=>m.Path.Length).FirstOrDefault()?.Uuid;
+        return mounts.Where(m=>Candidate(m)&&m.Uuid!=system).DistinctBy(m=>m.Uuid).ToArray();
+    }
     async Task Checked(string exe,string[] args,int timeout,string failure)
     {var result=await run(exe,args,timeout);if(result.ExitCode!=0)throw new InvalidOperationException(failure+" "+Redaction.Logs(result.Output));}
     async Task Save<T>(string path,T value)
@@ -59,6 +67,32 @@ public sealed class DataStorage(string state,Func<string,string[],int,Task<Proce
             return path;
         }finally{mounting.Release();}
     }
+    // Re-establish managed paths even when a drive contains only workspace
+    // items and no profile currently uses it. Never mount an unselected disk.
+    public async Task RestoreLocalMounts()
+    {
+        if(Busy)return;
+        try
+        {
+            var config=Config();
+            var selected=config.Locations.Values.Concat(config.Items.Values).Select(l=>l.Uuid).OfType<string>().Distinct().ToArray();
+            if(selected.Length==0)return;
+            var disks=await run("lsblk",["--json","--list","--output","UUID"],15);
+            if(disks.ExitCode!=0)throw new IOException("Could not enumerate data drives.");
+            using var doc=JsonDocument.Parse(disks.Output);
+            var present=doc.RootElement.GetProperty("blockdevices").EnumerateArray()
+                .Select(d=>d.GetProperty("uuid").GetString()).ToHashSet(StringComparer.Ordinal);
+            foreach(var uuid in selected)
+            {
+                if(!present.Contains(uuid)){Console.Error.WriteLine("Storage drive unavailable: "+uuid);continue;}
+                try{await Mount(uuid);}
+                catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {Console.Error.WriteLine("Could not restore storage drive "+uuid+": "+Redaction.Logs(e.Message));}
+            }
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
+        {Console.Error.WriteLine("Storage mount discovery: "+Redaction.Logs(e.Message));}
+    }
     public async Task Require(string group)
     {
         if(Config().Locations.TryGetValue(group,out var location))
@@ -83,6 +117,21 @@ public sealed class DataStorage(string state,Func<string,string[],int,Task<Proce
         for(var d=new DirectoryInfo(path);d!=null;d=d.Parent)
             if(d.LinkTarget!=null)throw new InvalidOperationException("Managed storage directories cannot be symbolic links.");
     }
+    public DataStorageJob? LastJob
+    {
+        get
+        {
+            var job=File.Exists(JobPath)?JsonSerializer.Deserialize<DataStorageJob>(File.ReadAllText(JobPath)):null;
+            if(Busy||job is not {Stage:"Copying" or "Verifying" or "Cleaning"})return job;
+            var config=Config();
+            if(!job.ItemMove&&config.Locations.Values.Any(l=>Path.GetFileName(Path.GetDirectoryName(l.Path))==job.Id))
+                return job with{Stage="Interrupted",Message="The new storage locations were verified and saved. The original folders were retained."};
+            var committed=job.CopyPath is {} path&&config.Items.Values.Any(item=>item.Path.StartsWith(path+"/",StringComparison.Ordinal));
+            return job with{Stage="Interrupted",Message=committed
+                ?"The move was verified and saved. Cleanup was interrupted. Inspect the original locations before removing leftovers."
+                :"The move was interrupted. Originals and any partial copies were retained. Check the selected locations before retrying."};
+        }
+    }
     public async Task<DataStorageStatus> Status()
     {
         var config=Config();var mounts=await StorageMounts.Read(run);var network=(await NetworkShares.Status()).Connections;var rows=new List<DataStorageGroup>();
@@ -97,23 +146,28 @@ public sealed class DataStorage(string state,Func<string,string[],int,Task<Proce
             else if(mount!=null)free=mount.Available;
             rows.Add(new(group,group=="models"?"Xur model library":"Unsloth workspace and Studio",config.Overrides.GetValueOrDefault(group,"inherit"),paths,free,error));
         }
-        var job=File.Exists(JobPath)?JsonSerializer.Deserialize<DataStorageJob>(File.ReadAllText(JobPath)):null;
-        if(!Busy && job is {Stage:"Copying" or "Verifying"})job=job with{Stage="Interrupted",Message="The move was interrupted. Verified locations remain selected; partial copies and originals were retained. Retry the move."};
-        return new(config.DefaultUuid??"system",mounts.Where(Candidate).DistinctBy(m=>m.Uuid).ToArray(),rows.ToArray(),Busy,job,network);
+        return new(config.DefaultUuid??"system",DataDrives(mounts),rows.ToArray(),Busy,LastJob,network,Free(state));
     }
-    public async Task Move(DataStorageRequest request)
+    public async Task Move(DataStorageRequest request,Guid? jobId=null)
     {
         lock(sync){if(busy)throw new InvalidOperationException("A storage move is already running.");busy=true;}
-        var id=Guid.NewGuid().ToString("N");var retained=new List<string>();
-        async Task Report(string stage,string message)
+        var id=(jobId??Guid.NewGuid()).ToString("N");var retained=new List<string>();
+        string? copyPath=null;
+        async Task Report(string stage,string message,string? path=null)
         {
-            var job=new DataStorageJob(id,stage,message,DateTimeOffset.UtcNow,retained.ToArray());
+            copyPath??=path;
+            var job=new DataStorageJob(id,stage,message,DateTimeOffset.UtcNow,retained.ToArray(),request.Group=="items",copyPath);
             Directory.CreateDirectory(Path.Combine(state,"storage-moves"));
             await Save(Path.Combine(state,"storage-moves",id+".json"),job);await Save(JobPath,job);
         }
         try
         {
-            if(request.Group!="default"&&!groups.Contains(request.Group))throw new InvalidOperationException("Unknown storage selection.");
+            if(request.Group=="items")
+            {
+                await MoveItems(request,id,retained,Report);
+                return;
+            }
+            if(request.Items!=null||request.RemoveSource||request.Group!="default"&&!groups.Contains(request.Group))throw new InvalidOperationException("Unknown storage selection.");
             var remoteSelection=Regex.IsMatch(request.Destination,@"\Asmb-[a-f0-9]{32}\z");
             if(remoteSelection&&request.Group!="models")throw new InvalidOperationException("Network storage is supported for the model library. Keep Studio settings and workspaces on a local drive.");
             if(request.Destination is not ("system" or "inherit")&&!Uuid(request.Destination)&&!remoteSelection)throw new InvalidOperationException("Select a storage drive.");
@@ -156,7 +210,7 @@ public sealed class DataStorage(string state,Func<string,string[],int,Task<Proce
             // Reserve the whole request's apparent size on each destination
             // filesystem before writing even the first group's partial copy.
             foreach(var batch in copies.GroupBy(c=>c.Root))
-                CheckAvailable(available?.Invoke(batch.Key)??new DriveInfo(batch.Key).AvailableFreeSpace,batch.Sum(c=>c.Bytes));
+                CheckAvailable(Free(batch.Key),batch.Sum(c=>c.Bytes));
             foreach(var copy in copies)
             {
                 var (group,uuid,connection,root,destination,sources,bytes)=copy;
@@ -186,15 +240,17 @@ public sealed class DataStorage(string state,Func<string,string[],int,Task<Proce
         catch(Exception e){await Report("Failed",Redaction.Logs(e.Message));throw;}
         finally{lock(sync)busy=false;}
     }
+    long Free(string path)=>available?.Invoke(path)??new DriveInfo(path).AvailableFreeSpace;
     public static void CheckCapacity(string path,long bytes)
     {
         CheckAvailable(new DriveInfo(path).AvailableFreeSpace,bytes);
     }
     public static void CheckAvailable(long free,long bytes)
     {
-        var required=checked(bytes+Math.Max(10L*1024*1024*1024,bytes/10));
+        var required=RequiredSpace(bytes);
         if(free<required)throw new InvalidOperationException($"Insufficient storage: need {required/1e9:0.0} GB including working space, but only {free/1e9:0.0} GB is free.");
     }
+    static long RequiredSpace(long bytes)=>checked(bytes+Math.Max(10L*1024*1024*1024,bytes/10));
     public static async Task Verify(string source,string target,bool permissions=true)
     {
         var left=new DirectoryInfo(source);var right=new DirectoryInfo(target);

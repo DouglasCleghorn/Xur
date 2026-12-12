@@ -16,8 +16,9 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
             j.Plan.Steps.Where((s,i)=>done.Contains(i)).Select(Describe).ToArray(),
             current.Length>0?string.Join("; ",current.Select(i=>Describe(j.Plan.Steps[i]).Description)):null);
     }
-    void Idle()
+    void Idle(bool storage=false)
     {
+        if(!storage&&Transfer is {Busy:true})throw new InvalidOperationException("Wait for the storage move to finish.");
         if(worker is {IsCompleted:false} || store.Get<Journal>("journal","current") is { Stage:not ("Complete" or "Cancelled") })
             throw new InvalidOperationException("Finish or resume the current profile change first.");
     }
@@ -31,7 +32,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     Profile StationNames(Profile profile)=>profile with {Workloads=profile.Workloads.Where(w=>!T3CodeWorkload.Is(w.Recipe)).Select(w=>w.Recipe.Kind=="Workstation" && store.Get<StationDefinition>("station",w.Id) is {} station?w with{Name=station.Name}:w).ToArray()};
     public async Task<StationDefinition[]> Stations()
     {await gate.WaitAsync();try{return store.List<StationDefinition>("station");}finally{gate.Release();}}
-    public bool UpdateBusy => worker is {IsCompleted:false};
+    public bool UpdateBusy => worker is {IsCompleted:false}||Transfer is {Busy:true};
     public async Task<Profile[]> ExportProfiles()
     {
         await gate.WaitAsync();try{return store.List<Profile>("profile");}finally{gate.Release();}
@@ -120,12 +121,13 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         }
         return previous.Length>0&&Signature(previous)!=Signature(target.Workloads);
     }
-    public async Task<ProfilePlan> Preview(string id)
+    public Task<ProfilePlan> Preview(string id)=>Preview(id,false);
+    async Task<ProfilePlan> Preview(string id,bool storage)
     {
         await gate.WaitAsync();try
         {
-            Idle();var target=store.Get<Profile>("profile",id) ?? throw new InvalidOperationException("Profile not found.");
-            target=StationNames(SaveRepairs(target));
+            Idle(storage);var target=store.Get<Profile>("profile",id) ?? throw new InvalidOperationException("Profile not found.");
+            target=StationNames(storage?target:SaveRepairs(target));
             var observed=await runtime.Observe();ProfilePolicy.Validate(target,observed);await ValidateUsers(target);
             var plan=new ProfilePlan(Guid.NewGuid().ToString("N"),"",observed.Generation,Epoch,target,ProfilePolicy.Steps(target,observed,PeripheralHandoff(target,observed)),DateTimeOffset.UtcNow.AddMinutes(5));
             plan=plan with {Digest=Canonical.Hash(plan)};store.Put("plan",plan.Id,plan);return plan;
@@ -142,11 +144,12 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
             store.DeleteProfile(profile);
         }finally{gate.Release();}
     }
-    public async Task<ProfilePlan> PreviewUnload()
+    public Task<ProfilePlan> PreviewUnload()=>PreviewUnload(false);
+    async Task<ProfilePlan> PreviewUnload(bool storage)
     {
         await gate.WaitAsync();try
         {
-            Idle();var active=store.Get<Profile>("active","current");var observed=await runtime.Observe();
+            Idle(storage);var active=store.Get<Profile>("active","current");var observed=await runtime.Observe();
             if(active==null && observed.Instances.Length==0)throw new InvalidOperationException("No profile is loaded.");
             var target=(active ?? new Profile("unload","Running workloads",0,[])) with {Workloads=[]};
             var plan=new ProfilePlan(Guid.NewGuid().ToString("N"),"",observed.Generation,Epoch,target,ProfilePolicy.Steps(target,observed),DateTimeOffset.UtcNow.AddMinutes(5),Unload:true);
@@ -161,11 +164,12 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     }
     public async Task<ProfilePlan?> Plan(string id)
     {await gate.WaitAsync();try{return store.Get<ProfilePlan>("plan",id);}finally{gate.Release();}}
-    public async Task<Transition> Apply(Approval approval,ProfileSwitchOrigin? origin=null)
+    public Task<Transition> Apply(Approval approval,ProfileSwitchOrigin? origin=null)=>Apply(approval,origin,false);
+    async Task<Transition> Apply(Approval approval,ProfileSwitchOrigin? origin,bool storage)
     {
         await gate.WaitAsync();try
         {
-            Idle();var plan=store.Get<ProfilePlan>("plan",approval.Id) ?? throw new InvalidOperationException("Review the profile again.");
+            Idle(storage);var plan=store.Get<ProfilePlan>("plan",approval.Id) ?? throw new InvalidOperationException("Review the profile again.");
             if(plan.Digest!=approval.Digest || plan.Expires<=DateTimeOffset.UtcNow || plan.SourceEpoch!=Epoch || !TargetMatches(plan))
                 throw new InvalidOperationException("The preview changed or expired. Review the profile again.");
             var now=await runtime.Observe();
@@ -176,10 +180,12 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
             worker=Task.Run(Run);return View(journal)!;
         }finally{gate.Release();}
     }
-    public async Task Resume(bool automatic=false)
+    public Task Resume(bool automatic=false)=>ResumeCore(automatic,false);
+    async Task ResumeCore(bool automatic,bool storage)
     {
         await gate.WaitAsync();try
         {
+            if(!storage&&Transfer is {Busy:true})throw new InvalidOperationException("Wait for the storage move to finish.");
             var j=store.Get<Journal>("journal","current");
             if(j==null || j.Stage is "Complete" or "Cancelled" || worker is {IsCompleted:false} || automatic && j.Stage=="Failed")return;
             if(j.Stage!="Cancelling" && !j.Plan.Unload)j=await RepairForResume(j);
@@ -190,6 +196,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     {
         await gate.WaitAsync();try
         {
+            if(Transfer is {Busy:true})throw new InvalidOperationException("Wait for the storage move to finish.");
             var j=store.Get<Journal>("journal","current");
             if(j==null || operationId!=null && j.Plan.Id!=operationId)throw new InvalidOperationException("This profile change is no longer current. Refresh the page.");
             if(j.Stage is "Cancelled" or "Cancelling")return;

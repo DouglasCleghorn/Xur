@@ -90,7 +90,7 @@ current engine image. Later starts refresh the engine, with a compatible cached
 image available when a pull fails; see [model lifecycle](model-catalog.md).
 Workstations offer existing users, adding a user, or a temporary user. Named
 users retain their home and Steam logins. Prepare container images or Dockerfiles
-on **Containers**; persistent volumes also appear on **Storage**.
+on **Containers**. Find persistent volumes in **Storage manager → Overview → Categories**.
 Multiple workstations use distinct GPUs and Unix users. Assign USB devices or
 hubs and choose one primary workstation for otherwise unassigned input and built-in
 audio. Physical multiseat acceptance is still in progress; see

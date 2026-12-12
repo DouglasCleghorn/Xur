@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @inject Appliance Device
+@inject NavigationManager Navigation
 <a class="skip-link" href="#main-content">Skip to content</a>
 <div class="shell">
     <aside>
@@ -7,10 +8,40 @@
         <nav aria-label="Primary navigation">
             <NavLink href="/" Match="NavLinkMatch.All">Home</NavLink>
             @if(!Device.Installer) { <NavLink class="primary-monitoring" href="/monitoring">Monitoring</NavLink><NavLink href="/profiles">Profiles</NavLink><button type="button" class="nav-switcher desktop-nav-switcher" data-profile-switcher-open aria-haspopup="dialog" aria-controls="profile-switcher">Switch profile</button><NavLink href="/updates">Updates</NavLink> }
-            <div class="desktop-nav-extra">@if(!Device.Installer) { <NavLink href="/robot">Robot</NavLink> <NavLink href="/models">Models</NavLink><NavLink href="/endpoints">LLM endpoints</NavLink><NavLink href="/model-lab">Model lab</NavLink><NavLink href="/workstations">Workstations</NavLink><NavLink href="/displays">Displays</NavLink><NavLink href="/gpus" Match="NavLinkMatch.All">GPUs</NavLink><NavLink href="/gpus/power">GPU power</NavLink><NavLink href="/storage">Storage</NavLink><NavLink href="/files">Files</NavLink><NavLink href="/containers">Containers</NavLink><NavLink href="/t3-code">T3 Code</NavLink> }<NavLink href="/settings">Settings</NavLink><NavLink href="/tailscale">Tailscale</NavLink><NavLink href="/diagnostics">Diagnostics</NavLink></div>
-            <details class="mobile-nav-more"><summary>More</summary><div>@if(!Device.Installer) { <button type="button" class="nav-switcher" data-profile-switcher-open aria-haspopup="dialog" aria-controls="profile-switcher">Switch profile</button><NavLink href="/monitoring">Monitoring</NavLink><NavLink href="/robot">Robot</NavLink> <NavLink href="/models">Models</NavLink><NavLink href="/endpoints">LLM endpoints</NavLink><NavLink href="/model-lab">Model lab</NavLink><NavLink href="/workstations">Workstations</NavLink><NavLink href="/displays">Displays</NavLink><NavLink href="/gpus" Match="NavLinkMatch.All">GPUs</NavLink><NavLink href="/gpus/power">GPU power</NavLink><NavLink href="/storage">Storage</NavLink><NavLink href="/files">Files</NavLink><NavLink href="/containers">Containers</NavLink><NavLink href="/t3-code">T3 Code</NavLink> }<NavLink href="/settings">Settings</NavLink><NavLink href="/tailscale">Tailscale</NavLink><NavLink href="/diagnostics">Diagnostics</NavLink></div></details>
+            <div class="desktop-nav-extra">@SecondaryLinks</div>
+            <details class="mobile-nav-more"><summary>More</summary><div>
+                @if(!Device.Installer)
+                {
+                    <button type="button" class="nav-switcher" data-profile-switcher-open aria-haspopup="dialog" aria-controls="profile-switcher">Switch profile</button>
+                    <NavLink href="/monitoring">Monitoring</NavLink>
+                }
+                @SecondaryLinks
+            </div></details>
         </nav>
     </aside>
     <main id="main-content">@if(!Device.Installer) { <UpdateWindowNotice /> }@Body</main>
 </div>
 @if(!Device.Installer) { <ProfileSwitcher /><script src="/profile-switcher.js" defer></script> }
+
+@code {
+    bool InStorage=>new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/') is "/storage" or "/storage/network" or "/files" or "/models";
+
+    RenderFragment SecondaryLinks=>@<text>
+        @if(!Device.Installer)
+        {
+            <NavLink href="/robot">Robot</NavLink>
+            <a href="/storage" class="@(InStorage?"active":null)" aria-current="@(InStorage?"page":null)">Storage manager</a>
+            <NavLink href="/endpoints">LLM endpoints</NavLink>
+            <NavLink href="/model-lab">Model lab</NavLink>
+            <NavLink href="/workstations">Workstations</NavLink>
+            <NavLink href="/displays">Displays</NavLink>
+            <NavLink href="/gpus" Match="NavLinkMatch.All">GPUs</NavLink>
+            <NavLink href="/gpus/power">GPU power</NavLink>
+            <NavLink href="/containers">Containers</NavLink>
+            <NavLink href="/t3-code">T3 Code</NavLink>
+        }
+        <NavLink href="/settings">Settings</NavLink>
+        <NavLink href="/tailscale">Tailscale</NavLink>
+        <NavLink href="/diagnostics">Diagnostics</NavLink>
+    </text>;
+}

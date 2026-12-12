@@ -47,8 +47,13 @@ public sealed class T3Storage(string state,DataStorage storage)
         }
         return config;
     }
-    string PolicyFor(T3StorageConfig config)=>Canonical.Hash(new{Version=1,Config=config,
-        Models=config.Models?new[]{storage.PathFor("models","models"),storage.PathFor("models","model-sets")}:[]});
+    string PolicyFor(T3StorageConfig config)
+    {
+        var policy=Canonical.Hash(new{Version=1,Config=config,
+            Models=config.Models?new[]{storage.PathFor("models","models"),storage.PathFor("models","model-sets")}:[]});
+        var items=config.Models?storage.Bindings():[];
+        return items.Length==0?policy:Canonical.Hash(new{policy,items});
+    }
     public string CurrentPolicy=>PolicyFor(Read());
     public string Fingerprint(Workload workload,JsonElement labels)
     {
@@ -69,11 +74,13 @@ public sealed class T3Storage(string state,DataStorage storage)
         if(config.Models)
         {
             await storage.Require("models");
+            await storage.RequireItems();
             foreach(var part in new[]{"models","model-sets"})
             {
                 var path=storage.PathFor("models",part);Directory.CreateDirectory(path);RequireFolder(path);
                 args.AddRange(["--volume",path+":/"+part+":rw,rbind,rslave"]);
             }
+            args.AddRange(storage.ItemArguments());
         }
         if(config.FullHostAccess)
             args.AddRange(["--user","0:0","--userns=host","--pid=host","--privileged"]);
