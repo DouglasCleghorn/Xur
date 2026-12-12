@@ -5,15 +5,37 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
  execFileSync(process.env.XUR_DOTNET||'dotnet',['run','--project','tests/Xur.Unit.Tests','-c','Release','--','--updates-render',path.join(out,'updates.html')],{stdio:'pipe'});
  const browser=await chromium.launch({headless:true});
  try{
-  const page=await browser.newPage();await page.route('http://updates.test/**',route=>{
+  const page=await browser.newPage();
+  const queries=[],posts=[],progress=[],full=[];
+  await page.route('http://updates.test/**',route=>{
    const url=new URL(route.request().url());
-   if(url.pathname==='/api/updates')return route.fulfill({body:JSON.stringify({automatic:true,window:{id:'123',startsAt:Date.now()/1000+900,version:'45',state:'Waiting'}}),contentType:'application/json'});
-   if(url.pathname==='/api/application-updates')return route.fulfill({body:JSON.stringify({current:{id:'current'},busy:false}),contentType:'application/json'});
+   if(url.pathname==='/updates/notice'){
+    queries.push(url.searchParams.get('shown'));
+    return route.fulfill({status:204});
+   }
+   if(url.pathname==='/api/updates' && route.request().method()==='POST'){
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({status:202});
+   }
+   if(url.pathname==='/api/page-state/updates'){
+    progress.push(url.pathname);
+    return route.fulfill({json:{current:'current',busy:false,osBusy:false}});
+   }
+   if(url.pathname==='/api/updates'||url.pathname==='/api/application-updates'){
+    full.push(url.pathname);return route.fulfill({status:500});
+   }
    if(url.pathname.endsWith('.js'))return route.fulfill({body:fs.readFileSync('src/Xur.Control/wwwroot'+url.pathname),contentType:'application/javascript'});
    const file=url.pathname==='/setup.css'?'src/Xur.Control/wwwroot/setup.css':(url.pathname.startsWith('/fonts/')||url.pathname.startsWith('/icons/'))?'src/Xur.Control/wwwroot'+url.pathname:path.join(out,'updates.html');
    return route.fulfill({body:fs.readFileSync(file),contentType:url.pathname.endsWith('.css')?'text/css':url.pathname.endsWith('.ttf')?'font/ttf':url.pathname.endsWith('.svg')?'image/svg+xml':'text/html'});
   });
+  await page.clock.install();
   await page.goto('http://updates.test/');
+  assert.equal(queries.length,0,'The first notice comes from static Razor rendering');
+  const status=page.waitForResponse(r=>r.url().endsWith('/api/page-state/updates'));
+  const unchanged=page.waitForResponse(r=>r.url().endsWith('/updates/notice?shown=123'));
+  await page.clock.fastForward(5500);await Promise.all([status,unchanged]);
+  assert.equal(progress.length,1);
+  assert.deepEqual(full,[],'Progress must not fetch complete update payloads');
   assert.equal(await page.locator('.tool-update-row').count(),21);
   assert.equal(await page.locator('.tool-update-row form, .tool-update-row button, .tool-update-row a').count(),0);
   assert.equal(await page.locator('.tool-update-row strong').count(),21);
@@ -32,6 +54,10 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
    await page.screenshot({path:path.join(out,'updates-'+label+'.png'),fullPage:true});
    await page.locator('.tool-update-row summary').first().click();
   }
+  await page.getByRole('button',{name:'Skip this window',exact:true}).click();
+  await page.locator('#update-window-notice').waitFor({state:'hidden'});
+  assert.deepEqual(posts,[{action:'skip',windowId:'123'}]);
+  assert(queries.every(id=>id==='123'));
   console.log(JSON.stringify({suite:'UpdatesUi',result:'Passed',render:'Real Razor component with test inventory',toolCount:21,versionsOnlyForBundledTools:true,desktopAndMobile:true}));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e.message);process.exitCode=1;});

@@ -38,11 +38,17 @@
           "TeeForge": "[0.1.0, )"
         }
       },
+      "xur.util.core": {
+        "type": "Project",
+        "dependencies": {
+          "Xur.IO": "[1.0.0, )"
+        }
+      },
       "xurutil": {
         "type": "Project",
         "dependencies": {
           "System.CommandLine": "[2.0.14, )",
-          "Xur.IO": "[1.0.0, )"
+          "Xur.Util.Core": "[1.0.0, )"
         }
       }
     },

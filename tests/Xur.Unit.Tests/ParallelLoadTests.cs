@@ -50,6 +50,7 @@ static class ParallelLoadTests
             var recipe=new Recipe("gaming-workstation","Desktop","host:plasma",[],0,"","Display",1,0,"",Kind:"Workstation",Engine:"Plasma");
             var a=new Workload("desk-a","Desk A",recipe,[runtime.Gpus[0].Pci],"desk-a",new("alex",1001),new(true));
             var b=new Workload("desk-b","Desk B",recipe,[runtime.Gpus[1].Pci],"desk-b",new("sam",1002));
+            await PreviewHistory(check,root+"/history",runtime.Gpus,a,b);
             await manager.Save(new("two","Two desks",0,[a,b]));
             var plan=await manager.Preview("two");await manager.Apply(new(plan.Id,plan.Digest));await manager.Wait();
             check((await manager.State()).Operation?.Stage=="Complete"&&runtime.Instances.Count==2,"A profile accepts and starts two distinct workstation users and GPUs");
@@ -69,13 +70,53 @@ static class ParallelLoadTests
             check(runtime.Preparations==preparations&&(await manager.State()).Operation?.Stage=="Failed","Failed seat teardown cannot replace peripheral intent or start a conflicting desktop");
         }finally{Directory.Delete(root,true);}
     }
+    static async Task PreviewHistory(Action<bool,string> check,string root,GpuDevice[] gpus,Workload a,Workload b)
+    {
+        using var store=new ProfileStore(root);
+        var runtime=new Runtime{Gpus=gpus};runtime.Release.TrySetResult();
+        var manager=new ProfileManager(store,runtime,new Gateway());
+        var owner=b with{Devices=new(Controllers:["controller:"+new string('b',64)])};
+        var original=await manager.Save(new("pair","Pair",0,[a,owner]));
+        await manager.Save(new("solo","Solo",0,[a]));
+        await runtime.Start(a);
+        var secondary=await runtime.Start(owner);
+        runtime.Instances[b.Id]=secondary with{Fingerprint="legacy-seat:"+secondary.Fingerprint};
+
+        // A non-profile value will fail deserialization if the preview reads past the needed definitions.
+        store.Put("revision","0/1","unread");
+        var plan=await manager.Preview("solo");
+        check(plan.Steps.Any(s=>s.WorkloadId==a.Id&&s.Kind=="Stop"),"Current profiles resolve a legacy controller owner without reading revisions");
+
+        await manager.Save(original with{Workloads=[a,b]});
+        store.Put("active","current",original);
+        var before=runtime.Observations;
+        var (switchPlan,review)=await manager.PreviewSwitch("solo",includeReview:true);
+        check(switchPlan.Steps.Any(s=>s.WorkloadId==a.Id&&s.Kind=="Stop"),"An edited profile can still resolve its active controller assignment without history");
+        check(runtime.Observations==before+1 && review?.Active?.Id==original.Id && review.Profiles.Length==0 &&
+            review.Runtime.Generation==switchPlan.ObservationGeneration,"Switch review reuses the plan observation and needs no fallback profiles when the active profile covers all stops");
+
+        store.Remove("active","current");store.Remove("revision","0/1");
+        store.Put("revision","zzz/1","unread");
+        plan=await manager.Preview("solo");
+        check(plan.Steps.Any(s=>s.WorkloadId==a.Id&&s.Kind=="Stop"),"A mismatched current fingerprint falls back to the matching revision and stops reading there");
+
+        runtime.Instances[b.Id]=secondary with{Fingerprint="unknown"};
+        await manager.Save(new("idle","Idle",0,[]));
+        plan=await manager.Preview("idle");
+        check(plan.Steps.Count(s=>s.Kind=="Stop")==2,"A preview with no workstation to keep skips history even for unknown instances");
+        before=runtime.Observations;
+        var (unload,partial)=await manager.PreviewSwitch(null,includeReview:true);
+        check(runtime.Observations==before+1 && unload.Unload && partial?.Profiles.SelectMany(p=>p.Workloads).Any(w=>w.Id==b.Id)==true,
+            "Unload review retains fallback desktop names for a partial load with no active profile");
+    }
     sealed class Runtime:IWorkloadRuntime
     {
         public readonly System.Collections.Concurrent.ConcurrentDictionary<string,RuntimeInstance> Instances=new();
         public readonly System.Collections.Concurrent.ConcurrentDictionary<string,int> Attempts=new();
         public GpuDevice[] Gpus=[];public bool Fail=true,FailStop;public int ReachCount=2,Preparations;int concurrent;public int MaxConcurrent;
         public TaskCompletionSource Both=new(TaskCreationOptions.RunContinuationsAsynchronously),Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<RuntimeObservation> Observe()=>Task.FromResult(new RuntimeObservation("generation",Gpus,Instances.Values.OrderBy(i=>i.Id).ToArray()));
+        public int Observations;
+        public Task<RuntimeObservation> Observe(){Interlocked.Increment(ref Observations);return Task.FromResult(new RuntimeObservation("generation",Gpus,Instances.Values.OrderBy(i=>i.Id).ToArray()));}
         public async Task<RuntimeInstance> Start(Workload w)
         {
             Attempts.AddOrUpdate(w.Id,1,(_,n)=>n+1);var active=Interlocked.Increment(ref concurrent);MaxConcurrent=Math.Max(MaxConcurrent,active);if(active==ReachCount)Both.TrySetResult();

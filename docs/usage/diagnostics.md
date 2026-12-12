@@ -121,4 +121,4 @@ from card names or runtime indices; several cards can have identical names.
 The owner subsequently confirmed that game rendering, Moonlight input and sound
 worked on the RTX 3090. This does not establish compatibility for every game or
 multi-workstation configuration. For a new regression, collect fresh reports and
-download the Proton log through **Files → Workstation files**; see [Files](files.md).
+download the Proton log through **Storage manager → Files → Workstation files**; see [Files](files.md).

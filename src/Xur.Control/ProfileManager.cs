@@ -16,8 +16,9 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
             j.Plan.Steps.Where((s,i)=>done.Contains(i)).Select(Describe).ToArray(),
             current.Length>0?string.Join("; ",current.Select(i=>Describe(j.Plan.Steps[i]).Description)):null);
     }
-    void Idle()
+    void Idle(bool storage=false)
     {
+        if(!storage&&Transfer is {Busy:true})throw new InvalidOperationException("Wait for the storage move to finish.");
         if(worker is {IsCompleted:false} || store.Get<Journal>("journal","current") is { Stage:not ("Complete" or "Cancelled") })
             throw new InvalidOperationException("Finish or resume the current profile change first.");
     }
@@ -31,7 +32,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     Profile StationNames(Profile profile)=>profile with {Workloads=profile.Workloads.Where(w=>!T3CodeWorkload.Is(w.Recipe)).Select(w=>w.Recipe.Kind=="Workstation" && store.Get<StationDefinition>("station",w.Id) is {} station?w with{Name=station.Name}:w).ToArray()};
     public async Task<StationDefinition[]> Stations()
     {await gate.WaitAsync();try{return store.List<StationDefinition>("station");}finally{gate.Release();}}
-    public bool UpdateBusy => worker is {IsCompleted:false};
+    public bool UpdateBusy => worker is {IsCompleted:false}||Transfer is {Busy:true};
     public async Task<Profile[]> ExportProfiles()
     {
         await gate.WaitAsync();try{return store.List<Profile>("profile");}finally{gate.Release();}
@@ -110,25 +111,49 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     }
     bool PeripheralHandoff(Profile target,RuntimeObservation observed)
     {
-        var known=store.List<Profile>("profile").Concat(store.List<Profile>("revision")).SelectMany(p=>p.Workloads).ToArray();
-        var previous=observed.Instances.Select(i=>known.FirstOrDefault(w=>w.Id==i.Id&&(w.Fingerprint==i.Fingerprint||"legacy-seat:"+w.Fingerprint==i.Fingerprint))).Where(w=>w?.Recipe.Kind=="Workstation").Cast<Workload>().ToArray();
+        // A handoff only changes the plan for a workstation that would otherwise be kept.
+        if(!target.Workloads.Any(w=>w.Recipe.Kind=="Workstation" &&
+            observed.Instances.Any(i=>i.Id==w.Id && i.State=="running" && i.Fingerprint==w.Fingerprint)))return false;
+
+        // An edited profile can differ from the active snapshot. Only search history
+        // for instances whose exact runtime definition is still missing.
+        var remaining=observed.Instances.ToDictionary(i=>i.Id,i=>i.Fingerprint);
+        var previous=new List<Workload>();
+        var profiles=store.Enumerate<Profile>("active").Prepend(target)
+            .Concat(store.Enumerate<Profile>("profile"))
+            .Concat(store.Enumerate<Profile>("revision"));
+        foreach(var profile in profiles)
+        {
+            foreach(var w in profile.Workloads)
+            {
+                if(!remaining.TryGetValue(w.Id,out var observedFingerprint))continue;
+                var fingerprint=w.Fingerprint;
+                if(observedFingerprint!=fingerprint && observedFingerprint!="legacy-seat:"+fingerprint)continue;
+                remaining.Remove(w.Id);
+                if(w.Recipe.Kind=="Workstation")previous.Add(w);
+            }
+            if(remaining.Count==0)break;
+        }
         static string Signature(IEnumerable<Workload> workloads)
         {
             var stations=workloads.Where(w=>w.Recipe.Kind=="Workstation").OrderBy(w=>w.Id).ToArray();
             var primary=stations.SingleOrDefault(w=>w.Devices?.Primary==true)?.Id??(stations.Length==1?stations[0].Id:null);
             return Canonical.Hash(new{Primary=primary,Claims=stations.Where(w=>w.Devices?.Primary!=true && w.Devices?.Usb is {Length:>0}).Select(w=>new{w.Id,Usb=w.Devices!.Usb!.Order().ToArray()}).ToArray(),Controllers=stations.Where(w=>w.Devices?.Controllers is {Length:>0}).Select(w=>new{w.Id,Controllers=w.Devices!.Controllers!.Order().ToArray()}).ToArray()});
         }
-        return previous.Length>0&&Signature(previous)!=Signature(target.Workloads);
+        return previous.Count>0&&Signature(previous)!=Signature(target.Workloads);
     }
-    public async Task<ProfilePlan> Preview(string id)
+    internal Task<(ProfilePlan Plan,ProfileState? Review)> PreviewSwitch(string? id,bool includeReview)=>
+        id==null?PreviewUnload(storage:false,includeReview):Preview(id,storage:false,includeReview);
+    public Task<ProfilePlan> Preview(string id)=>Preview(id,false);
+    async Task<ProfilePlan> Preview(string id,bool storage)=>(await Preview(id,storage,includeReview:false)).Plan;
+    async Task<(ProfilePlan Plan,ProfileState? Review)> Preview(string id,bool storage,bool includeReview)
     {
         await gate.WaitAsync();try
         {
-            Idle();var target=store.Get<Profile>("profile",id) ?? throw new InvalidOperationException("Profile not found.");
-            target=StationNames(SaveRepairs(target));
+            Idle(storage);var target=store.Get<Profile>("profile",id) ?? throw new InvalidOperationException("Profile not found.");
+            target=StationNames(storage?target:SaveRepairs(target));
             var observed=await runtime.Observe();ProfilePolicy.Validate(target,observed);await ValidateUsers(target);
-            var plan=new ProfilePlan(Guid.NewGuid().ToString("N"),"",observed.Generation,Epoch,target,ProfilePolicy.Steps(target,observed,PeripheralHandoff(target,observed)),DateTimeOffset.UtcNow.AddMinutes(5));
-            plan=plan with {Digest=Canonical.Hash(plan)};store.Put("plan",plan.Id,plan);return plan;
+            return SavePreview(target,observed,includeReview,unload:false);
         } finally {gate.Release();}
     }
     public async Task Delete(string id,long revision)
@@ -142,16 +167,33 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
             store.DeleteProfile(profile);
         }finally{gate.Release();}
     }
-    public async Task<ProfilePlan> PreviewUnload()
+    public Task<ProfilePlan> PreviewUnload()=>PreviewUnload(false);
+    async Task<ProfilePlan> PreviewUnload(bool storage)=>(await PreviewUnload(storage,includeReview:false)).Plan;
+    async Task<(ProfilePlan Plan,ProfileState? Review)> PreviewUnload(bool storage,bool includeReview)
     {
         await gate.WaitAsync();try
         {
-            Idle();var active=store.Get<Profile>("active","current");var observed=await runtime.Observe();
+            Idle(storage);var active=store.Get<Profile>("active","current");var observed=await runtime.Observe();
             if(active==null && observed.Instances.Length==0)throw new InvalidOperationException("No profile is loaded.");
             var target=(active ?? new Profile("unload","Running workloads",0,[])) with {Workloads=[]};
-            var plan=new ProfilePlan(Guid.NewGuid().ToString("N"),"",observed.Generation,Epoch,target,ProfilePolicy.Steps(target,observed),DateTimeOffset.UtcNow.AddMinutes(5),Unload:true);
-            plan=plan with {Digest=Canonical.Hash(plan)};store.Put("plan",plan.Id,plan);return plan;
+            return SavePreview(target,observed,includeReview,unload:true,active);
         }finally{gate.Release();}
+    }
+    (ProfilePlan Plan,ProfileState? Review) SavePreview(Profile target,RuntimeObservation observed,bool includeReview,bool unload,Profile? active=null)
+    {
+        var steps=ProfilePolicy.Steps(target,observed,!unload && PeripheralHandoff(target,observed));
+        var plan=new ProfilePlan(Guid.NewGuid().ToString("N"),"",observed.Generation,Epoch,target,steps,DateTimeOffset.UtcNow.AddMinutes(5),unload);
+        plan=plan with {Digest=Canonical.Hash(plan)};store.Put("plan",plan.Id,plan);
+        if(!includeReview)return (plan,null);
+
+        // Render from the same observation as the plan. Only partial loads can
+        // need fallback names for workloads outside both the active and target profiles.
+        if(!unload)active=store.Get<Profile>("active","current");
+        if(active!=null)active=StationNames(active);
+        var needsFallback=steps.Any(s=>s.Kind=="Stop" && active?.Workloads.Any(w=>w.Id==s.WorkloadId)!=true &&
+            !target.Workloads.Any(w=>w.Id==s.WorkloadId));
+        var fallback=needsFallback?store.List<Profile>("profile").Select(StationNames).ToArray():[];
+        return (plan,new ProfileState(fallback,active,observed,null));
     }
     bool TargetMatches(ProfilePlan plan)
     {
@@ -161,11 +203,12 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     }
     public async Task<ProfilePlan?> Plan(string id)
     {await gate.WaitAsync();try{return store.Get<ProfilePlan>("plan",id);}finally{gate.Release();}}
-    public async Task<Transition> Apply(Approval approval,ProfileSwitchOrigin? origin=null)
+    public Task<Transition> Apply(Approval approval,ProfileSwitchOrigin? origin=null)=>Apply(approval,origin,false);
+    async Task<Transition> Apply(Approval approval,ProfileSwitchOrigin? origin,bool storage)
     {
         await gate.WaitAsync();try
         {
-            Idle();var plan=store.Get<ProfilePlan>("plan",approval.Id) ?? throw new InvalidOperationException("Review the profile again.");
+            Idle(storage);var plan=store.Get<ProfilePlan>("plan",approval.Id) ?? throw new InvalidOperationException("Review the profile again.");
             if(plan.Digest!=approval.Digest || plan.Expires<=DateTimeOffset.UtcNow || plan.SourceEpoch!=Epoch || !TargetMatches(plan))
                 throw new InvalidOperationException("The preview changed or expired. Review the profile again.");
             var now=await runtime.Observe();
@@ -176,10 +219,12 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
             worker=Task.Run(Run);return View(journal)!;
         }finally{gate.Release();}
     }
-    public async Task Resume(bool automatic=false)
+    public Task Resume(bool automatic=false)=>ResumeCore(automatic,false);
+    async Task ResumeCore(bool automatic,bool storage)
     {
         await gate.WaitAsync();try
         {
+            if(!storage&&Transfer is {Busy:true})throw new InvalidOperationException("Wait for the storage move to finish.");
             var j=store.Get<Journal>("journal","current");
             if(j==null || j.Stage is "Complete" or "Cancelled" || worker is {IsCompleted:false} || automatic && j.Stage=="Failed")return;
             if(j.Stage!="Cancelling" && !j.Plan.Unload)j=await RepairForResume(j);
@@ -190,6 +235,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     {
         await gate.WaitAsync();try
         {
+            if(Transfer is {Busy:true})throw new InvalidOperationException("Wait for the storage move to finish.");
             var j=store.Get<Journal>("journal","current");
             if(j==null || operationId!=null && j.Plan.Id!=operationId)throw new InvalidOperationException("This profile change is no longer current. Refresh the page.");
             if(j.Stage is "Cancelled" or "Cancelling")return;

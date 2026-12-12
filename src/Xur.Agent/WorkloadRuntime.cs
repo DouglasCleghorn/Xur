@@ -33,6 +33,8 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
         if(result.ExitCode!=0)throw new InvalidOperationException("DinD could not be prepared. "+Redaction.Logs(result.Output));
     }
     public Func<string,bool> PersistedOwner {get;set;} = _=>false;
+    public Func<bool> PersistedEnabled {get;set;} = ()=>false;
+    public bool PersistedBusy=>PersistedEnabled()||Definitions().Any(Persisted);
     public bool IndependentT3 {get;set;}
     bool Persisted(Workload w)=>PersistedOwner(w.Id)||(IndependentT3&&T3CodeWorkload.Is(w.Recipe));
     public Workload[] SavedWorkloads()=>Definitions();
@@ -45,19 +47,22 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
     }
     Task? storageMove;
     public bool StorageMoveBusy=>storageMove is {IsCompleted:false};
-    public async Task MoveStorage(DataStorageRequest request)
+    public async Task<string> MoveStorage(DataStorageRequest request,Action? completed=null)
     {
         if(StorageMoveBusy)throw new InvalidOperationException("A storage move is already running.");
         if(!await gate.WaitAsync(0))throw new InvalidOperationException("Wait for the current workload change before moving storage.");
         try
         {
+            if(PersistedBusy)throw new InvalidOperationException("Disable Persisted Compute services before moving storage.");
             if(Definitions().Length>0)throw new InvalidOperationException("Unload all profiles before moving storage.");
             if(File.Exists("/var/lib/xur/app/maintenance"))throw new InvalidOperationException("Wait for the application update before moving storage.");
+            var id=Guid.NewGuid();
             storageMove=Task.Run(async()=>{
-                try{await storage.Move(request);}
+                try{await storage.Move(request,id);completed?.Invoke();}
                 catch(Exception error){Console.Error.WriteLine("Storage move: "+Redaction.Logs(error.Message));}
                 finally{gate.Release();}
             });
+            return id.ToString("N");
         }
         catch{gate.Release();throw;}
     }
@@ -230,9 +235,11 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
             }
             cancellationToken.ThrowIfCancellationRequested();
             catalog.Verify(w.Recipe);
-            if(w.Recipe.Kind=="Model" || UnslothWorkload.Is(w.Recipe))await storage.Require("models");
+            var needsLibrary=storage.NeedsModelLibrary(w.Recipe);
+            if(needsLibrary)await storage.Require("models");
             if(UnslothWorkload.Is(w.Recipe))await storage.Require("unsloth");
-            var storageConnections=w.Recipe.Kind=="Model"||UnslothWorkload.Is(w.Recipe)||T3CodeWorkload.Is(w.Recipe)&&T3Storage.Read().Models?storage.StorageConnections():[];
+            if(SharedModelCache.Applies(w))await storage.RequireItems(w.Recipe);
+            var storageConnections=needsLibrary||T3CodeWorkload.Is(w.Recipe)&&T3Storage.Read().Models?storage.StorageConnections():[];
             var network=await NetworkShares.RequireMounts(w,storageConnections);
             Directory.CreateDirectory(directory);
             var observed=await ObserveUnlocked();ProfilePolicy.Validate(new("runtime","Runtime",1,[w]),observed);
@@ -339,13 +346,18 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
                 }
                 else args.AddRange(["--volume","xur-cache-"+w.Id+":/root/.cache:Z"]);
                 if(UnslothWorkload.Is(w.Recipe))args.AddRange(UnslothRuntime.ModelArguments(Path.GetDirectoryName(directory)!,part=>storage.PathFor("models",part),storage.Config().Locations.GetValueOrDefault("models")?.ConnectionId!=null));
-                if(w.Recipe.Kind=="Model"&&w.Recipe.Hub!=null)args.AddRange(SharedModelCache.Arguments(storage));
+                if(UnslothWorkload.Is(w.Recipe))args.AddRange(storage.ItemArguments(w.Recipe,"/shared-models/huggingface"));
+                if(w.Recipe.Kind=="Model"&&w.Recipe.Hub!=null)
+                {
+                    args.AddRange(SharedModelCache.Arguments(storage));
+                    args.AddRange(storage.ItemArguments(w.Recipe,"/root/.cache/huggingface"));
+                }
                 if(w.Recipe.Engine=="audio.cpp")args.AddRange(await AudioCppRuntime.Arguments(storage.PathFor("models","models"),w.Id,selected.SelectMany(g=>g.Nodes).Distinct().ToArray(),networkStorage:storageConnections.Length>0));
                 args.AddRange(TimezoneSettings.ContainerArguments());
                 if(w.Recipe.Kind=="Model" && w.Recipe.Hub!=null)args.AddRange(new HuggingFaceCredentials(Path.GetDirectoryName(directory)!).ContainerArguments());
                 args.AddRange(T3CodeWorkload.Is(w.Recipe)?await T3CodeGpuAccess.Arguments(observed.Gpus):ModelGpuArguments.For(w,observed.Gpus));
-                if(model!=null)args.AddRange(["--volume",model+":/model.gguf:"+(storageConnections.Length>0?"ro":"ro,z")]);
-                if(modelFiles!=null)args.AddRange(["--volume",modelFiles+":/models:"+(storageConnections.Length>0?"ro":"ro,z")]);
+                if(model!=null)args.AddRange(["--volume",storage.ModelVolume(model,"/model.gguf")]);
+                if(modelFiles!=null)args.AddRange(["--volume",storage.ModelVolume(modelFiles,"/models")]);
                 if(w.Recipe.Engine is "vLLM" or "vLLM-Omni")args.AddRange(["--entrypoint","vllm"]);
                 if(T3CodeWorkload.Is(w.Recipe))
                 {
@@ -460,8 +472,8 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
     async Task<string?> DownloadModel(ModelAsset? model)
     {
         if(model==null)return null;
-        var models=storage.PathFor("models","models");Directory.CreateDirectory(models);
-        var path=Path.Combine(models,model.Sha256+".gguf");
+        var path=storage.ItemPath("models/"+model.Sha256+".gguf");
+        var models=Path.GetDirectoryName(path)!;Directory.CreateDirectory(models);
         if(File.Exists(path) && new FileInfo(path).Length==model.Bytes)
         {await using var existing=File.OpenRead(path);if(Convert.ToHexStringLower(await System.Security.Cryptography.SHA256.HashDataAsync(existing))==model.Sha256)return path;}
         if(await SharedModelCache.ImportAsset(storage,model) is {} shared)return shared;
@@ -483,7 +495,7 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
     async Task<string?> DownloadFiles(ModelFile[]? files)
     {
         if(files==null)return null;
-        var root=Path.Combine(storage.PathFor("models","model-sets"),Canonical.Hash(files));Directory.CreateDirectory(root);
+        var root=storage.ItemPath("model-sets/"+Canonical.Hash(files));Directory.CreateDirectory(root);
         foreach(var file in files)
         {
             var target=Path.Combine(root,file.Name);var source=await DownloadModel(file.Asset);

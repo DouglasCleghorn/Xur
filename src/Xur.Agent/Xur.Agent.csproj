@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup><ProjectReference Include="../Xur.Domain/Xur.Domain.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../Xur.Util.Core/Xur.Util.Core.csproj" /></ItemGroup>
   <ItemGroup>
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
     <Content Include="../../tools/Xur.Streaming/upstream-lock.json" Link="streaming-lock.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

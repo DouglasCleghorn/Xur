@@ -16,4 +16,4 @@ public record StorageUsageRow(StorageFilesystem? Filesystem,StorageDiskUsage[] D
     }
 }
 public record StorageCategory(string Name,string[] Paths,long? Bytes,string? Error=null);
-public record StorageUsageSnapshot(DateTimeOffset? CapturedAt,bool Scanning,StorageFilesystem[] Filesystems,StorageDiskUsage[] Disks,StorageCategory[] Categories,string? Error=null,ContainerVolume[]? Volumes=null,string? TelemetryError=null);
+public record StorageUsageSnapshot(DateTimeOffset? CapturedAt,bool Scanning,StorageFilesystem[] Filesystems,StorageDiskUsage[] Disks,StorageCategory[] Categories,string? Error=null,ContainerVolume[]? Volumes=null,string? TelemetryError=null,StorageInventory? Inventory=null);

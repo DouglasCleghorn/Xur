@@ -7,7 +7,7 @@ import importlib.machinery,importlib.util,json,os,pathlib,re,shlex,subprocess,te
 repo=pathlib.Path(__file__).resolve().parents[2]
 def load(name,path):
  loader=importlib.machinery.SourceFileLoader(name,str(repo/path));spec=importlib.util.spec_from_loader(name,loader);m=importlib.util.module_from_spec(spec);loader.exec_module(m);return m
-channel=re.search(r'public const string Channel = "([^"]+)"', (repo/'tools/Xur.Util/OsUpdate.cs').read_text()).group(1)
+channel=re.search(r'public const string Channel = "([^"]+)"', (repo/'src/Xur.Util.Core/OsUpdate.cs').read_text()).group(1)
 updater=types.SimpleNamespace(CHANNEL=channel,read=lambda p:json.loads(p.read_text()))
 ks=(repo/'os/installer/install-template.ks').read_text();calls=[]
 bootc=shlex.split(next(line for line in ks.splitlines() if line.startswith('bootc ')))

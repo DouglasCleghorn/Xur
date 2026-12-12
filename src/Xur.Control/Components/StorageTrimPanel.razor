@@ -1,0 +1,87 @@
+<section class="trim-panel" aria-labelledby="trim-heading" data-storage-panel="trim" hidden="@(!Visible)">
+    <h2 id="trim-heading" class="sr-only">SSD TRIM</h2>
+    @if(TrimStarted) { <p class="notice" role="status">TRIM started. Its result appears below when it finishes.</p> }
+    @if(TrimError) { <p role="alert">TRIM could not start. Another operation may be running or the storage device changed. Refresh and try again.</p> }
+    @if(Status is not {} trim) { <p>TRIM status unavailable.</p> }
+    else
+    {
+        var active=Field(trim.Timer,"ActiveState");
+        var next=Field(trim.Timer,"NextElapseUSecRealtime");
+        var lastRun=Field(trim.LastScheduledRun,"ExecMainExitTimestamp");
+        var result=Field(trim.LastScheduledRun,"Result");
+        var groups=trim.Mounts.Where(m=>m.Ssd).GroupBy(m=>string.IsNullOrEmpty(m.Uuid)?Source(m):m.Uuid).ToArray();
+        <div class="trim-schedule">
+            <div><span><StorageIcon Name="clock" /> Automatic TRIM</span>
+                <strong class="storage-state" data-state="@(active=="active"?"on":"off")">@(active switch {"active"=>"Schedule enabled",null=>"Schedule unavailable",_=>"Schedule inactive"})</strong>
+            </div>
+            <div><span>Next scheduled run</span><strong>@ScheduleTime(next)</strong></div>
+            <div><span>Last scheduled run</span>
+                <strong>@ScheduleTime(lastRun)</strong>
+                @if(result!=null&&(lastRun!=null||result!="success")) { <small class="@(result=="success"?"":"error")">@(result=="success"?"Completed":result)</small> }
+            </div>
+        </div>
+        <div class="trim-grid trim-columns" aria-hidden="true"><span>SSD &amp; mount</span><span>Support</span><span>Last manual TRIM</span></div>
+        @foreach(var group in groups)
+        {
+            var mount=group.OrderByDescending(m=>m.TrimSupported&&!m.ReadOnly).ThenBy(m=>m.Path.Length).First();
+            var last=trim.Results.FirstOrDefault(r=>group.Any(m=>m.Id==r.Id));
+            var drive=Drives.FirstOrDefault(d=>d.Filesystem.Source==Source(mount)||d.Filesystem.Mounts.Contains(mount.Path));
+            <article class="trim-grid trim-row" style="@drive?.ColorStyle">
+                <div class="storage-device">
+                    <StorageIcon Name="drive" />
+                    <div>
+                        <strong>@(drive?.Name??Source(mount))</strong>
+                        <small><a href="@StorageFiles.Url(mount.Path)">@mount.Path</a> · @mount.Type</small>
+                        <details><summary>Device path</summary><code class="mount-path">@mount.Source</code></details>
+                    </div>
+                </div>
+                <span class="storage-state" data-state="@(!mount.ReadOnly&&mount.TrimSupported?"on":"")">@(mount.ReadOnly?"Read only":mount.TrimSupported?"Discard supported":"Discard unavailable")</span>
+                <div class="trim-result" role="status">
+                    @if(last!=null)
+                    {
+                        <strong class="@(last.Success==false?"error":"")">@(last.Success==true?"Completed":last.Success==false?"Failed":"Running")</strong>
+                        <time>@((last.FinishedAt??last.StartedAt).ToLocalTime().ToString("g"))</time>
+                        @if(last.Message.Length>0){<span>@last.Message</span>}
+                    }
+                    else { <span>No manual TRIM recorded</span> }
+                </div>
+                @if(mount.TrimSupported&&!mount.ReadOnly)
+                {
+                    <form method="post" action="/storage/trim">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="id" value="@mount.Id" />
+                        <button class="secondary" disabled="@trim.Busy">Trim SSD</button>
+                    </form>
+                }
+            </article>
+        }
+        @if(groups.Length==0) { <p>No mounted SSDs reported.</p> }
+        @if(trim.Busy) { <p role="status">TRIM is running. This page refreshes when it finishes.</p><script src="/trim-status.js" defer></script> }
+        <p class="trim-note">TRIM tells the SSD which blocks are unused. Your files and available space stay the same.</p>
+        <details class="storage-help"><summary>Scheduled TRIM</summary><pre>@trim.Timer
+@trim.LastScheduledRun</pre></details>
+    }
+</section>
+@code {
+    [Parameter] public TrimStatus? Status {get;set;}
+    [Parameter] public StorageDrive[] Drives {get;set;}=[];
+    [Parameter] public bool Visible {get;set;}
+    [Parameter] public bool TrimStarted {get;set;}
+    [Parameter] public bool TrimError {get;set;}
+    static string Source(StorageMount mount)=>mount.Source.Split('[')[0];
+    static string ScheduleTime(string? value)
+    {
+        if(value==null)return "Not reported";
+        // Keep the appliance's timezone. Unrecognized systemd formats stay readable verbatim.
+        var parts=value.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        var culture=System.Globalization.CultureInfo.InvariantCulture;
+        return parts.Length==4&&DateTime.TryParseExact(parts[1]+" "+parts[2],"yyyy-MM-dd HH:mm:ss",culture,System.Globalization.DateTimeStyles.None,out var time)
+            ?time.ToString("MMM d, yyyy · HH:mm",culture)+" "+parts[3]
+            :value;
+    }
+    static string? Field(string text,string name)
+    {
+        var value=text.Split('\n').FirstOrDefault(line=>line.StartsWith(name+"=",StringComparison.Ordinal))?[(name.Length+1)..].Trim();
+        return value is "" or "n/a"?null:value;
+    }
+}

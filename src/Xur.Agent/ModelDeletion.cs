@@ -15,7 +15,12 @@ public sealed partial class ModelLibrary
             throw new InvalidOperationException("Mount this storage first. Only models in Xur-managed storage can be deleted here.");
         string target=path;
         var hub=Path.Combine(ModelsRoot,"huggingface","hub");
-        if(Within(path,hub))
+        var moved=storage?.Bindings().FirstOrDefault(p=>p.Value.Path==path||Within(path,p.Value.Path));
+        if(moved is {Key:not null} placement)
+        {
+            if(placement.Key.StartsWith(StorageItem.HubPrefix,StringComparison.Ordinal))target=placement.Value.Path;
+        }
+        else if(Within(path,hub))
         {
             var repo=Path.GetRelativePath(hub,path).Split('/')[0];
             if(repo.StartsWith("models--",StringComparison.Ordinal))target=Path.Combine(hub,repo);
@@ -48,6 +53,8 @@ public sealed partial class ModelLibrary
     {
         // T3 Code's shared storage access does not make it an owner of every
         // model. Protect actual recipe assets and workload-specific caches.
+        foreach(var (key,item) in storage?.Bindings()??[])
+            if(Overlaps(target,item.Path)){target=storage!.BasePath(key,storage.Config());break;}
         foreach(var w in workloads)
         {
             var assets=(w.Recipe.Model is {} asset?new[]{asset}:[]).Concat(w.Recipe.Files?.Select(f=>f.Asset)??[]);
@@ -69,13 +76,14 @@ public sealed partial class ModelLibrary
         try
         {
             if(!request.Confirm)throw new InvalidOperationException("Confirm permanent model deletion first.");
-            if(storage!=null)await storage.Require("models");
             ModelFolder model;lock(gate)model=snapshot.Models.SingleOrDefault(m=>m.Path==request.Path)
                 ??throw new InvalidOperationException("This model is no longer listed. Search storage again.");
+            if(storage!=null)await storage.RequireModelPath(model.Path);
             var target=DeleteTarget(model);
             if(target!=request.DeletePath)throw new InvalidOperationException("The model location changed. Refresh the page and confirm its new location.");
             RequireUnused(target,workloads);
             if(Directory.Exists(target))Directory.Delete(target,true);else File.Delete(target);
+            if(storage!=null)await storage.ForgetDeletedModel(target);
             lock(gate)
             {
                 // One HF repository may appear as several snapshots or files.

@@ -2,7 +2,8 @@
 
 Xur uses one local VictoriaMetrics single-node instance for time-series history.
 GPU monitoring (15-second cadence), network monitoring (5-second cadence), disk
-usage/endurance (5-minute cadence), and model-benchmark GPU readings (2-second cadence) use the shared
+usage/endurance (5-minute cadence), HTTP histograms (15-second cadence) and
+model-benchmark GPU readings (2-second cadence) use the shared
 `src/Xur.Domain/VictoriaMetrics.cs` codec. Collection continues without viewers.
 CPU and memory utilization in the system status are current snapshots,
 not historical collectors. New histories must use this same storage boundary.
@@ -64,8 +65,9 @@ SIGKILL can lose recent buffered samples. Clean shutdown persists them.
 
 Normal collection pushes samples directly to VictoriaMetrics's RAM; it does not
 force disk flushes or merges. Failed monitoring writes retry in a RAM-only queue
-bounded to 32,768 readings per collector. Full queues drop oldest readings and
-report the cumulative drop count. Recent monitoring samples also remain in the
+bounded to 32,768 readings per hardware collector or 4,096 histograms per HTTP
+collector. Full queues drop the oldest readings and report the loss. Recent
+hardware samples also remain in the
 existing bounded 24-hour RAM caches for live views during outages. Neither cache
 is a second durable store. A failed benchmark write marks that sample explicitly
 as unavailable in VM; its complete reading still goes into the permanent result
@@ -89,8 +91,8 @@ Network byte counters are stored as high/low 32-bit halves, retaining integers
 above 2^53 exactly. A submillisecond-tick field preserves original .NET timestamps;
 the time-series identity is still entity plus millisecond (collectors sample much
 more slowly). The 1 ms deduplication interval makes retries idempotent without
-coarsening collector cadence. Queries reconstruct raw readings rather than using
-PromQL range evaluation/interpolation. Each read is bounded to 64 MiB / 200,000 rows. Monitoring queries split current
+coarsening collector cadence. Hardware queries reconstruct raw readings. Each
+read is bounded to 64 MiB / 200,000 rows. Monitoring queries split current
 entities into groups of eight so hosts with many interfaces stay within those
 limits.
 
@@ -123,6 +125,44 @@ sudo curl --unix-socket /run/xur-metrics/metrics.sock -G \
   --data-urlencode 'match[]={kind="storage",run=""}' \
   http://localhost/api/v1/export
 ```
+
+## HTTP performance
+
+Control, Agent and Gateway listen to ASP.NET Core's
+`http.server.request.duration` on installed systems. Each completed request
+contributes to a histogram, including redirects, 304s and errors. The measurement
+includes server time through response completion. Long streams and proxy routes
+can therefore dominate the list. Model lab measures time to first token separately.
+
+The collector uses `kind="http"` and a bounded entity such as
+`control POST /api/profiles/{id}/preview`. The template comes from `http.route`.
+Missing or oversized templates share `(unmatched)`, and unknown methods share
+`OTHER`. The collector never reads the raw URL, route values, query, identity,
+or request body. The same route on two services has independent measurements.
+
+Every 15 seconds each process swaps its in-memory counters and submits deltas
+via the shared codec. `xur_http_requests`, `xur_http_client_errors` (4xx) and
+`xur_http_server_errors` (5xx) count responses in that interval.
+`xur_http_duration_seconds_bucket` holds sparse, non-cumulative counts in fixed
+`vmrange` intervals with 16 buckets per doubling. Timestamps mark the flush.
+A collector accepts up to 1,024 method/template pairs per interval, retains
+up to 4,096 pending rows during an outage and logs failures and drops to the
+service journal. Collection needs no open browser and issues no database
+requests on the HTTP request path.
+
+Authenticated `GET /api/monitoring/http?service=control&minutes=15` returns one
+report per service and time range. Allowed services are `control`, `agent` and
+`gateway`. The 15, 60 and 1,440 minute ranges show p99 in 15-second, one-minute
+and 15-minute intervals respectively. Full-range p50, p95 and p99 in milliseconds
+use `histogram_quantiles` over the sum of each bucket's deltas, so each request
+has the same weight. Gaps indicate missing samples. Reports share a 15-second
+cache and return HTTP 503 on query failure. Failed queries can be retried
+after one second. Diagnostics and testing keys have
+read access. To investigate update notice refreshes, compare Control's
+`GET /updates/notice` with Agent's `GET /updates/window` over the same range.
+The initial page render and local console also read the Agent endpoint, so
+the request counts can differ. For full OS update status, compare Control's
+`GET /api/updates` with Agent's `GET /updates`.
 
 ## Migration and recovery
 
@@ -165,5 +205,6 @@ python3 tests/Xur.Integration.Tests/victoriametrics.py
 ```
 
 The integration test uses the pinned binary in an isolated ignored data directory,
-checks actual import/export and restart persistence, and never touches the host's
+checks actual import/export, request-weighted HTTP percentiles, fresh intervals
+and restart persistence, and never touches the host's
 installed telemetry service or database.

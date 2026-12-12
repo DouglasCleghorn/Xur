@@ -1,5 +1,44 @@
 # Screenshot and artwork register
 
+- On 2026-12-12 we reviewed `image.png` in the private T3 conversation about
+  profile switch performance. The Profiles page capture shows repeated update
+  requests in the DevTools Network panel. The capture date and installed
+  version are unknown. It shows a partial private hostname. Keep the image
+  in the private conversation.
+
+- 2026-12-12. The working tree based on `3bbe0eb` refreshed the private
+  `.build/evidence/storage-dashboard/*.png` and `.build/evidence/files-grid/*.png`
+  capture families. They cover the storage tabs from 320 to 1440 pixels,
+  including model transfers, share connections and hosting, disk filters,
+  scheduled TRIM and inherited destinations. The Settings and Storage
+  regression captures are in `.build/fast/control-panel/{settings,storage}-*.png`.
+  Privacy review confirmed synthetic models, file paths, timer values, profile
+  names and network addresses. No live credentials or host data appear.
+  Keep these captures local and regenerate when the affected controls change.
+
+- 2026-12-11. Private Files tab captures from the working tree based on
+  `3bbe0eb` cover desktop and phone navigation, shared filesystems, item
+  details, sorting by allocated size and the Change drive shortcut.
+  The files are under `.build/evidence/files-grid/{files,storage,details}-*.png`
+  and `.build/evidence/storage-dashboard/{files,folder}-*.png`. Privacy review
+  confirmed the drives, file names, users and paths are synthetic. Regenerate
+  after Files layout or menu changes. Keep these test captures out of releases.
+
+- 2026-12-11. The private T3 attachment named `image.png`
+  (`image_b34f3110-dff9-4328-bb34-3019d188d983`) supplied the design reference
+  for the Storage capacity strip and drive comparison. The original capture
+  date and version are unknown. It contains a presenter, browser tabs, private
+  host details and storage readings. Keep it in the conversation only.
+
+- 2026-12-11. Private Storage manager test captures from the working tree
+  based on `3bbe0eb` live under `.build/evidence/storage-dashboard/*.png`.
+  They cover the eight manager tabs, low-space and category filters, scheduled
+  TRIM details and move review at desktop, tablet and phone widths. The Files,
+  Settings and Storage regression captures under `.build/fast/control-panel/`
+  also use synthetic fixtures. Privacy review covers invented paths, capacities,
+  shares, model names and profiles. No live files, credentials or user accounts
+  appear. Regenerate after navigation or layout changes.
+
 - 2026-12-10: The two private T3 attachments named `image.png`
   (`image_30a99ce7-ddee-46a8-a4a1-d1cc4f3beaa4` and
   `image_0ee0548e-6ca4-4028-b5fa-c8c8973cafd7`) show the BF16 and FP8

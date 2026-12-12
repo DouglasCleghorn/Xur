@@ -160,6 +160,7 @@
         "type": "Project",
         "dependencies": {
           "Xur.Domain": "[1.0.0, )",
+          "Xur.Util.Core": "[1.0.0, )",
           "YamlDotNet": "[18.1.0, )"
         }
       },
@@ -197,6 +198,12 @@
         "type": "Project",
         "dependencies": {
           "TeeForge": "[0.1.0, )"
+        }
+      },
+      "xur.util.core": {
+        "type": "Project",
+        "dependencies": {
+          "Xur.IO": "[1.0.0, )"
         }
       }
     }

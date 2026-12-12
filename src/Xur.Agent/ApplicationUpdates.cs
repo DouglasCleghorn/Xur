@@ -1,15 +1,24 @@
+using System.Text.Json;
+using Xur.Util;
 using Xur.Domain;
 namespace Xur.Agent;
 public sealed class ApplicationUpdates
 {
-    const string Program="/var/lib/xur/app/current/host/xurutil";
     readonly SemaphoreSlim gate=new(1,1);
-    public async Task<string> Status()
+    static SignedUpdater Updater()=>new(UpdatePaths.Installed,new Runtime(),new DurableFiles(),new Downloads());
+
+    public async Task<ApplicationUpdateStatus> Status(CancellationToken token)=>
+        (await Updater().Status(token)).Deserialize<ApplicationUpdateStatus>(JsonSerializerOptions.Web)
+            ?? throw new InvalidOperationException("Application update status is unavailable.");
+
+    static async Task Configure(string action,string[] arguments,string failure)
     {
-        var result=await Processes.Run(Program,["app-update","status"],15);
-        if(result.ExitCode!=0)throw new InvalidOperationException("Application update status is unavailable.");
-        return result.Output;
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try{await Updater().Execute(action,arguments,deadline.Token);}
+        catch(Exception e) when(e is UserError or IOException or UnauthorizedAccessException or JsonException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        {throw new InvalidOperationException(failure,e);}
     }
+
     public async Task Act(ApplicationUpdateRequest request)
     {
         await gate.WaitAsync();try
@@ -22,19 +31,19 @@ public sealed class ApplicationUpdates
                 if(request.Channel is not ("nightly" or "stable" or "local"))throw new InvalidOperationException("Choose nightly, stable or local build testing.");
                 if(request.Channel=="local" && (string.IsNullOrWhiteSpace(request.Server) || request.Server.Length>2048 || string.IsNullOrWhiteSpace(request.PublicKey) || request.PublicKey.Length>4096 || request.PublicKey.Contains("PRIVATE KEY",StringComparison.Ordinal)))
                     throw new InvalidOperationException("Enter a local server and its Ed25519 public key in PEM format. Never enter a private key.");
-                var saved=await Processes.Run(Program,request.Channel=="local"?["app-update","channel","local",request.Server!,"--",request.PublicKey!]:["app-update","channel",request.Channel],10);
-                if(saved.ExitCode!=0)throw new InvalidOperationException("Could not save the update channel. For local testing, enter a valid server address and an Ed25519 public key in PEM format.");return;
+                await Configure("channel",request.Channel=="local"?["local",request.Server!,request.PublicKey!]:[request.Channel],
+                    "Could not save the update channel. For local testing, enter a valid server address and an Ed25519 public key in PEM format.");
+                return;
             }
-            if(request.Action=="development") {
-                var saved=await Processes.Run(Program,["app-update","development",request.Development?"true":"false"],10);
-                if(saved.ExitCode!=0)throw new InvalidOperationException("Could not save local build testing setting.");
+            if(request.Action=="development")
+            {
+                await Configure("development",[request.Development?"true":"false"],"Could not save local build testing setting.");
                 return;
             }
             if(request.Action=="configure")
             {
                 if(string.IsNullOrWhiteSpace(request.Server) || request.Server.Length>2048)throw new InvalidOperationException("Enter the update server IP or domain.");
-                var configured=await Processes.Run(Program,["app-update","configure",request.Server],10);
-                if(configured.ExitCode!=0)throw new InvalidOperationException("Enable local build testing in Settings, then enter a valid server address.");
+                await Configure("configure",[request.Server],"Enable local build testing in Settings, then enter a valid server address.");
                 return;
             }
             var osUpdate=await Processes.Run("systemctl",["is-active","--quiet","xur-os-manual.service"],5);

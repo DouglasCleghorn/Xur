@@ -1,0 +1,203 @@
+@using static Xur.Control.Components.Pages.StorageUsagePage
+@{
+    var items=Usage.Inventory?.Items??[];
+    var transfer=Transfer?.Busy==true||!Locations.Busy&&(Transfer?.JobId==null||Transfer.JobId==Locations.Job?.Id)?Transfer:null;
+    var busy=Locations.Busy||transfer?.Busy==true;
+    var message=transfer?.Message??Locations.Job?.Message;
+    var canMove=Locations.Drives.Length>0;
+}
+<div id="data-storage" data-moving="@busy.ToString().ToLowerInvariant()" data-operation="@(transfer?.Busy==true?transfer.Id:null)">
+    <div class="transfer-notice" hidden="@(!busy&&message==null)" data-stage="@(transfer?.Stage??Locations.Job?.Stage)">
+        <p role="status" id="storage-move-status">@message</p>
+        <progress hidden="@(!busy)" aria-label="Move in progress"></progress>
+        @if(Locations.Job is {RetainedPaths.Length:>0} job)
+        {
+            <details><summary>Original locations</summary>
+                @foreach(var path in job.RetainedPaths) { <a href="@StorageFiles.Url(job.ItemMove?System.IO.Path.GetDirectoryName(path)!:path)"><code class="mount-path">@path</code></a> }
+            </details>
+        }
+        @if(!busy&&Locations.Job is {CopyPath:{} pathCopied,Stage:"Failed" or "Interrupted"})
+        {
+            <a href="@StorageFiles.Url(pathCopied)" data-copy-path>Inspect destination folder</a>
+        }
+        <a href="/profiles" hidden="@(transfer?.Stage!="Failed")" data-check-profile>Check profiles</a>
+    </div>
+    <section data-storage-panel="move" hidden="@(Active!="move")" aria-labelledby="move-heading">
+        <h2 id="move-heading" class="sr-only">Model library &amp; workspace</h2>
+        @if(Usage.Inventory is {Warnings.Length:>0} inventory)
+        {
+            <details class="inventory-warnings"><summary>Some items are unavailable</summary>
+                @foreach(var warning in inventory.Warnings){<p>@warning</p>}
+            </details>
+        }
+        @if(!canMove)
+        {
+            <p class="secondary-text">To move individual items, mount a writable ext4 or XFS data drive larger than 20 GiB. A writable network share can hold the whole library.</p>
+        }
+        @if(items.Length>0)
+        {
+            var workspaces=items.Count(IsWorkspace);
+            <div class="storage-toolbar move-toolbar">
+                <div class="storage-switch" role="group" aria-label="Filter movable items">
+                    <button type="button" data-move-scope="all" aria-pressed="true">All items <span>@items.Length</span></button>
+                    <button type="button" data-move-scope="library" aria-pressed="false">Library <span>@(items.Length-workspaces)</span></button>
+                    <button type="button" data-move-scope="workspace" aria-pressed="false">Workspace <span>@workspaces</span></button>
+                </div>
+                <StorageSearch Id="move-search" Label="Search items or profiles" Placeholder="Search items" Target="move-list" />
+                <select aria-label="Filter by drive" id="move-filter">
+                    <option value="">All drives</option>
+                    @foreach(var drive in items.Select(i=>i.Drive).Distinct()){<option value="@drive">@DriveName(drive)</option>}
+                </select>
+            </div>
+            <div class="item-tools">
+                <label><input type="checkbox" id="move-visible" disabled="@(busy||!canMove)" /> Select visible</label>
+                <span id="move-summary" role="status"></span>
+                <button id="move-reveal" class="quiet" type="button" hidden></button>
+                <button id="move-clear" class="quiet" type="button" hidden>Clear selection</button>
+                <button id="move-open" type="button" disabled>Move selected</button>
+            </div>
+            <div class="item-list" id="move-list">
+                <div class="item-grid item-columns"><span>Item</span><span>Saved profiles</span><span>Current drive</span><span>Size</span></div>
+                @foreach(var item in items.OrderByDescending(i=>i.Bytes))
+                {
+                    var matches=item.Keys.SelectMany(k=>references[k.StartsWith(StorageItem.WorkspacePrefix,StringComparison.Ordinal)?StorageItem.WorkspacePrefix:k]).ToArray();
+                    var profiles=matches.Select(m=>m.Profile).Distinct().ToArray();
+                    var title=item.Kind=="GGUF"&&matches.Length>0?matches[0].Recipe:item.Name;
+                    <article class="item-grid move-item" id="@("item-"+item.Id)" data-scope="@(IsWorkspace(item)?"workspace":"library")" data-drive="@item.Drive" data-bytes="@item.Bytes" data-name="@title">
+                        <div class="item-name">
+                            <label>
+                                <input type="checkbox" aria-label="@("Select "+title)" value="@item.Id" disabled="@(busy||!canMove)" />
+                                <strong>@title</strong>
+                            </label>
+                            <div>
+                                <span>@item.Kind</span>
+                                <details>
+                                    <summary>@item.Files @(item.Files==1?"file":"files")</summary>
+                                    @foreach(var path in item.Paths)
+                                    {
+                                        <a href="@StorageFiles.Url(item.BrowsePath(path))"><code class="mount-path">@path</code></a>
+                                    }
+                                </details>
+                            </div>
+                        </div>
+                        <span class="item-profiles">@(State==null?"Unavailable":profiles.Length>0?string.Join(", ",profiles):"No direct match")</span>
+                        <span class="item-source" style="@DriveStyle(item.Drive)">@DriveName(item.Drive)</span>
+                        <strong class="item-size">@Size(item.Bytes)</strong>
+                        <button type="button" data-move-one aria-label="@("Move "+title)" disabled="@(busy||!canMove)">Move
+                            <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6"/></svg>
+                        </button>
+                    </article>
+                }
+                <p class="empty-state" id="no-items" hidden>No matching items. <button id="move-reset" type="button" class="quiet">Clear filters</button></p>
+            </div>
+            <div class="move-note">
+                <span>Saved profile paths stay the same. Review the destination and available space before confirming.</span>
+            </div>
+        }
+        else
+        {
+            <p class="empty-state">@(Usage.Scanning?"Looking for movable items…":"No local library or workspace items found.")</p>
+        }
+    </section>
+    <dialog id="move-review" aria-labelledby="review-heading">
+        <h2 id="review-heading">Review move</h2>
+        <div id="review-items"></div>
+        <label for="move-destination">Destination drive</label>
+        <select id="move-destination">
+            <option value="system" data-free="@Locations.SystemAvailable" style="@DriveStyle("system")">@DriveName("system")</option>
+            @foreach(var drive in Locations.Drives)
+            {
+                <option value="@drive.Uuid" data-free="@drive.Available" style="@DriveStyle(drive.Uuid!)">@DriveName(drive.Uuid!)</option>
+            }
+        </select>
+        <div id="move-capacity" hidden>
+            <div><span>Free now</span><strong id="move-free"></strong></div>
+            <span class="move-space" aria-hidden="true"><span id="move-use"></span></span>
+            <div><span>Free after move</span><strong id="move-after"></strong></div>
+        </div>
+        <p id="review-profile"></p>
+        <p id="review-removal"></p>
+        <p id="review-status" role="status"></p>
+        <div class="actions">
+            <button type="button" class="secondary" id="move-cancel" autofocus>Cancel</button>
+            <button type="button" id="move-confirm" disabled>Confirm move</button>
+        </div>
+    </dialog>
+    <section class="storage-defaults" data-storage-panel="defaults" hidden="@(Active!="defaults")" aria-labelledby="storage-defaults">
+        <h2 id="storage-defaults">Storage defaults</h2>
+        <p class="secondary-text">Choose a drive for new data. The library and workspace follow the default unless you choose a separate destination.</p>
+        <div class="default-grid default-columns" aria-hidden="true"><span>Data</span><span>Current location</span><span>Destination</span></div>
+        @foreach(var id in new[]{"default","models","unsloth"})
+        {
+            var group=Locations.Groups.FirstOrDefault(g=>g.Id==id);
+            var selected=group?.Selection??Locations.DefaultSelection;
+            var current=selected=="inherit"?Locations.DefaultSelection:selected;
+            var available=group==null?Free(current):group.Available;
+            var currentName=Locations.NetworkShares?.FirstOrDefault(s=>s.Connection.Id==current)?.Connection.Name??DriveName(current);
+            <form method="post" class="default-grid storage-default" data-group="@id" data-current="@currentName">
+                <AntiforgeryToken />
+                <div class="default-data">
+                    <StorageIcon Name="@(id switch {"default"=>"drive","models"=>"model",_=>"folder"})" />
+                    <div>
+                        <label for="@("storage-"+id)">@(group?.Name??(id=="default"?"Default data drive":id=="models"?"Model library":"Unsloth workspace"))</label>
+                        @if(group!=null)
+                        {
+                            <details>
+                                <summary>Current folders</summary>
+                                @foreach(var path in group.Paths){<a href="@StorageFiles.Url(path)"><code class="mount-path">@path</code></a>}
+                            </details>
+                        }
+                    </div>
+                </div>
+                <div class="default-current">
+                    <span class="item-source" style="@DriveStyle(current)">@currentName</span>
+                    @if(available!=null) { <small>@Size(available.Value) free</small> }
+                </div>
+                <select id="@("storage-"+id)" name="destination" disabled="@busy">
+                    @if(id!="default"){<option value="inherit" selected="@(selected=="inherit")">Use default · @DriveName(Locations.DefaultSelection)</option>}
+                    <option value="system" selected="@(selected=="system")">@DriveName("system") @(Locations.SystemAvailable is {} free?"· "+Size(free)+" free":"")</option>
+                    @foreach(var drive in Locations.Drives)
+                    {<option value="@drive.Uuid" selected="@(selected==drive.Uuid)">@DriveName(drive.Uuid!) · @Size(drive.Available) free</option>}
+                    @if(id=="models")
+                    {
+                        @foreach(var connection in Locations.NetworkShares??[])
+                        {<option value="@connection.Connection.Id" selected="@(selected==connection.Connection.Id)" disabled="@connection.Connection.ReadOnly">@connection.Connection.Name · Network share @(connection.Connection.ReadOnly?"· Read only":"")</option>}
+                    }
+                    @if(selected is not ("system" or "inherit") && !Locations.Drives.Any(d=>d.Uuid==selected) && !(Locations.NetworkShares??[]).Any(c=>c.Connection.Id==selected))
+                    {<option value="@selected" selected>Unavailable drive · @selected</option>}
+                </select>
+                <button class="secondary" type="submit" disabled="@busy">Review change</button>
+                @if(group?.Error!=null){<p class="error" role="alert">@group.Error</p>}
+            </form>
+        }
+        <details class="storage-help">
+            <summary>What happens when I change a location?</summary>
+            <p>Xur copies and verifies the affected folders and keeps the originals. Items moved individually stay on their chosen drives. Use <a href="/storage?view=move">Move files</a> for individual items.</p>
+            <p>Only the model library can use a writable <a href="/storage/network">network share</a>. Disable T3 Code before changing storage if it is running.</p>
+        </details>
+    </section>
+    <script src="/storage-mover.js" defer></script>
+</div>
+@code {
+    [Parameter,EditorRequired] public string Active {get;set;}=null!;
+    [Parameter,EditorRequired] public StorageUsageSnapshot Usage {get;set;}=null!;
+    [Parameter,EditorRequired] public StorageDrive[] Drives {get;set;}=[];
+    [Parameter,EditorRequired] public DataStorageStatus Locations {get;set;}=null!;
+    [Parameter] public ProfileState? State {get;set;}
+    [Parameter] public StorageTransfer? Transfer {get;set;}
+    ILookup<string,(string Profile,string Recipe)> references=null!;
+    Dictionary<string,StorageDrive> byId=new();
+    protected override void OnParametersSet()
+    {
+        references=(from profile in State?.Profiles??[]
+                    from workload in profile.Workloads
+                    from key in StorageItem.References(workload.Recipe)
+                    select (key,profile.Name,Recipe:workload.Recipe.Name)).ToLookup(x=>x.key,x=>(x.Name,x.Recipe));
+        byId=Drives.Where(d=>d.Id!=null).DistinctBy(d=>d.Id).ToDictionary(d=>d.Id!);
+    }
+    static bool IsWorkspace(StorageItem item)=>item.Keys.Any(k=>k.StartsWith(StorageItem.WorkspacePrefix,StringComparison.Ordinal));
+    long? Free(string drive)=>drive=="system"?Locations.SystemAvailable:Locations.Drives.FirstOrDefault(d=>d.Uuid==drive)?.Available;
+    string? DriveStyle(string drive)=>byId.GetValueOrDefault(drive)?.ColorStyle;
+    string DriveName(string drive)=>byId.GetValueOrDefault(drive)?.Name??(drive=="system"?"System disk":
+        Locations.Drives.FirstOrDefault(d=>d.Uuid==drive)?.Source??"Unavailable drive");
+}

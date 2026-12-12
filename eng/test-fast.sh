@@ -52,6 +52,7 @@ node tests/Xur.Integration.Tests/station-add-user.cjs > .build/fast/station-add-
 node tests/Xur.Integration.Tests/settings-storage-ui.cjs > .build/fast/settings-storage-ui.json
 node tests/Xur.Integration.Tests/model-storage-controls.cjs > .build/fast/model-storage-controls.log
 node tests/Xur.Integration.Tests/storage-move-refresh.cjs > .build/fast/storage-move-refresh.json
+node tests/Xur.Integration.Tests/storage-dashboard.cjs > .build/fast/storage-dashboard.log
 node tests/Xur.Integration.Tests/files-ui.cjs > .build/fast/files-ui.json
 node tests/Xur.Integration.Tests/api-keys-ui.cjs > .build/fast/api-keys-ui.json
 node tests/Xur.Integration.Tests/model-lab-ui.cjs > .build/fast/model-lab-ui.json

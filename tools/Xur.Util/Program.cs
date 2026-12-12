@@ -234,15 +234,43 @@ public static class Program
         }
         var osUpdates = new Command("os-update", "Standalone upstream bootc updates and power guard");
         root.Subcommands.Add(osUpdates);
-        foreach (var name in new[] { "status", "power-status", "check", "stage", "rollback", "auto", "enable", "disable" })
+        var os = OsUpdate.Installed();
+        var notices = new UpdateNotices(os.Schedule, runtime);
+        foreach (var name in new[] { "status", "power-status", "check", "stage", "rollback", "auto", "initialize", "schedule", "skip", "enable", "disable" })
         {
             var command = new Command(name); osUpdates.Subcommands.Add(command);
-            Bind(command, async token =>
+            var payload = new Argument<string>("request") { Arity = name is "schedule" or "skip" ? ArgumentArity.ExactlyOne : ArgumentArity.ZeroOrOne };
+            if (name is "schedule" or "skip" or "enable" or "disable") command.Arguments.Add(payload);
+            command.SetAction(async (parsed, token) =>
             {
-                var result = await new OsUpdate("/var/lib/xur/updates", "/etc/xur/upstream.json", "/var/lib/xur/installed", runtime, files).Execute(name, token);
-                if (result is not null) Console.WriteLine(result.ToJsonString());
+                try
+                {
+                    var request = command.Arguments.Count > 0 && parsed.GetValue(payload) is { } json ? JsonNode.Parse(json)?.AsObject() : null;
+                    var result = await os.Execute(name, token, request: request, notify: window => notices.Notify(window, token));
+                    if (result != null) Console.WriteLine(result.ToJsonString());
+                    return 0;
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine(new JsonObject { ["error"] = error.Message }.ToJsonString());
+                    return 1;
+                }
             });
         }
+        var notify = new Command("notify");
+        var windowId = new Argument<string>("window-id");
+        var uid = new Argument<int>("uid");
+        notify.Arguments.Add(windowId); notify.Arguments.Add(uid); osUpdates.Subcommands.Add(notify);
+        notify.SetAction(async (parsed, token) =>
+        {
+            try
+            {
+                os.RequireInstalled();
+                await notices.Show(parsed.GetValue(windowId)!, parsed.GetValue(uid), token);
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine("xurutil: " + error.Message); return 1; }
+        });
         var bootc = new Command("bootc", "Capture native installer transfer progress without changing bootc arguments");
         var bootcArguments = new Argument<string[]>("arguments") { Arity = ArgumentArity.ZeroOrMore };
         bootc.Arguments.Add(bootcArguments); installer.Subcommands.Add(bootc);

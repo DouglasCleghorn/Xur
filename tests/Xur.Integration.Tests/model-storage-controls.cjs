@@ -18,12 +18,17 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
     const selection=route.request().postDataJSON();resolutions.push(selection);
     return route.fulfill({json:{id:'model-'+selection.ngramPlacement,name:'N-gram fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:1024}});
    }
-   if(url.pathname==='/api/storage/locations'){
+   if(url.pathname==='/api/storage/moves/preview')return route.fulfill({json:{request:route.request().postDataJSON(),digest:'review'}});
+   if(url.pathname==='/api/storage/moves'){
     if(route.request().method()==='POST'){
-     const body=route.request().postDataJSON();assert.equal(body.group,'models');
+     const {request,digest}=route.request().postDataJSON();
+     assert.equal(request.group,'models');assert.equal(digest,'review');
      if(failCopy)job={id:'failed-move',stage:'Failed',message:'The destination is full.'};
-     else{destination=body.destination;job={id:'move',stage:'Complete',message:'Storage verified.'};}
+     else{destination=request.destination;job={id:'move',stage:'Complete',message:'Storage verified.'};}
     }
+    return route.fulfill({json:{...job,busy:false}});
+   }
+   if(url.pathname==='/api/storage/locations'){
     return route.fulfill({json:{busy:false,job,groups:[{id:'models',selection:destination,paths:['/mnt/library/models','/mnt/library/model-sets']}]}});
    }
    if(url.pathname.startsWith('/api/'))return route.fulfill({json:{topology:{links:[]}}});

@@ -141,6 +141,7 @@ public sealed partial class DirectoryTree : IDisposable
         [FieldOffset(4)] public uint BlockSize;
         [FieldOffset(16)] public uint Links;
         [FieldOffset(20)] public uint Uid;
+        [FieldOffset(24)] public uint Gid;
         [FieldOffset(28)] public ushort Mode;
         [FieldOffset(32)] public ulong Inode;
         [FieldOffset(40)] public ulong Size;

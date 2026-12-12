@@ -13,12 +13,16 @@ static class CliTests
             new[] { "unknown" }, new[] { "logs", "configure", "--root" }, new[] { "app-update", "channel" },
             new[] { "app-update", "channel", "stable", "extra", "extra", "extra" },
             new[] { "display", "resize", "1;id", "1080", "60" }, new[] { "display", "resize", "1920" },
+            new[] { "os-update", "schedule" }, new[] { "os-update", "skip" }, new[] { "os-update", "notify", "123", "invalid" },
             new[] { "update-all", "unknown" }, new[] { "installer", "check-runtime", "--root" },
             new[] { "installer", "bundle-id" }, new[] { "installer", "save-metadata" },
             new[] { "devices", "check" }, new[] { "steam", "share", "database" }
         }) Verify.That(command.Parse(invalid).Errors.Count != 0, "Microsoft command parser rejects malformed invocations before actions run");
         Verify.That(command.Parse(["app-update", "channel", "local", "192.0.2.10:8088", "fixture public key"]).Errors.Count == 0, "Channel arguments retain legacy positional contract");
         Verify.That(command.Parse(["app-update", "channel", "local", "192.0.2.10:8088", "--", "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----"]).Errors.Count == 0, "PEM arguments beginning with dashes use the argument delimiter");
+        Verify.That(command.Parse(["os-update", "schedule", "{\"schedule\":{\"days\":[0, 3]}}"]).Errors.Count == 0 &&
+            command.Parse(["os-update", "enable"]).Errors.Count == 0 && command.Parse(["os-update", "enable", "{}"]).Errors.Count == 0,
+            "Native OS commands accept schedule JSON and legacy enable arguments");
         var bootc = command.Subcommands.Single(c => c.Name == "installer").Subcommands.Single(c => c.Name == "bootc");
         var bootcValues = new[] { "install", "to-filesystem", "--source-imgref=registry:ghcr.io/test/os:stable", "/target with spaces", "literal;$(unchanged)" };
         var bootcParsed = command.Parse(["installer", "bootc", "--", ..bootcValues]);

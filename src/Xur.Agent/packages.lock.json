@@ -32,6 +32,12 @@
         "dependencies": {
           "TeeForge": "[0.1.0, )"
         }
+      },
+      "xur.util.core": {
+        "type": "Project",
+        "dependencies": {
+          "Xur.IO": "[1.0.0, )"
+        }
       }
     },
     "net11.0/linux-x64": {}

@@ -16,24 +16,32 @@ const fs=require('fs'),assert=require('assert/strict');
     if(path==='/api/storage/usage'){await usage;return json({scanning:false});}
     if(route.request().method()==='POST'){
      events.push(path);
-     if(path==='/api/profiles/unload/preview')return json({id:'plan',digest:'digest'});
-     if(path==='/api/storage/locations'){
-      if(scenario==='copy-failure')return route.fulfill({status:500,json:{error:'Fixture copy failure'}});
-      job={id:'move',stage:'Complete'};
+     assert.equal(route.request().headers().requestverificationtoken,'fixture');
+     const request={group:'default',destination:'a111-b222'};
+     if(path==='/api/storage/moves/preview'){
+      assert.deepEqual(route.request().postDataJSON(),request);
+      if(scenario==='t3-enabled')return route.fulfill({status:409,json:{error:'Disable T3 Code before moving storage.'}});
+      return json({request,digest:'review'});
      }
-     return json({});
+     if(path==='/api/storage/moves'){
+      assert.deepEqual(route.request().postDataJSON(),{request,digest:'review'});
+      return json({id:'move',busy:true,stage:'Unloading'});
+     }
+    }
+    if(path==='/api/storage/moves'){
+     await unload;
+     job={id:'move',busy:false,stage:scenario==='copy-failure'?'Failed':'Complete',
+          message:scenario==='copy-failure'?'Fixture copy failure. Reloaded Research.':'Storage verified. Reloaded Research.'};
+     return json(job);
     }
     if(path==='/api/storage/locations')return json({busy:false,job});
-    if(path==='/api/t3-code/status')return json({enabled:scenario==='t3-enabled'});
-    if(path==='/api/profiles')return json({active:{id:'8'}});
-    if(path==='/api/profiles/progress'){await unload;return json({stage:'Complete'});}
     throw Error('Unexpected request: '+path);
    });
    await page.goto('https://storage.test/storage');
    await page.getByRole('button',{name:'Move',exact:true}).click();
    if(scenario==='t3-enabled'){
     await page.getByText(/Disable T3 Code before moving storage/).waitFor();
-    assert.deepEqual(events,[],'A persisted T3 service must block the move before unloading any profile');
+    assert.deepEqual(events,['/api/storage/moves/preview'],'A persisted T3 service must block the move before unloading any profile');
     finishUsage();finishUnload();await page.close();continue;
    }
    await page.waitForFunction(()=>document.querySelector('#data-storage').dataset.moving==='true');
@@ -44,10 +52,10 @@ const fs=require('fs'),assert=require('assert/strict');
     await page.getByText(/Fixture copy failure/).waitFor();
     assert.equal(await page.locator('#data-storage').getAttribute('data-moving'),'false');
     assert(await page.getByRole('button',{name:'Move',exact:true}).isEnabled());
-    assert(!events.includes('/api/profiles/8/load'));
+    assert.match(await page.locator('#storage-move-status').innerText(),/Reloaded Research/);
    }else{
     await page.waitForEvent('request',{predicate:r=>r.url()==='https://storage.test/storage'&&r.isNavigationRequest()});
-    assert.deepEqual(events,['/api/profiles/unload/preview','/api/profiles/apply','/api/storage/locations','/api/profiles/8/load']);
+    assert.deepEqual(events,['/api/storage/moves/preview','/api/storage/moves']);
    }
    await page.close();
   }

@@ -1,0 +1,140 @@
+@using static Xur.Control.Components.Pages.StorageUsagePage
+@{
+    var total=Drives.Sum(d=>(decimal)d.Filesystem.Bytes);
+    var used=Drives.Sum(d=>(decimal)d.Filesystem.Used);
+    var free=Drives.Sum(d=>(decimal)d.Filesystem.Available);
+    var reserved=Math.Max(0,total-used-free);
+    var low=Drives.Count(d=>d.Low);
+    var sources=(Usage.Inventory?.Items??[]).ToLookup(item=>item.Drive);
+}
+<section class="storage-overview" aria-labelledby="drive-heading">
+    <h2 id="drive-heading" class="sr-only">Drive space</h2>
+    @if(total>0)
+    {
+        <div class="capacity-summary">
+            <div><strong>@Size(used)</strong> <span>used of @Size(total)</span></div>
+            <div class="capacity-free">
+                @if(reserved>0){<span class="capacity-reserve" title="Space the filesystem holds back from available storage">@Size(reserved) reserved</span>}
+                <span><b>@Size(free)</b> free</span>
+            </div>
+        </div>
+        <div class="capacity-strip" aria-label="Used space by drive" role="group">
+            @foreach(var drive in Drives.Where(d=>d.Filesystem.Used>0))
+            {
+                var description=drive.Name+" · "+Size(drive.Filesystem.Used)+" used of "+Size(drive.Filesystem.Bytes);
+                <a href="@("/storage#drive-"+drive.Color)" class="drive-segment" data-color="@drive.Color" aria-label="@description"
+                   style="@(drive.ColorStyle+";width:"+Width(100m*drive.Filesystem.Used/total))" title="@description"></a>
+            }
+            @if(reserved>0){<span class="reserved-space" style="@("width:"+Width(100m*reserved/total))" title="@(Size(reserved)+" reserved")"></span>}
+        </div>
+    }
+    <div class="drive-controls">
+        <div role="group" aria-label="Show storage" class="drive-views">
+            <button type="button" data-view="all" aria-pressed="true" aria-controls="drive-rows">All drives <span>@Drives.Length</span></button>
+            <button type="button" data-view="low" aria-pressed="false" aria-controls="drive-rows" title="Less than 10% available">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6" aria-hidden="true"><path d="M10 2 19 18H1Z M10 7v5 M10 14v1"/></svg>
+                Low space <span>@low</span>
+            </button>
+            <button type="button" data-view="folders" aria-pressed="false" aria-controls="drive-categories">Categories</button>
+        </div>
+        <label class="drive-order">
+            <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h9M3 10h6M3 15h3M15 3v14m-3-3 3 3 3-3"/></svg>
+            <select aria-label="Sort drives" id="drive-sort">
+                <option value="full">Most full</option>
+                <option value="free">Most free</option>
+                <option value="capacity">Largest first</option>
+                <option value="name">Name</option>
+            </select>
+        </label>
+    </div>
+    <div id="drive-rows">
+        @if(Drives.Length>0)
+        {
+            <div class="drive-grid drive-scale" aria-hidden="true">
+                <span>Drive</span>
+                <div><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div>
+                <span>Full</span><span class="drive-amount">Used</span><span>Free</span>
+            </div>
+            <div class="drive-list">
+                @foreach(var drive in Drives)
+                {
+                    var fs=drive.Filesystem;
+                    var detail=drive.Name+" · "+Size(fs.Used)+" used of "+Size(fs.Bytes)+" · "+drive.Mount;
+                    var hasItems=CanMove&&drive.Id!=null&&sources.Contains(drive.Id);
+                    <article class="drive-grid drive-rail @(drive.Low?"drive-low":"")" id="@("drive-"+drive.Color)" style="@drive.ColorStyle"
+                             data-color="@drive.Color" data-name="@drive.Name" data-full="@Width(drive.UsedPercent)" data-free="@fs.Available" data-capacity="@fs.Bytes">
+                        <div class="drive-title">
+                            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 14l3-9h14l3 9"/><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 16.5h2m2 0h2"/></svg>
+                            <a href="@StorageFiles.Url(drive.Mount)" title="@("Browse "+drive.Mount+" · "+fs.Source)">@drive.Name</a>
+                            @if(drive.Low)
+                            {
+                                <svg class="drive-warning" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6" role="img" aria-label="Low space"><title>Less than 10% available</title><path d="M10 2 19 18H1Z M10 7v5 M10 14v1"/></svg>
+                            }
+                        </div>
+                        <div class="drive-track" title="@detail">
+                            <span style="@("width:"+Width(drive.UsedPercent))"></span>
+                            @if(hasItems)
+                            {
+                                <a href="/storage?view=move" data-drive-filter="@drive.Id" title="@("Show movable items on "+detail)" aria-label="@("Show movable items on "+drive.Name)"></a>
+                            }
+                        </div>
+                        <span class="drive-percent">@drive.UsedPercent.ToString("0.#")%<span class="sr-only"> used</span></span>
+                        <span class="drive-amount">@Size(fs.Used)</span>
+                        <span class="drive-free">@Size(fs.Available)<span class="sr-only"> free</span></span>
+                    </article>
+                }
+            </div>
+            @foreach(var drive in Drives.Where(d=>CanMove&&d.Low&&d.Id!=null&&sources.Contains(d.Id)).DistinctBy(d=>d.Id))
+            {
+                var items=sources[drive.Id!];
+                <div class="space-action">
+                    <div>
+                        <strong>@drive.Name is low on space</strong>
+                        <span>@Size(items.Sum(item=>(decimal)item.Bytes)) in @items.Count() movable @(items.Count()==1?"item":"items")</span>
+                    </div>
+                    <a href="/storage?view=move" data-drive-filter="@drive.Id" aria-label="@("Review files on "+drive.Name)">Review files
+                        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6"/></svg>
+                    </a>
+                </div>
+            }
+        }
+        else
+        {
+            <p class="secondary-text">@(Usage.Scanning?"Reading filesystems…":"No mounted filesystems reported.")</p>
+        }
+        <p id="no-low-drives" hidden>No drives have less than 10% free space.</p>
+    </div>
+    <div id="drive-categories" hidden>
+        <section class="storage-breakdown" aria-labelledby="folder-usage">
+            <div class="section-heading"><h2 id="folder-usage">Folder usage</h2><a href="/files">Browse files</a></div>
+            @foreach(var category in Usage.Categories.OrderByDescending(c=>c.Bytes))
+            {
+                <article class="storage-usage-row"><div><strong>@category.Name</strong><details><summary>Locations</summary>@foreach(var path in category.Paths) { <a href="@StorageFiles.Url(UsageFolder(path))"><code class="mount-path">@path</code></a> }</details></div>
+                    <div class="storage-category-bar" aria-hidden="true"><span style="@("width:"+Percent(category.Bytes)+"%")"></span></div><span class="storage-size">@(category.Bytes is {} bytes?Size(bytes):category.Error)</span></article>
+            }
+            @if(Usage.Categories.Length==0){<p class="secondary-text">@(Usage.Scanning?"Measuring folders…":"No folder sizes reported.")</p>}
+            <details class="storage-help"><summary>How folder sizes are counted</summary>
+                <p>Bars compare each category to the largest one. Shared data, snapshots and filesystem metadata can make these totals differ from drive usage.</p>
+                <p>Models includes Xur downloads and persistent engine caches. Containers &amp; engines excludes those caches. Model folders elsewhere count toward their containing category.</p>
+            </details>
+        </section>
+        <section aria-labelledby="persistent-volumes"><h2 id="persistent-volumes">Persistent volumes</h2>
+            @foreach(var volume in Usage.Volumes??[])
+            {
+                <article class="storage-usage-row"><div><strong>@volume.Name</strong><details><summary>Location</summary><a href="@StorageFiles.Url(volume.Path)"><code class="mount-path">@volume.Path</code></a></details></div>
+                    <span>@VolumeUsers(volume.Id)</span><span>@(volume.Bytes is {} bytes?Size(bytes):"Measuring…")</span></article>
+            }
+            @if(Usage.Volumes is not {Length:>0}) { <p>No persistent container volumes.</p> }
+        </section>
+    </div>
+</section>
+@code {
+    [Parameter,EditorRequired] public StorageUsageSnapshot Usage {get;set;}=null!;
+    [Parameter,EditorRequired] public StorageDrive[] Drives {get;set;}=[];
+    [Parameter] public bool CanMove {get;set;}
+    [Parameter] public ProfileState? State {get;set;}
+    string UsageFolder(string path)=>Usage.Inventory?.Items.FirstOrDefault(i=>i.Paths.Contains(path))?.BrowsePath(path)??path;
+    string VolumeUsers(string id)=>string.Join(", ",State?.Profiles.SelectMany(p=>p.Workloads).Where(w=>w.Recipe.Container?.Mounts.Any(m=>m.Volume==id)==true).Select(w=>w.Name).Distinct()??[]);
+    string Percent(long? bytes)=>(100d*(bytes??0)/Math.Max(1,Usage.Categories.Max(c=>c.Bytes??0))).ToString("0.0",System.Globalization.CultureInfo.InvariantCulture);
+    static string Width(decimal n)=>Math.Clamp(n,0,100).ToString("0.######",System.Globalization.CultureInfo.InvariantCulture)+"%";
+}

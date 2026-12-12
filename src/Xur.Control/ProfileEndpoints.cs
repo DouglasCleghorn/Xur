@@ -24,11 +24,22 @@ public static class ProfileEndpoints
         app.MapPost("/api/container-jobs",(ContainerPrepareRequest request)=>Safe(()=>Relay("/container-jobs",JsonContent.Create(request))));
         app.MapGet("/api/container-volumes",()=>Safe(()=>Relay("/container-volumes")));
         app.MapGet("/api/storage/locations",()=>Safe(()=>Relay("/storage/locations")));
-        app.MapPost("/api/storage/locations",(DataStorageRequest request)=>Safe(()=>Relay("/storage/locations",JsonContent.Create(request))));
+        app.MapPost("/api/storage/locations",(DataStorageRequest request)=>Safe(()=>{
+            if(request.Group=="items"||manager.Transfer is {Busy:true})throw new InvalidOperationException("Review the move in Storage manager first.");
+            return Relay("/storage/locations",JsonContent.Create(request));
+        }));
+        app.MapPost("/api/storage/moves/preview",(DataStorageRequest request)=>Safe(async()=>Results.Json(await manager.ReviewStorage(appliance.Agent,request))));
+        app.MapPost("/api/storage/moves",(StorageApproval approval,HttpContext context)=>Safe(async()=>Results.Json(
+            await manager.StartStorage(appliance.Agent,approval,ProfileSwitchAudit.Request(context),app.Lifetime.ApplicationStopping),statusCode:202)));
+        app.MapGet("/api/storage/moves",()=>Safe(()=>Task.FromResult(Results.Json(manager.Transfer))));
         app.MapGet("/api/storage/usage",()=>Safe(()=>Relay("/storage-usage")));
         app.MapGet("/api/steam-storage",()=>Safe(()=>Relay("/steam-storage")));
         app.MapPost("/api/storage/usage/refresh",()=>Safe(()=>Relay("/storage-usage/refresh",JsonContent.Create(new{}))));
-        app.MapPost("/storage/refresh",async()=>await Safe(async()=>{using var r=await appliance.Agent.PostAsJsonAsync("/storage-usage/refresh",new{});r.EnsureSuccessStatusCode();return Results.Redirect("/storage");}));
+        app.MapPost("/storage/refresh",(string? view)=>Safe(async()=>{
+            using var r=await appliance.Agent.PostAsJsonAsync("/storage-usage/refresh",new{});
+            r.EnsureSuccessStatusCode();
+            return Results.Redirect(view is "move" or "defaults" or "disks"?"/storage?view="+view:"/storage");
+        }));
         app.MapGet("/api/tool-updates",()=>Safe(()=>Relay("/tool-updates")));
         app.MapPost("/workstations/manage",async Task<IResult>(HttpContext ctx)=> {
             try {
@@ -63,15 +74,15 @@ public static class ProfileEndpoints
         }));
         app.MapPost("/api/profiles",(Profile p)=>Safe(async()=>Results.Json(await manager.Save(p))));
         app.MapPost("/api/profiles/create",(ProfileCreateRequest request)=>Safe(async()=>Results.Json(await manager.Create(request.Copy))));
-        async Task<IResult> PreviewResult(ProfilePlan plan, HttpRequest request)
+        async Task<IResult> PreviewResult(string? id,HttpRequest request)
         {
-            if (request.GetTypedHeaders().Accept?.Any(a => a.MediaType.Value == "text/html") != true)
-                return Results.Json(plan);
-            return new RazorComponentResult<ProfileChanges>(new { Plan = plan, State = await manager.State() });
+            var html=request.GetTypedHeaders().Accept?.Any(a=>a.MediaType.Value=="text/html")==true;
+            var (plan,review)=await manager.PreviewSwitch(id,html);
+            return review==null?Results.Json(plan):new RazorComponentResult<ProfileChanges>(new { Plan=plan, State=review });
         }
-        app.MapPost("/api/profiles/unload/preview",(HttpRequest request)=>Safe(async()=>await PreviewResult(await manager.PreviewUnload(),request)));
+        app.MapPost("/api/profiles/unload/preview",(HttpRequest request)=>Safe(()=>PreviewResult(null,request)));
         app.MapPost("/api/profiles/{id}/delete",(string id,ProfileDeleteRequest request)=>Safe(async()=>{await manager.Delete(id,request.Revision);return Results.Ok();}));
-        app.MapPost("/api/profiles/{id}/preview",(string id,HttpRequest request)=>Safe(async()=>await PreviewResult(await manager.Preview(id),request)));
+        app.MapPost("/api/profiles/{id}/preview",(string id,HttpRequest request)=>Safe(()=>PreviewResult(id,request)));
         app.MapPost("/api/profiles/{id}/load",(string id,HttpContext context)=>Safe(async()=>{var plan=await manager.Preview(id);return Results.Json(await manager.Apply(new(plan.Id,plan.Digest),ProfileSwitchAudit.Request(context)));}));
         app.MapPost("/api/profiles/apply",(Approval p,HttpContext context)=>Safe(async()=>Results.Json(await manager.Apply(p,ProfileSwitchAudit.Request(context)))));
         app.MapPost("/api/profiles/cancel",(ProfileCancelRequest request)=>Safe(async()=>{if(string.IsNullOrEmpty(request.Id))throw new InvalidOperationException("Specify the current operation ID.");await manager.Cancel(request.Id);return Results.Accepted();}));

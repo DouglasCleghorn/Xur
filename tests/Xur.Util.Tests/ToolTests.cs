@@ -96,6 +96,15 @@ static class ToolTests
 
     public static async Task Updates()
     {
+        using (var bundle = new Fixture())
+        {
+            var runtime = new FakeRuntime { OnRun = (_,_) => Task.FromResult(Encoding.UTF8.GetBytes("{\"pending\":{},\"server\":\"\"}")) };
+            await new UpdateAll(bundle.Root, bundle.PathOf("host"), runtime, new DurableFiles()).Execute();
+            Verify.That(runtime.Commands.Count == 2 &&
+                runtime.Commands[0].SequenceEqual(new[]{bundle.PathOf("host/xurutil"),"os-update","status"}) &&
+                runtime.Commands[1].SequenceEqual(new[]{bundle.PathOf("host/xurutil"),"app-update","status"}),
+                "Both detached status commands run the selected bundle's native CLI directly");
+        }
         foreach (var scenario in new[] { "normal", "os-fails", "queued", "current", "not-staged", "busy", "rollback" })
         {
             using var fixture = new Fixture(); var calls = new List<(string Tool, string Action)>(); var staged = false;

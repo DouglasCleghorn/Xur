@@ -1,14 +1,16 @@
 @inject Appliance Device
+@inject ProfileManager Profiles
 @if(!Device.Installer)
 {
-    <details class="panel" id="data-storage" open="@Expanded">
+    var transfer=Profiles.Transfer;
+    <details class="panel" id="data-storage" open="@Expanded" data-operation="@(transfer?.Busy==true?transfer.Id:null)">
         <summary>Model download storage</summary>
         @if(locations is {} storage && storage.Groups.FirstOrDefault(g=>g.Id=="models") is {} group)
         {
-            <p>All profiles use this library. Changing location unloads the active profile and copies and verifies existing models. Xur keeps the originals.</p>
+            <p>All profiles use this library. Xur unloads the active profile, verifies the copy and reloads the profile. Originals are kept. Individually moved items stay on their chosen drives.</p>
             <form data-group="models" method="post">
                 <AntiforgeryToken />
-                <label for="model-download-location">Download location</label><select id="model-download-location" name="destination" disabled="@storage.Busy">
+                <label for="model-download-location">Download location</label><select id="model-download-location" name="destination" disabled="@(storage.Busy||transfer?.Busy==true)">
                     <option value="inherit" selected="@(group.Selection=="inherit")">Use default data drive</option>
                     <option value="system" selected="@(group.Selection=="system")">System disk</option>
                     @foreach(var drive in storage.Drives)
@@ -18,16 +20,16 @@
                     @if(group.Selection is not ("system" or "inherit") && !storage.Drives.Any(d=>d.Uuid==group.Selection) && !(storage.NetworkShares??[]).Any(c=>c.Connection.Id==group.Selection))
                     { <option value="@group.Selection" selected>Unavailable storage · @group.Selection</option> }
                 </select>
-                <button type="submit" class="secondary" disabled="@storage.Busy">Unload profile and change storage</button>
+                <button type="submit" class="secondary" disabled="@(storage.Busy||transfer?.Busy==true)">Unload profile and change storage</button>
             </form>
             @foreach(var path in group.Paths) { <p><a class="model-storage-path" href="@StorageFiles.Url(path)"><code>@path</code></a></p> }
             <p role="status" id="storage-move-status">@(group.Error??storage.Job?.Message)</p>
-            <p><a href="/storage/network">Connect a writable network share</a> · <a href="/storage#data-storage">Manage storage</a>. Disable T3 Code before moving storage if it is running.</p>
+            <p><a href="/storage/network">Connect a writable network share</a> · <a href="/storage?view=defaults">Storage defaults</a>. Disable T3 Code before moving storage if it is running.</p>
             <script src="/storage-locations.js" defer></script>
         }
         else
         {
-            <p role="alert">Download locations are unavailable. <a href="/storage#data-storage">Check storage</a></p>
+            <p role="alert">Download locations are unavailable. <a href="/storage?view=defaults">Check storage</a></p>
         }
     </details>
 }

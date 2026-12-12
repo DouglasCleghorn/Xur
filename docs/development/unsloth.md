@@ -60,20 +60,24 @@ The full unit suite includes these checks. Also run the real control-service
 
 ## Data locations and migration
 
-Storage → Workload storage selects the default data drive and overrides for the
+Storage manager → Defaults selects the default data drive and overrides for the
 Xur model library and Unsloth. Existing ext4/XFS filesystems larger than 20 GiB
 are supported; Xur never formats them. `DataStorage` resolves UUIDs at startup
 and mounts them under `/var/mnt/xur/<UUID>`, validating the exact mount identity
-and writable filesystem before exposing any data. This is an on-demand mount,
-not a dependency that prevents the manager from booting when a drive is absent.
+and writable filesystem before exposing any data. Xur attempts to restore
+selected local mounts at agent startup and on manual usage refresh. It checks
+them again on demand. Missing drives do not prevent the manager from booting.
 Missing drives block affected workload starts, with no system-disk fallback.
 Unsloth uses `--restart=no` and the loaded-profile recovery loop, ensuring that
 boot recovery passes through these checks before Podman starts it.
 
 The default remains legacy system storage until a move is requested. A drive
 change allocates a fresh generation under `xur/<installation>/<move>/<group>`.
-The browser unloads the profile first; the agent holds the exclusive workload
-mutation gate throughout migration and rejects existing workload receipts.
+The control service binds approval to the profile revision, runtime generation,
+storage selections and request. It unloads the active profile, waits for the
+matching agent job and reloads that profile after success or a reported failure.
+The agent holds the exclusive workload mutation gate throughout migration and
+rejects existing workload receipts.
 Application updates observe the move's busy state. Copies preserve metadata and
 links; model blobs and snapshots are copied together to preserve hard links.
 Entry names, permissions, relative symlink targets, file lengths and every file's
@@ -85,11 +89,29 @@ Studio retains its own download preflight and native Xet transport selection.
 
 `/var/lib/xur/storage-locations.json` is the commit point. Move records live in
 `storage-move.json` and `storage-moves/<id>.json`; all are included in private
-configuration recovery backups. Originals and partial copies are retained,
-never automatically deleted. A failed copy cannot commit just one of the groups
-in a default-drive change. Retrying makes a fresh destination; a process restart
-reports an interrupted copy. The browser can close without cancelling the copy;
-return to Storage to inspect it, then reload the profile through Profiles.
+configuration recovery backups. Changing a default retains originals. A failed
+copy cannot commit just one group in a default-drive change. Retrying makes a
+fresh destination. The browser can close without cancelling the operation.
+
+For individual moves, `StorageItems` discovers local entries under the selected
+library and workspace. Opaque IDs bind selection to those paths and their
+metadata. `StorageItemMove` copies each connected GGUF set in one operation,
+checks file contents and hard links, then rechecks the source and destination
+manifests before saving all per-item locations together. Only after a durable
+commit can cleanup unlink the recorded sources, children first. Interrupted
+jobs distinguish an unfinished copy from interrupted cleanup by checking the
+committed location map. Before unloading anything, the controller records the
+active profile ID and revision with the switch origin in the profile database.
+It saves the agent job ID upon acceptance. On restart, it waits for the agent
+to become idle, finishes any interrupted profile transition and checks the
+saved revision before restoring the profile. Recovery never submits another
+move. An unconfirmed job result is reported for inspection.
+
+`StorageBindings` validates the selected mounts and supplies nested binds for
+Studio, shared Hugging Face caches and T3 Code. GGUF downloads resolve logical
+keys directly. Local weights retain shared SELinux labeling even when the
+default library is on SMB. The placement map takes precedence over whole-group
+choices and does not change profile revisions or recipes.
 
 Only the model blob/snapshot library and the two Unsloth data directories move.
 Xur credentials, profiles, logs, application files and container images stay on

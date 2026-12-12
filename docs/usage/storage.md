@@ -1,13 +1,93 @@
-# Storage usage
+# Storage manager
 
-Open Storage from the desktop navigation or More → Storage on phones. It shows
-capacity, used and available space for local mounted filesystems, folder usage,
-and physical disks including unmounted disks. The unified **Disks & mounts** table
-places each filesystem beside its observed backing disks and their capacities.
-Shared filesystems appear once; disks can appear on more than one filesystem row.
-Scroll the table horizontally on narrow screens to view all columns. Bind mounts of the same filesystem
-are grouped so they are not counted repeatedly. Available space is reported by
-the filesystem and may exclude reserved blocks.
+Open **Storage manager** from the sidebar, or **More → Storage manager** on a
+phone. The tabs share one navigation bar. You can bookmark a tab or use the
+browser’s Back and Forward buttons.
+
+| Tab | What you can do |
+| --- | --- |
+| **Overview** | Compare drives, find low space and check folder or container volume usage under **Categories**. |
+| **Files** | [Browse and download files](files.md) on a mounted disk or in a workstation home. |
+| **Models** | [Find downloaded models](workstations-and-models.md), scan attached storage or delete a managed copy. |
+| **Move files** | [Move selected models or workspace items](#move-selected-items) between drives while keeping profile paths stable. |
+| **Disks** | Inspect filesystems, mount points and drive wear. |
+| **SSD TRIM** | [Check the schedule](#ssd-trim) or run TRIM on an eligible SSD. |
+| **Shares** | Connect to a network share or share a local folder over SMB. |
+| **Defaults** | Choose the default drive and override it for models or Unsloth. |
+
+## Storage usage
+
+The top bar in **Overview** combines local mounted filesystems. Each color shows how much
+space one drive uses. Stripes show free space. Gray marks space reserved by
+the filesystem. Select a colored segment to find its drive in the list.
+
+**All drives** starts with the fullest drives. Each row shows the percentage
+used on that drive and how much space is available. Sort by free space to
+find a destination, or choose **Low space** to see drives below 10% available.
+Select a drive name to browse it in **Files**. When another drive is available,
+select a usage bar to see items you can move off that drive. The **Review files**
+shortcut does the same for a low-space drive. The same drive colors appear
+beside the items and in the move preview.
+
+**Categories** shows the full folder breakdown and persistent volumes.
+Expand **Locations** to open a folder in **Files**.
+
+## Move selected items
+
+1. On **Move files**, choose **All items**, **Library** or **Workspace**.
+   Search by item or saved profile name, or filter by drive. The biggest
+   items appear first. Expand a file count to see
+   the current paths. **No direct match** means no saved recipe explicitly
+   references that item. Other tools can still use it.
+2. Choose **Move** for one item or select up to 128 and choose **Move selected**.
+   **Select visible** includes all matching results, even those below the screen.
+   Changing filters preserves your selections. If a filter hides selected
+   items, use **Show all** to review them or **Clear selection** to start over.
+   Choose the system disk or another mounted, writable ext4 or XFS data drive
+   larger than 20 GiB. A batch needs a destination different from all its sources.
+3. Check the source, destination, estimated free space after the move and the
+   profile that will stop. Xur requires an additional 10 GiB or 10% of the
+   selection size, whichever is greater. Save work in running workloads and
+   disable T3 Code and other Persisted Compute services before confirming.
+   If an active profile has newer saved edits,
+   load the saved version or unload it first.
+4. Confirm the move. Xur unloads the active profile, copies the selection and
+   verifies every file before switching the entire batch. **Only then does Xur
+   remove the verified source files.** It reloads the same saved profile without
+   editing its recipes. You can close the browser and return to **Move files**
+   for status.
+
+The list covers local top-level files and folders in the model library and
+Unsloth workspace, including datasets, archives and training outputs. A Hugging
+Face repository moves with its blobs and revisions. Linked GGUF files and
+snapshots move together and count once. Sizes here use file lengths, so actual
+space recovered can vary with sparse files, shared blocks and other hard links.
+Prefer moving a folder for files an application replaces by renaming, since a
+separately mounted file cannot itself be renamed in the container.
+
+Hidden files at the top level, incomplete downloads, engine-managed internals,
+network libraries and arbitrary host folders are excluded. Xur skips unsafe
+links, nested mounts and special files. Xur checks previously moved items first.
+Use **Refresh usage** after changing files or reconnecting a drive. At startup
+and on manual refresh, Xur tries to remount the local drives it already uses.
+A missing selected drive blocks dependent
+workloads. Xur keeps the saved locations until the drive returns.
+
+If copying or verification fails, the previous locations stay selected and Xur
+tries to reload the profile. Inspect any partial destination before retrying.
+If the control service restarts, it waits for the agent to finish the existing
+job and checks the saved profile revision before reloading. It never starts a
+second copy. If the result is uncertain, check **Move files** and **Profiles**
+before retrying. Interrupted cleanup can leave original files
+behind. Check the selected locations before removing any leftovers.
+
+## Drive and folder details
+
+On **Disks**, filter by **Mounted** or **Unmounted** and search for a disk,
+filesystem or mount path. Expand additional mounts and select a path to open
+it in **Files**. On a phone, space and endurance appear beneath the disk name.
+Each shared filesystem appears once with its backing disks. One disk may
+appear on several rows. Available space may exclude reserved blocks.
 
 Folder categories cover the Xur model store, container/engine storage (including
 model caches inside containers), user homes, application versions, logs, and Xur
@@ -23,21 +103,36 @@ reuse this cache; folder and volume size scans remain on demand. Opening the pag
 while a new scan runs. Refresh usage requests a scan without starting concurrent
 scans. The page polls while scanning and keeps disclosure panels open until the
 operator closes them. Errors are shown as unavailable, never as an invented zero.
-No storage is mounted or erased by this page.
+Background usage scans do not mount drives or change any files.
 
-Authenticated API: `GET /api/storage/usage`,
-`POST /api/storage/usage/refresh`. Cookie mutations require CSRF; authenticated
-bearer clients use the same API. Installer mode disables these installed-system
-endpoints.
+Authenticated clients can read `GET /api/storage/usage` and request a scan with
+`POST /api/storage/usage/refresh`. To review an item move, send `group` set to
+`items`, the inventory IDs in `items`, the destination UUID or `system` in
+`destination`, and `removeSource` set to true to `POST /api/storage/moves/preview`.
+After approval, submit the returned `request` and `digest` to
+`POST /api/storage/moves`. Follow `GET /api/storage/moves` for profile and move
+progress and `GET /api/storage/locations` for the last recorded agent job.
+Cookie mutations require CSRF protection. Bearer keys require a scope that
+allows the operation. Installer mode disables these endpoints.
 
 ## Model downloads and shared caches
 
-**Model download storage** on Models and in the profile editor selects the model
+**Models** lists the largest locations first. You can sort by name or format
+and search by model, format, source or path. **Movable** appears when Xur
+finds items that can move together. Select **Change drive** to open the
+corresponding item on **Move files**. Check the whole item before confirming,
+especially when a repository contains multiple revisions.
+
+**Model download storage** on the **Models** tab and in the profile editor selects the model
 library before a profile downloads its models. The choice applies to all profiles.
 Choose the system disk, a local data drive, or a writable SMB connection configured
-under **Storage → Network shares**. Read-only connections cannot receive downloads.
-Changing this location unloads the current profile, copies and verifies existing
-models, retains originals, then reloads the profile while the page is open.
+under **Storage manager → Shares**. Read-only connections cannot receive downloads.
+On **Defaults**, **Current location** shows the drive in use, including when
+the library or workspace inherits the default. Choose a destination and
+select **Review change**. Changing the default affects groups that follow it.
+Separate destinations stay in effect. These changes copy and verify whole
+groups, **keep the originals** and reload the active profile. Individually
+moved items stay on their chosen drives until you move them again.
 The profile editor opens the download location picker above the workloads and
 preserves your edits when a move finishes. Disable T3 Code before moving storage
 if it is running.
@@ -87,7 +182,7 @@ available in the API without preventing filesystem usage from loading. This is a
 snapshot in the UI; full-resolution disk capacity, filesystem used/available
 space and reported endurance are retained in VictoriaMetrics. Missing endurance
 values are omitted from history too. The existing RAM buffer handles write
-outages; failures and dropped samples appear in a Storage-page alert.
+outages. Storage manager shows an alert for failures and dropped samples.
 
 Smartmontools 7.5 supplies normalized ATA/SCSI/NVMe endurance fields; standard
 NVMe and SCSI fields from older versions are also supported. ATA vendor attribute
@@ -97,10 +192,13 @@ and [normalized ATA fields](https://github.com/smartmontools/smartmontools/blob/
 
 ## SSD TRIM
 
-The SSD TRIM section shows the scheduled timer state, eligible mount points,
-discard support and the latest recorded manual result. **Refresh status** reads
-the current state. **Trim SSD** starts a manual operation for an eligible mount;
-review its result on Storage. Unsupported targets do not offer the action.
+The **SSD TRIM** tab shows the schedule, the next run and the last scheduled
+run when reported. Each row shows a mount, discard support and the latest
+manual result. **Refresh status** reads the current state. Expand **Device
+path** for the full device name or **Scheduled TRIM** for the raw timer and
+service details.
+**Trim SSD** starts a manual operation for an eligible mount. The result appears
+on the same tab. Read-only and unsupported mounts have no manual action.
 
 TRIM returns unused filesystem blocks to the device. It does not delete files or
 increase filesystem free space. Actual support is checked when the operation
@@ -203,8 +301,9 @@ by this compression default.
 
 ## Network shares
 
-Open **Storage → Network shares** to host encrypted SMB3 folders or connect to
-an existing SMB3 server. Install the **SMB runtime** on that page first. This
+Open **Storage manager → Shares**. Use **Connections** to access a remote
+SMB3 server and **Hosted here** to share local folders. Install the **SMB
+runtime** on that page first. This
 builds a persistent local container image from the current Fedora image at
 `quay.io/fedora/fedora:latest` and its supported Samba packages. **Update SMB
 runtime** resolves current packages again; restart hosting to use the update.
@@ -215,7 +314,7 @@ connection.
 
 ### Hosting a folder
 
-1. Choose an existing local ext4, XFS or Btrfs data folder beneath `/var/home`,
+1. Select **Hosted here → Add hosted folder**. Choose an existing local ext4, XFS or Btrfs data folder beneath `/var/home`,
    `/var/mnt`, `/var/srv`, `/mnt` or `/srv`. Symlink paths and network re-exports are rejected.
 2. Add a share name, a dedicated SMB username/password and a filesystem UID/GID.
    This creates an SMB account inside the service, not a host login account.
@@ -256,13 +355,15 @@ credentials for outgoing connections.
 
 ### Connecting and assigning folders
 
-Save a server DNS name or IPv4 address, share name, credentials and the local
+Select **Connections → Add connection**. Save a server DNS name or IPv4 address, share name, credentials and the local
 UID/GID that should access the mounted files. Read-only access and required
 SMB encryption are the defaults. Select **Connect** or **Test access** to verify
 an independent SMB login and the mounted filesystem. Saved status distinguishes
 mounted from unmounted; a mounted share is not proof that its server is online.
 
-Connections use stable paths under `/var/mnt/xur-smb/`. They mount on demand after
+Expand **Folders and settings** for the host and workload paths, local
+permissions and removal action. Connections use stable paths under
+`/var/mnt/xur-smb/`. They mount on demand after
 reboot and do not require the remote server during ordinary boot. **Disconnect**
 stops and disables the automount; **Connect** enables it again. Starting an
 assigned workload also mounts its required connection. To replace server details

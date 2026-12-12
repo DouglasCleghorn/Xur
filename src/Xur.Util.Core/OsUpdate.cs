@@ -7,6 +7,8 @@ namespace Xur.Util;
 /// <summary>Standalone bootc operations, with durable progress and a separate power guard.</summary>
 public sealed class OsUpdate(string state, string configuration, string installed, Runtime runtime, DurableFiles files)
 {
+    public UpdateSchedule Schedule { get; } = new(state, runtime, files);
+    public static OsUpdate Installed() => new("/var/lib/xur/updates", "/etc/xur/upstream.json", "/var/lib/xur/installed", new Runtime(), new DurableFiles());
     public const string Channel = "ghcr.io/ublue-os/bazzite-nvidia-open:stable";
     string PathOf(string name) => Path.Combine(state, name);
     static JsonObject? Entry(JsonNode? value)
@@ -54,23 +56,43 @@ public sealed class OsUpdate(string state, string configuration, string installe
         if (after["pending"] is null && after["available"] is not null && JsonValues.Text(after["available"]?["digest"]) != JsonValues.Text(after["current"]?["digest"]))
             throw new UserError("An OS update is available but no deployment was staged. Review the update log and retry.");
     }
-    public async Task<JsonObject?> Execute(string action, CancellationToken token = default, uint? user = null)
+    public void RequireInstalled(uint? user = null)
     {
         if ((user ?? Linux.EffectiveUser()) != 0) throw new UserError("Root is required");
-        // Recovery power checks must not depend on configuration, bootc or old operation records.
-        if (action == "power-status") return new() { ["blocked"] = PowerBlocked() };
         if (!File.Exists(installed)) throw new UserError("Updates are available after installation");
         if (JsonValues.Text(DurableFiles.ReadObject(configuration)["channel"]) != Channel) throw new UserError("Unsupported upstream update source");
-        if (action == "status") return await Observe(token);
-        if (action is not ("check" or "stage" or "rollback" or "auto" or "enable" or "disable")) throw new UserError("Unknown update action");
-        Directory.CreateDirectory(state); File.SetUnixFileMode(state, (UnixFileMode)448);
+    }
+
+    public async Task<JsonObject?> Execute(string action, CancellationToken token = default, uint? user = null,
+        JsonObject? request = null, Func<JsonObject, Task>? notify = null)
+    {
+        // Recovery power checks must not depend on configuration, bootc or old operation records.
+        if (action == "power-status")
+        {
+            if ((user ?? Linux.EffectiveUser()) != 0) throw new UserError("Root is required");
+            return new() { ["blocked"] = PowerBlocked() };
+        }
+        RequireInstalled(user);
+        if (action == "status") return await Schedule.Describe(await Observe(token), token);
+        if (action == "initialize") { await Schedule.Initialize(token); return null; }
+        if (action is "schedule" or "skip" or "enable" or "disable")
+        {
+            await Schedule.Configure(action, request?["schedule"] as JsonObject, JsonValues.Text(request?["windowId"]), token);
+            if (action != "skip") await Schedule.Initialize(token);
+            return null;
+        }
+        if (action == "auto")
+        {
+            await Schedule.Tick(operation => Execute(operation, token, user), notify ?? (_ => Task.CompletedTask), token);
+            return null;
+        }
+        if (action is not ("check" or "stage" or "rollback")) throw new UserError("Unknown update action");
+        Directory.CreateDirectory(state, (UnixFileMode)0x1c0);
         using var lease = FileLease.TryAcquire(PathOf("lock")) ?? throw new UserError("An OS update operation is already running");
-        if (action is "enable" or "disable") { files.WriteJson(PathOf("settings.json"), new JsonObject { ["automatic"] = action == "enable" }); return null; }
-        if (action == "auto" && !Automatic()) return null;
         var before = await BootStatus(token); files.WriteJson(PathOf("deployment.json"), before);
         if (JsonValues.Text(before["current"]?["image"]) != Channel) throw new UserError("The booted deployment does not track the configured upstream channel");
         if (before["pending"] is not null || JsonValues.Boolean(before["rollbackQueued"]))
-        { if (action == "auto") return null; throw new UserError("A deployment is already queued. Reboot before changing it"); }
+        throw new UserError("A deployment is already queued. Reboot before changing it");
         if (action == "rollback" && before["previous"] is null) throw new UserError("No previous deployment is available");
         var operation = new JsonObject { ["id"] = Guid.NewGuid().ToString("N"), ["action"] = action, ["stage"] = "Running", ["updated"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d, ["message"] = "" };
         files.WriteJson(PathOf("operation.json"), operation);
@@ -82,8 +104,8 @@ public sealed class OsUpdate(string state, string configuration, string installe
         }
         try
         {
-            if (action is "check" or "auto") await Run(["bootc", "upgrade", "--check"], 600);
-            if (action is "stage" or "auto")
+            if (action == "check") await Run(["bootc", "upgrade", "--check"], 600);
+            if (action == "stage")
             {
                 using var guard = await FileLease.Acquire(PathOf("power.lock"), token);
                 await Run(["bootc", "switch", "--enforce-container-sigpolicy", Channel], 7200);
@@ -94,9 +116,9 @@ public sealed class OsUpdate(string state, string configuration, string installe
             var after = await BootStatus(token);
             if (action == "rollback" && !JsonValues.Boolean(after["rollbackQueued"])) throw new UserError("Boot order did not change");
             if (after["pending"] is not null && JsonValues.Text(after["pending"]?["image"]) != Channel) throw new UserError("Unexpected staged image");
-            if (action is "stage" or "auto") VerifyStage(after);
+            if (action == "stage") VerifyStage(after);
             operation["stage"] = "Complete";
-            operation["message"] = after["pending"] is not null || JsonValues.Boolean(after["rollbackQueued"]) ? "Reboot to finish" : action is "stage" or "auto" ? "Already up to date" : "Check complete";
+            operation["message"] = after["pending"] is not null || JsonValues.Boolean(after["rollbackQueued"]) ? "Reboot to finish" : action == "stage" ? "Already up to date" : "Check complete";
         }
         catch (Exception error) { operation["stage"] = "Failed"; operation["message"] = error.Message; throw; }
         finally { operation["updated"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d; files.WriteJson(PathOf("operation.json"), operation); }

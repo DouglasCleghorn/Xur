@@ -28,6 +28,7 @@ static class ApiKeyTests
                     check(!ApiKeys.Allows(scope,"POST",denied),"API key cannot escalate via "+scope+" "+denied);
             check(ApiKeys.Allows("diagnostics","GET","/api/workstations/10/graphics") && ApiKeys.Allows("diagnostics","GET","/api/workloads/10/logs"),"Diagnostics keys can read workstation probes and logs");
             check(ApiKeys.Allows("diagnostics","GET","/api/diagnostics/system") && ApiKeys.Allows("diagnostics","GET","/api/diagnostics/ssh"),"Diagnostics keys can collect system reports without enabling SSH");
+            check(ApiKeys.Allows("diagnostics","GET","/api/monitoring/http") && !ApiKeys.Allows("diagnostics","POST","/api/monitoring/http") && !ApiKeys.Allows("robotics","GET","/api/monitoring/http"),"HTTP history fits the read-only diagnostics scope");
             foreach(var scope in new[]{"diagnostics","testing","automation"})
                 check(!ApiKeys.Allows(scope,"POST","/settings/diagnostic-ssh"),"API keys cannot enable root SSH: "+scope);
             check(!ApiKeys.Allows("diagnostics","GET","/api/files/download") && !ApiKeys.Allows("diagnostics","POST","/api/benchmarks") && !ApiKeys.Allows("testing","POST","/api/power/reboot"),"Read/test scopes exclude files and privileged mutations");

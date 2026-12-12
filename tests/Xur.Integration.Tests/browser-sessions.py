@@ -116,6 +116,7 @@ with tempfile.TemporaryDirectory(prefix='', dir=runtime) as tmp:
                             str(repo/'tests/Xur.Integration.Tests/http3.cs'), '--', str(state/'manager-tls.pfx')],
                            check=True, env=client_env, stdout=sys.stderr, timeout=120)
         assert request('GET', '/robot/')[1]['Location'] == '/login'
+        assert request('GET', '/updates/notice')[0] == 401
         assert request('GET', '/robot/csrf')[1]['Location'] == '/login'
         assert request('POST', '/robot/api/start-controller', '{}', {'Content-Type': 'application/json'})[0] == 401
         local = http.client.HTTPConnection('localhost')

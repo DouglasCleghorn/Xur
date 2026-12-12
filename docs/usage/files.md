@@ -1,32 +1,42 @@
 # Files
 
-Open **Files** and choose **Storage files** for a mounted disk, or **Workstation
-files** for a workstation home. Click a folder to open it; breadcrumbs and **Up**
-return to its parent. Click the displayed directory path to copy it.
-Mounts, folders, breadcrumbs, **Up**, file-location tabs and the **Open folder**
-menu item are links: middle-click or Ctrl/Cmd-click opens the destination in a new
-tab, with the correct storage mount or workstation user and folder selected.
+Open **Storage manager → Files**. Choose **Storage files** for a mounted disk
+or **Workstation files** for a workstation home. To transfer models or training
+data between drives and preserve profile paths, use
+[Move files](storage.md#move-selected-items).
 
-Storage files works as a disk-usage browser: **Disk usage** measures allocated
-space below each mount or folder, sorts largest first, and shows bars relative
-to the largest listed item. The current folder's allocated total appears above
-the grid. File rows also use allocated blocks, so sparse files show their disk
-usage rather than their apparent length. Workstation file rows retain file length.
+Click a folder to open it. Use **Up** to go back one level or a breadcrumb to
+jump to any parent. The copy icon beside the breadcrumbs copies the full
+directory path. Middle-click or Ctrl/Cmd-click a mount, folder, breadcrumb,
+**Up**, file location tab or **Open folder** to open it in a new browser tab.
+
+For a model or workspace item Xur recognizes, choose **Change drive** beside
+its name or **Show in Move files** from its menu. This highlights the matching
+entry in **Move files**, where you can check saved profiles and choose a drive.
+Following the link leaves your selection unchanged. You must review and confirm
+the transfer before it starts.
+
+**Storage files** lists the largest items first. **Disk usage** measures
+allocated space, including for sparse files. The total above the grid covers
+the current folder. Each bar compares an item with the largest item in the
+listing, and its color matches the filesystem on **Overview**. On narrow
+screens the bars appear below the sizes. **Workstation files** shows file length.
 Use Enter or Right in a folder's name cell to open it, and Left to go up.
 
-Filesystem capacity and free space are separate from directory usage. Mounts
-sharing a filesystem are labeled; bind mounts can expose the same data and
-subvolumes can overlap. Do not add mount-row measurements together. The same
-filesystem capacity beside several mounts is expected, but their directory
-usage can differ.
+Click a file name or choose **Details** from any row's menu to see the full
+path and size. In **Storage files**, Details also shows the filesystem,
+capacity and free space. Mounts labeled **Shared** use the same filesystem.
+Their directory usage can differ or overlap. Do not add these measurements
+together. Open **Details** on a mount to see which other mounts share it.
 
 Use the search box to search the grid’s columns together. Click a column heading
-to sort, or its filter icon to filter that column. **Clear filters** resets both.
+to sort, or its filter icon to filter that column. **Clear filters** appears
+while a search or filter is active and resets both.
 Listings are read afresh when you open or refresh a folder. Each response is
 limited to 500 entries; when there are more, **Find name on server** searches the
 folder’s names beyond that limit.
 
-Each row has an action menu with icons:
+The **⋯** menu also offers these actions.
 
 - **Copy path** copies that item’s full path.
 - **Download** downloads a file directly; **Download ZIP** streams a folder as a
@@ -38,7 +48,8 @@ Each row has an action menu with icons:
   entry by entry and rewritten; nothing is extracted onto the appliance. Encrypted
   ZIPs can be downloaded in their original form only.
 - **Rename / move…** accepts a destination relative to the selected mount or home.
-  The destination parent must exist; existing items are never overwritten.
+  The destination parent must exist. Existing items are never overwritten.
+  Renaming a path used by a saved profile can break that profile.
 - **Delete…** requires confirmation before permanently removing an item. Deleting
   a folder removes its contents. Read-only mounts do not offer write actions.
 - **Refresh folder size** measures that folder again.

@@ -85,7 +85,7 @@ input failures.
 
 Use the model selectors in a profile to choose a compatible recipe and GPU set.
 Add an HF token in **Settings** when required by the model repository, and obtain
-any necessary repository access from its publisher. **Models** lists local model
+any necessary repository access from its publisher. **Storage manager → Models** lists local model
 locations and can search attached storage. Downloads stay on disk between reboots.
 
 After a model becomes ready, open **LLM endpoints**:
@@ -102,11 +102,12 @@ benchmarks, including model identity, running workloads, results and sampled VRA
 
 ## Files, storage and time
 
-Use **Files → Storage files** for mounts or **Workstation files** for home
-folders. Both use the same grid and breadcrumb navigation, with search, filters,
+Open **Storage manager → Files**. Choose **Storage files** for mounts or
+**Workstation files** for home folders. Both use the same grid and breadcrumb navigation, with search, filters,
 streamed downloads, rename/move and confirmed deletion. Folder sizes are cached;
 directory listings refresh on navigation. See [Files](files.md) before moving or
-deleting data. **Storage** shows capacity, category usage and eligible SSD TRIM.
+deleting data. The [Storage manager](storage.md) also has tabs for drive usage,
+moving files without changing profiles, download locations, shares and SSD TRIM.
 
 For Wi-Fi or wired IP changes after installation, open
 **Settings → Manage Wi-Fi and IP settings**. See

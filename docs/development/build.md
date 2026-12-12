@@ -354,7 +354,7 @@ See [dependency updates](dependencies.md) for Dependabot coverage and the manual
 checks for custom source downloads, fonts and model checkpoints.
 ## Native startup utility
 
-`tools/Xur.Util` builds `xurutil` with Microsoft `System.CommandLine` 2.0.12 and
+`tools/Xur.Util` builds `xurutil` with Microsoft `System.CommandLine` and
 .NET 11 Native AOT. Publishing requires clang and zlib development headers on the
 Linux build host. On Ubuntu, install `clang zlib1g-dev`; the existing Fedora image
 builder receives the compiled executable and needs no .NET SDK or runtime for it.
@@ -386,7 +386,9 @@ xurutil installer sync-clock
 xurutil installer bootc -- <original bootc arguments>
 xurutil installer bundle-id <bundle.json>
 xurutil installer save-metadata <absolute target root> [release.json]
-xurutil os-update status|power-status|check|stage|rollback|auto|enable|disable
+xurutil os-update status|power-status|check|stage|rollback|auto|initialize|enable|disable
+xurutil os-update schedule|skip <request-json>
+xurutil os-update notify <window-id> <uid>
 xurutil devices check -- <absolute device paths...>
 xurutil steam share [--minimum-age 120] -- <database> <accounts-json>
 xurutil update-all status|run
@@ -506,13 +508,44 @@ and license notices; compiler/platform changes can change the result. Run
 `bash eng/test-xurutil.sh` to publish and repeat the native file fixtures, including
 a 128 MiB streamed ZIP with backpressure and resident memory below 50,000 KiB.
 
-The OS updater now runs `xurutil os-update`; its existing `host/os-update` path
-is a five-line shell launcher, preserving older agents and recovery callers.
-It retains signature enforcement, the single-operation lock, durable operation
-state and the separate live deployment power guard. Power recovery works without
-bootc, configuration or valid operation JSON. Both command pipes stream to disk
-with bounded memory, cancellation and time limits; a failed log stops the command.
-OS mutation commands are not retried or followed by an automatic reboot.
+The Agent and the Native AOT CLI both reference `src/Xur.Util.Core`. The Agent
+uses it directly for OS and application status, update settings, schedule
+changes, window skips, Update All receipts and live power checks. The installed
+`host/os-update` and `host/update-schedule` paths forward legacy arguments to
+`xurutil os-update`. The minute timer runs the shared scheduler via `auto`.
+The settings lock serializes skips with the transition to Running. The timer
+and deployment locks remain separate, so a long download cannot block a skip.
+
+Systemd runs the CLI independently for deployment, recovery, Update All and
+desktop notifications. Update All invokes the selected bundle's native
+`os-update` and `app-update` subcommands directly. Recovery can run with the
+Agent stopped. The deployment path retains signature enforcement and a live
+power guard that works without bootc, configuration or valid operation JSON.
+Both command pipes stream to disk with bounded memory, cancellation and time
+limits. A failed log stops the command. Xur never retries an OS mutation or
+automatically reboots after one.
+
+The installed Agent maintains separate in-memory snapshots for the OS,
+application and Update All. Idle workers check the state directory timestamp
+every two seconds to detect atomic receipt changes. They repeat the full
+observation at least every 30 seconds, every two seconds while busy and after
+five seconds on failure. Agent mutations invalidate the relevant snapshot.
+A probe that overlaps invalidation cannot publish its old result. Manual
+deployment decisions still check current state and power checks read the
+live lock. A failed background observation reports unavailable status.
+
+Blazor static SSR renders the initial update notice and any changed fragment.
+The console and component read only `/updates/window` on the Agent socket.
+Control returns 204 from `/updates/notice` for unchanged window identities.
+The Updates page uses `/api/page-state/updates` for compact progress without
+log or configuration payloads. To test this path, run the following commands.
+
+```bash
+dotnet run --project tests/Xur.Unit.Tests -c Release -- --update-schedule
+python3 tests/Xur.Integration.Tests/update-schedule.py
+node tests/Xur.Integration.Tests/update-window.cjs
+node tests/Xur.Integration.Tests/updates-ui.cjs
+```
 
 Anaconda's `bootc-progress` path now launches `xurutil installer bootc`. Shared
 `TerminalProcess` gives only bootc stderr a PTY, preserves stdin/stdout and exact

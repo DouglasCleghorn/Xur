@@ -1,19 +1,34 @@
 @inject Appliance Device
-<section id="update-window-notice" class="operation-strip" role="status" aria-live="polite" hidden="@(window==null)">
+<section id="update-window-notice" class="operation-strip" role="status" aria-live="polite" hidden="@(window==null)" data-ready="@(ready?"true":"false")">
     <strong>Automatic update approaching</strong>
-    <p data-update-window-message>@(window==null?"":Message(window))</p>
+    <p data-update-window-message>@if(window!=null) { <text>OS update @window.Version will be staged at <time datetime="@DateTimeOffset.FromUnixTimeSeconds((long)window.StartsAt).ToString("O")">@When(window.StartsAt)</time>. Reboot remains manual.</text> }</p>
     <form method="post" action="/updates/action"><AntiforgeryToken />
         <input type="hidden" name="action" value="skip" />
         <input type="hidden" name="windowId" value="@window?.Id" />
         <button class="secondary">Skip this window</button> <a href="/updates#update-schedule">Update schedule</a>
     </form>
 </section>
-<script src="/update-window.js" defer></script>
+@if(Snapshot==null) { <script src="/update-window.js" defer></script> }
 @code {
+    [Parameter] public UpdateNotice? Snapshot { get; set; }
     OsUpdateWindow? window;
+    bool ready;
     protected override async Task OnInitializedAsync()
     {
-        try {window=(await Device.Agent.GetFromJsonAsync<OsUpdateStatus>("/updates"))?.Window;}catch{}
+        var notice=Snapshot??await Read(Device);
+        ready=notice!=null;
+        window=notice?.Window;
+    }
+    public static async Task<UpdateNotice?> Read(Appliance device,CancellationToken stop=default)
+    {
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        try
+        {
+            var notice=await device.Agent.GetFromJsonAsync<UpdateNotice>("/updates/window",deadline.Token);
+            return notice?.Ready==true?notice:null;
+        }
+        catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException){return null;}
     }
     public static string When(double value)=>DateTimeOffset.FromUnixTimeSeconds((long)value).ToLocalTime().ToString("ddd, MMM d HH:mm zzz");
     public static string Message(OsUpdateWindow window)=>$"OS update {window.Version} will be staged at {When(window.StartsAt)}. Reboot remains manual.";

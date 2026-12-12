@@ -1,42 +1,65 @@
 (() => {
     const notice = document.getElementById('update-window-notice');
     if (!notice) return;
-    const form = notice.querySelector('form');
-    const message = notice.querySelector('[data-update-window-message]');
-    const id = form.elements.windowId;
-    const button = form.querySelector('button');
-    let busy = false;
-    let skippedId = null;
-    async function refresh() {
-        if (busy) return;
-        busy = true;
-        try {
-            const response = await (window.xurFetch ?? window.fetch)('/api/updates', { cache: 'no-store' });
-            if (!response.ok) return;
-            const status = await response.json();
-            const upcoming = status.automatic && status.window?.state === 'Waiting' && status.window.id !== skippedId ? status.window : null;
-            notice.hidden = !upcoming;
-            if (upcoming) {
-                id.value = upcoming.id;
-                message.textContent = `OS update ${upcoming.version} will be staged at ${new Date(upcoming.startsAt * 1000).toLocaleString()} (your local time). Reboot remains manual.`;
-            }
-        } catch { /* Preserve the notice while reconnecting; the server validates skips. */ }
-        finally { busy = false; }
+    const request = window.xurFetch ?? window.fetch;
+    let timer, refreshing = false, submitting = false;
+    function bind() {
+        const form = notice.querySelector('form');
+        const time = notice.querySelector('time');
+        if (time) time.textContent = new Date(time.dateTime).toLocaleString() + ' (your local time)';
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (submitting) return;
+            submitting = true;
+            const button = form.querySelector('button');
+            const message = notice.querySelector('[data-update-window-message]');
+            button.disabled = true;
+            try {
+                const response = await request('/api/updates', {
+                    method: 'POST', headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({action:'skip', windowId:form.elements.windowId.value})
+                });
+                if (response.ok) {
+                    notice.hidden = true;
+                    form.elements.windowId.value = '';
+                } else {
+                    const result = await response.json().catch(() => ({}));
+                    message.textContent = result.error || 'Could not skip this window. Refresh and retry.';
+                }
+            } catch { message.textContent = 'Connection interrupted. Refresh status before retrying.'; }
+            finally { submitting = false; button.disabled = false; schedule(); }
+        });
     }
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
-        button.disabled = true;
-        const selectedId = id.value;
+    function schedule() {
+        clearTimeout(timer);
+        if (!document.hidden) timer = setTimeout(refresh, notice.hidden && notice.dataset.ready === 'true' ? 30000 : 5000);
+    }
+    async function refresh() {
+        if (document.hidden || refreshing || submitting) return;
+        refreshing = true;
+        const shown = () => notice.querySelector('form').elements.windowId.value;
+        const previous = shown();
         try {
-            const response = await (window.xurFetch ?? window.fetch)(form.action, { method: 'POST', body: new FormData(form) });
-            if (response.ok) { skippedId = selectedId; notice.hidden = true; }
-            else {
-                const result = await response.json().catch(() => ({}));
-                message.textContent = result.error || 'Could not skip this window. Refresh and retry.';
-            }
-        } catch { message.textContent = 'Connection interrupted. Refresh status before retrying.'; }
-        finally { button.disabled = false; }
+            const response = await request('/updates/notice?shown=' + encodeURIComponent(previous), {cache:'no-store'});
+            if (!response.ok) return;
+            if (response.status === 204) { notice.dataset.ready = 'true'; return; }
+            const html = await response.text();
+            // A skip can finish while this older fragment is in flight.
+            if (submitting || previous !== shown()) return;
+            const next = new DOMParser().parseFromString(html, 'text/html').getElementById('update-window-notice');
+            if (!next) return;
+            // Keep the live region mounted when announcing a new window.
+            notice.hidden = next.hidden;
+            notice.dataset.ready = next.dataset.ready;
+            notice.replaceChildren(...next.childNodes);
+            bind();
+        } catch { /* Keep the last rendered notice during an outage. */ }
+        finally { refreshing = false; schedule(); }
+    }
+    bind();
+    schedule();
+    document.addEventListener('visibilitychange', () => {
+        clearTimeout(timer);
+        if (!document.hidden) refresh();
     });
-    refresh();
-    setInterval(refresh, 5000);
 })();

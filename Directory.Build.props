@@ -12,10 +12,10 @@
   </PropertyGroup>
   <!-- Keep the same lock graph for local builds and self-contained Linux publishes,
        including the portable libraries referenced by the published executables. -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.Agent' or '$(MSBuildProjectName)' == 'Xur.Control' or '$(MSBuildProjectName)' == 'Xur.Gateway' or '$(MSBuildProjectName)' == 'Xur.Domain' or '$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Cli'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.Agent' or '$(MSBuildProjectName)' == 'Xur.Control' or '$(MSBuildProjectName)' == 'Xur.Gateway' or '$(MSBuildProjectName)' == 'Xur.Domain' or '$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Util.Core' or '$(MSBuildProjectName)' == 'Xur.Cli'">
     <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.Mcp' or '$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Util' or '$(MSBuildProjectName)' == 'Xur.Util.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot' or '$(MSBuildProjectName)' == 'Xur.Robot.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Protocol' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Tests'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.Mcp' or '$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Util.Core' or '$(MSBuildProjectName)' == 'Xur.Util' or '$(MSBuildProjectName)' == 'Xur.Util.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot' or '$(MSBuildProjectName)' == 'Xur.Robot.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Protocol' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Tests'">
     <BaseOutputPath>$(MSBuildProjectDirectory)/.build/bin/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/.build/obj/</BaseIntermediateOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**;.build/**</DefaultItemExcludes>
