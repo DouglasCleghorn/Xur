@@ -15,6 +15,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 def check(root, config):
     errors = []
     updates = config.get('updates', [])
+    sdk_file = root / 'global.json'
+    channel = None
+    if sdk_file.exists():
+        sdk = json.loads(sdk_file.read_text())['sdk']
+        channel = sdk['version'].rsplit('.', 1)[0]
+        if sdk.get('rollForward') != 'latestFeature' or sdk.get('allowPrerelease') is not False:
+            errors.append('global.json must follow the latest stable SDK in the selected channel')
+        for project in ('Directory.Build.props', 'tools/Xur.Mcp/Xur.Mcp.csproj'):
+            if (root / project).exists() and ET.parse(root / project).findtext('.//TargetFramework') != 'net' + channel:
+                errors.append(f'{project}: target framework must match global.json')
     def matching_updates(ecosystem, directory):
         return [entry for entry in updates if entry['package-ecosystem'] == ecosystem and
                 any(fnmatch.fnmatchcase(directory, pattern.rstrip('/') or '/')
@@ -45,12 +55,10 @@ def check(root, config):
             require('pip', path)
         elif re.search(r'dockerfile|containerfile', path.name, re.I):
             images = re.findall(r'^FROM (\S+)', path.read_text(), re.M)
-            if (root / 'global.json').exists():
-                sdk = json.loads((root / 'global.json').read_text())['sdk']
-                for image in images:
-                    version = re.match(r'mcr\.microsoft\.com/dotnet/sdk:(\d+\.\d+\.\d+)(?:-|$)', image)
-                    if version and sdk.get('rollForward') == 'disable' and version[1] != sdk['version']:
-                        errors.append(f'{path.relative_to(root)}: SDK image must match global.json while SDK roll-forward is disabled')
+            for image in images:
+                if channel and image.startswith(('mcr.microsoft.com/dotnet/sdk:', 'mcr.microsoft.com/dotnet/runtime-deps:')):
+                    if image.split(':')[1].split('-')[0] != channel:
+                        errors.append(f'{path.relative_to(root)}: .NET image channel must match global.json')
             if any('/' in image and not image.startswith('localhost/') for image in images):
                 require('docker', path)
             directory = '/' + str(path.parent.relative_to(root)) if path.parent != root else '/'
@@ -65,6 +73,13 @@ def check(root, config):
                         errors.append(f'{path.relative_to(root)}: local image {dependency} needs an unconditional Docker Dependabot ignore')
         elif path.parent.name == 'workflows' and path.suffix in ('.yml', '.yaml'):
             require('github-actions', root / 'workflow.yml')
+            workflow = yaml.safe_load(path.read_text())
+            for job in workflow.get('jobs', {}).values():
+                for step in job.get('steps', []):
+                    if step.get('uses', '').startswith('actions/setup-dotnet@'):
+                        inputs = step.get('with', {})
+                        if inputs.get('global-json-file') != 'global.json' or 'dotnet-version' in inputs:
+                            errors.append(f'{path.name}: setup-dotnet must use global.json as its only SDK selector')
     if (root / 'global.json').exists():
         require('dotnet-sdk', root / 'global.json')
     manual = (root / 'docs/development/dependencies.md').read_text()
@@ -77,11 +92,6 @@ def check(root, config):
         for image, alias in (('vllm-openai', 'vllm'), ('vllm-openai-rocm', 'vllm-rocm'), ('vllm-openai-xpu', 'vllm-xpu'), ('vllm-omni', 'omni')):
             if not re.search(r'^FROM mirror\.gcr\.io/vllm/' + image + r':latest AS ' + alias + r'$', engines.read_text(), re.M):
                 errors.append(f'{engines.relative_to(root)}: {image} must use the mirrored latest channel')
-    sdk = root / 'global.json'
-    toolchain = root / 'eng/toolchain-lock.json'
-    if sdk.exists() and toolchain.exists():
-        if json.loads(sdk.read_text())['sdk']['version'] != json.loads(toolchain.read_text())['dotnetSdk']['version']:
-            errors.append('Refresh the custom SDK archive URL/checksum in eng/toolchain-lock.json to match global.json')
     return errors
 
 

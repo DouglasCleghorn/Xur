@@ -19,7 +19,7 @@ jobs:
     uses: ./.github/workflows/checks.yml
   build:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
@@ -52,7 +52,8 @@ jobs:
           python3 eng/ci-iso-gate.py "${args[@]}"
       - name: Prepare native build tools and browser
         run: |
-          sudo apt-get install -y clang zlib1g-dev
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang zlib1g-dev gpg gpgv dpkg libnuma1
           python3 eng/ci-native.py
           mkdir -p .build/browser .build/downloads
           python3 eng/prepare-npm.py browser

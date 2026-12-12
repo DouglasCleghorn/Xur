@@ -28,8 +28,16 @@ HTTPS address or a machine certificate trusted by your browser. You can also add
 the address, username and password directly in your browser's password manager.
 
 For remote access, open **Tailscale**, authorize the machine, and finish its setup.
-Use the resulting HTTPS Serve address. Keep credentials and setup QR codes out of
-screenshots and issue reports.
+Use the displayed `https://<machine>.<tailnet>.ts.net/` address. Keep credentials
+and setup QR codes out of screenshots and issue reports.
+
+Allow **TCP 443** and **UDP 443** from your management devices to Xur in the
+tailnet policy. Serve handles the first HTTPS request over TCP. Once the node
+certificate is ready, compatible clients can switch to HTTP/3 over UDP at the
+same address. No router port forwarding is needed. To check the connection,
+reload the page and look for `h3` in the browser's Network protocol column.
+If a firewall rejects UDP, some clients report the first upgrade failure.
+Retry the page over TCP or select HTTP/2 in your API client.
 
 ## Create your first profile
 

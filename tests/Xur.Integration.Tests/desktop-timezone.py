@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the generated desktop environment with JavaScript timezone detection."""
-import json, os, pathlib, shutil, subprocess, tempfile, textwrap
+import json, os, pathlib, subprocess, tempfile, textwrap
 
 repo = pathlib.Path(__file__).resolve().parents[2]
-sdk = os.environ.get('XUR_DOTNET') or shutil.which('dotnet') or str(pathlib.Path.home() / '.local/share/xur-build/dotnet/dotnet')
+sdk = os.environ.get('XUR_DOTNET') or 'dotnet'
 script = textwrap.dedent((repo / 'src/Xur.Agent/StationRuntime.cs').read_text().split('internal const string UserConfiguration="""\n')[1].split('""";')[0])
 evidence = repo / '.build/evidence'
 evidence.mkdir(parents=True, exist_ok=True)

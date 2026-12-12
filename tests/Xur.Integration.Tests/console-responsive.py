@@ -38,10 +38,10 @@ with tempfile.TemporaryDirectory(dir=evidence,prefix='console-ui-') as directory
         idle=False;until(b'selected awake')
         assert b'selected old' not in captured and b'selected new' not in captured,'Wake must display the latest complete frame'
     finally:process.terminate();process.wait(timeout=5);server.shutdown();server.server_close()
-    sdk=os.environ.get('XUR_DOTNET',str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet'))
+    sdk=os.environ.get('XUR_DOTNET','dotnet')
     for mode in ['password','cancel']:
         master,slave=pty.openpty()
-        process=subprocess.Popen([sdk,str(repo/'tests/Xur.Unit.Tests/bin/Release/net10.0/Xur.Unit.Tests.dll'),'--password-probe',mode],stdin=slave,stdout=slave,stderr=slave)
+        process=subprocess.Popen([sdk,str(repo/'tests/Xur.Unit.Tests/bin/Release/net11.0/Xur.Unit.Tests.dll'),'--password-probe',mode],stdin=slave,stdout=slave,stderr=slave)
         captured=b''
         try:
             deadline=time.monotonic()+8

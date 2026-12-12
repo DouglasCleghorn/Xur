@@ -13,6 +13,7 @@ import shutil
 import signal
 import socket
 import ssl
+import sys
 import subprocess
 import tempfile
 import time
@@ -21,17 +22,18 @@ from http.cookies import SimpleCookie
 
 repo = pathlib.Path(__file__).resolve().parents[2]
 # Keep runtime paths short enough for the manager's longest Unix socket name.
-runtime = repo / '.build/auth'
+runtime = repo / '.build'
 runtime.mkdir(parents=True, exist_ok=True)
-with tempfile.TemporaryDirectory(prefix='s-', dir=runtime) as tmp:
+with tempfile.TemporaryDirectory(prefix='', dir=runtime) as tmp:
     root = pathlib.Path(tmp)
-    state, run = root / 'state', root / 'run'
+    state, run = root / 'state', root / 'r'
     (root / 'bin').mkdir()
     stub = root / 'bin/tailscale'
     stub.write_text('#!/bin/sh\necho \'{"BackendState":"NeedsLogin"}\'\n')
     stub.chmod(0o700)
     env = dict(os.environ, XUR_RUN=str(run), XUR_STATE=str(state), XUR_MODE='Installed',
                XUR_PORT='18810', XUR_CONSOLE='stdio', PATH=str(root / 'bin') + ':' + os.environ['PATH'])
+    env.pop('LD_LIBRARY_PATH', None)
     binary = os.environ.get('XUR_CONTROL_BINARY', str(repo / '.build/context/publish/control/Xur.Control'))
     process = None
     cookies = {}
@@ -106,6 +108,13 @@ with tempfile.TemporaryDirectory(prefix='s-', dir=runtime) as tmp:
 
     try:
         start()
+        if '--http3' in sys.argv:
+            # Only the test client gets a search path. The manager must discover
+            # its bundled libmsquic without any environment overrides.
+            client_env = dict(os.environ, LD_LIBRARY_PATH=str(pathlib.Path(binary).resolve().parent))
+            subprocess.run([os.environ.get('XUR_DOTNET', 'dotnet'), 'run', '--file',
+                            str(repo/'tests/Xur.Integration.Tests/http3.cs'), '--', str(state/'manager-tls.pfx')],
+                           check=True, env=client_env, stdout=sys.stderr, timeout=120)
         assert request('GET', '/robot/')[1]['Location'] == '/login'
         assert request('GET', '/updates/notice')[0] == 401
         assert request('GET', '/robot/csrf')[1]['Location'] == '/login'
@@ -209,6 +218,13 @@ with tempfile.TemporaryDirectory(prefix='s-', dir=runtime) as tmp:
         assert 'max-age=34560000' in headers['Set-Cookie'] and 'samesite=lax' in headers['Set-Cookie'] and 'Content-Encoding' not in headers
         assert request('GET', '/api/api-keys')[0] == 200
         assert form('/auth/logout', {}, token())[0] == 302 and 'xur.session' not in cookies
+        if '--http3' in sys.argv:
+            stop()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as occupied:
+                occupied.bind(('0.0.0.0', 19173))
+                start()
+                status, headers, _ = request('GET', '/health')
+                assert status == 200 and 'alt-svc' not in {name.lower() for name in headers}
     finally:
         stop()
 
@@ -216,4 +232,5 @@ print(json.dumps({'suite': 'BrowserSessions', 'result': 'Passed', 'persistentSig
                   'persistentLogin': True, 'rebootStatePreserved': True, 'freshLoginTokens': True,
                   'crossOriginDenied': True, 'csrfRequired': True, 'apiExpiryUnchanged': True,
                   'oldCookieUpgrade': True, 'expiredCookieRecovery': True, 'clockChangeRecovery': True,
-                  'invalidCookiesDenied': True, 'browserSaveConfirmation': True, 'signOut': True}))
+                  'invalidCookiesDenied': True, 'browserSaveConfirmation': True, 'signOut': True,
+                  'http3AndUdpFallback': '--http3' in sys.argv}))

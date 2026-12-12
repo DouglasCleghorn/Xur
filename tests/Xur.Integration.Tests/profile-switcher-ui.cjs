@@ -3,7 +3,7 @@ const {chromium}=require('../../.build/browser/node_modules/playwright');
 const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=require('node:path');
 (async()=>{
  const out=path.resolve('.build/evidence/profile-switcher-ci');fs.mkdirSync(out,{recursive:true});
- execFileSync(process.env.XUR_DOTNET||path.join(process.env.HOME,'.local/share/xur-build/dotnet/dotnet'),['run','--project','tests/Xur.Unit.Tests','-c','Release','--artifacts-path','.build/dotnet','--','--control-panel-render',out],{stdio:'pipe'});
+ execFileSync(process.env.XUR_DOTNET||'dotnet',['run','--project','tests/Xur.Unit.Tests','-c','Release','--artifacts-path','.build/dotnet','--','--control-panel-render',out],{stdio:'pipe'});
  const workload=(id,name,kind)=>({id,name,fingerprint:id+'-v1',recipe:{name:kind==='Model'?'Qwen assistant':'Gaming workstation',kind}});
  const assistant=workload('assistant','Assistant','Model'),gaming=workload('gaming','Gaming workstation','Workstation'),studio=workload('studio','Studio workstation','Workstation');
  const profiles=[{id:'1',name:'Gaming desk',revision:1,workloads:[gaming,assistant]},{id:'2',name:'Studio desk',revision:1,workloads:[studio,assistant]},{id:'3',name:'<img src=x onerror=alert(1)>',revision:1,workloads:[]}];

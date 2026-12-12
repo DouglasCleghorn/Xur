@@ -4,7 +4,7 @@ import argparse,fcntl,json,os,pathlib,shutil,struct,subprocess,tempfile,types
 repo=pathlib.Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser();parser.add_argument('--filesystem',type=pathlib.Path);args=parser.parse_args()
 evidence=repo/'.build/evidence/steam-storage';evidence.mkdir(parents=True,exist_ok=True)
-sdk=os.environ.get('XUR_DOTNET') or shutil.which('dotnet') or str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet')
+sdk=os.environ.get('XUR_DOTNET') or 'dotnet'
 if not args.filesystem: subprocess.run([sdk,'run','--project',str(repo/'tests/Xur.Util.Tests'),'-c','Release','--','--steam'],cwd=repo,check=True)
 class Sharing:
     def __init__(self,database,minimum_age=0):self.database=database

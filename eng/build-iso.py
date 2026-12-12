@@ -2,7 +2,7 @@
 """Build and inspect a development ISO using the isolated Fedora toolchain.
 Never selects a physical installation disk or changes host security policy.
 """
-import argparse,fcntl,hashlib,json,os,pathlib,shutil,subprocess,tarfile,time,urllib.request
+import argparse,fcntl,hashlib,json,os,pathlib,shutil,subprocess,time,urllib.request
 from builder_ready import wait_for_cloud_init
 repo=pathlib.Path(__file__).resolve().parents[1];os.chdir(repo)
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--check',action='store_true',help='Check local build prerequisites without changing anything');p.add_argument('--output',default='dist/xur-installer-x86_64.iso',help='Output ISO beneath dist/');p.add_argument('--inspect-existing',action='store_true',help='Inspect and retrieve the completed Fedora build; requires an identical build context');p.add_argument('--from-tested-context',type=pathlib.Path,help='Import the current CI commit/channel context and reuse its completed application checks');args=p.parse_args()
@@ -11,7 +11,9 @@ root=pathlib.Path(os.environ.get('XUR_BUILD_ROOT',pathlib.Path.home()/'.local/sh
 lock=json.loads(pathlib.Path('eng/toolchain-lock.json').read_text());out=pathlib.Path(args.output).resolve()
 if not out.is_relative_to(repo/'dist') or out.suffix!='.iso':raise SystemExit('Output must be an .iso file beneath this checkout\'s dist/')
 required=[root/'qemu/usr/bin/qemu-system-x86_64',root/'qemu/usr/bin/genisoimage',root/'qemu/usr/share/OVMF/OVMF_CODE_4M.fd',root/'qemu/usr/share/OVMF/OVMF_VARS_4M.fd']
-missing=[str(path) for path in required if not path.is_file()]+[tool for tool in ['ssh','scp','tar','ip'] if shutil.which(tool) is None]
+tools=['ssh','scp','tar','ip']
+if not args.from_tested_context:tools.extend(['curl','jq','sha512sum','gpg','gpgv','dpkg-deb'])
+missing=[str(path) for path in required if not path.is_file()]+[tool for tool in tools if shutil.which(tool) is None]
 if not os.access('/dev/kvm',os.R_OK|os.W_OK):missing.append('read/write access to /dev/kvm')
 if missing:raise SystemExit('Missing build prerequisites (see docs/development/build.md):\n  '+'\n  '.join(missing))
 if args.check:print('Local prerequisites passed; the build verifies pinned downloads and Fedora tools before use.');raise SystemExit(0)
@@ -32,12 +34,9 @@ if args.from_tested_context:
  subprocess.run(run_context,check=True)
 else:fetch(lock['tailscale'],pathlib.Path('.build/downloads/tailscale.tgz'))
 if not os.environ.get('XUR_BUILDER_TEMPLATE'):fetch(lock['builderCloudImage'],cache/'fedora-44.qcow2')
-sdk=pathlib.Path(os.environ.get('XUR_DOTNET',root/'dotnet/dotnet'))
-if not args.from_tested_context and not sdk.is_file():
- archive=cache/'dotnet-sdk.tar.gz';fetch(lock['dotnetSdk'],archive,'sha512');sdk.parent.mkdir(parents=True,exist_ok=True)
- with tarfile.open(archive) as tar:tar.extractall(sdk.parent,filter='data')
-if not args.from_tested_context and subprocess.check_output([str(sdk),'--version'],text=True).strip()!=lock['dotnetSdk']['version']:raise SystemExit('The SDK does not match the pinned version')
-os.environ['XUR_DOTNET']=str(sdk)
+if not args.from_tested_context:
+ sdk=subprocess.check_output(['bash','eng/dotnet-sdk.sh'],text=True).strip()
+ os.environ['XUR_DOTNET']=str(sdk)
 ssh=['ssh','-o','BatchMode=yes','-o','ConnectTimeout=5','-o','StrictHostKeyChecking=accept-new','-o',f'UserKnownHostsFile={vm}/known_hosts','-i',str(vm/'builder_ed25519'),'-p','22220','builder@127.0.0.1']
 scp=['scp','-q','-o','BatchMode=yes','-o','StrictHostKeyChecking=accept-new','-o',f'UserKnownHostsFile={vm}/known_hosts','-i',str(vm/'builder_ed25519'),'-P','22220']
 def run(command,**kw):return subprocess.run(command,check=True,**kw)

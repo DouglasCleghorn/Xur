@@ -2,11 +2,6 @@
   "schemaVersion": 1,
   "resolvedAt": "2026-09-12",
   "architecture": "x86_64",
-  "dotnetSdk": {
-    "version": "10.0.405",
-    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz",
-    "sha512": "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5"
-  },
   "systemCommandLine": {
     "version": "2.0.12",
     "status": "Pinned in NuGet packages.lock.json; published CLI executed"
@@ -52,8 +47,6 @@
     "version": "18.1.0",
     "purpose": "Safe bounded bootstrap answer parsing"
   },
-  "jwt": "8.22.0",
-  "sqlite": "10.0.12",
   "llamaCpp": {
     "version": "b10920",
     "commit": "eafe15a5e3d87dd68ae33acf6a7cbd9415a0ac5e",

@@ -4,7 +4,7 @@
 #:property PublishAot=false
 #:property RestorePackagesWithLockFile=false
 
-// MIT licensed. See the repository LICENSE. Requires Linux and .NET 10.
+// MIT licensed. See the repository LICENSE. Requires Linux and .NET 11.
 using System.Diagnostics;
 using System.CommandLine;
 using System.Runtime.InteropServices;

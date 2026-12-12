@@ -125,6 +125,6 @@ with tempfile.TemporaryDirectory(dir=repo/'.build/evidence') as directory:
  for channel,assets in aliases.items():
   for name,data in assets.items():
    path=root/'repository'/channel/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(data)
- sdk=os.environ.get('XUR_DOTNET') or shutil.which('dotnet') or str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet')
+ sdk=os.environ.get('XUR_DOTNET') or 'dotnet'
  subprocess.run([sdk,'run','--project',str(repo/'tests/Xur.Util.Tests'),'-c','Release','--','--release-fixture',str(root)],cwd=repo,check=True)
 print(json.dumps({'suite':'CompactRelease','result':'Passed','installerReleaseAssets':3,'appOnlyAssets':2,'firstReleaseCompact':True,'retiredMarkersRemoved':True,'stableAndNightly':True,'detachedInstallerPreservesLiveUpdate':True}))

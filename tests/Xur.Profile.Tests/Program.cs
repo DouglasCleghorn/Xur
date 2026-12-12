@@ -20,8 +20,8 @@ if(args is ["--engine",var port])
 Directory.SetCurrentDirectory(Path.GetFullPath("../../../../../",AppContext.BaseDirectory));
 var root=Path.Combine(Path.GetTempPath(),"xur-profiles-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
 var checks=new List<string>();void Check(bool ok,string name){if(!ok)throw new Exception(name);checks.Add(name);}
-var sdk=Environment.GetEnvironmentVariable("XUR_DOTNET") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".local/share/xur-build/dotnet/dotnet");
-var gatewayDll=Path.GetFullPath("src/Xur.Gateway/bin/Release/net10.0/Xur.Gateway.dll");
+var sdk=Environment.GetEnvironmentVariable("XUR_DOTNET") ?? "dotnet";
+var gatewayDll=Path.GetFullPath("src/Xur.Gateway/bin/Release/net11.0/Xur.Gateway.dll");
 var info=new ProcessStartInfo(sdk){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true};info.ArgumentList.Add(gatewayDll);info.Environment["XUR_RUN"]=root;info.Environment["XUR_GATEWAY_STATE"]=root;
 info.Environment["XUR_METRICS_SOCKET"]=Path.Combine(root,"metrics.sock");
 using var gatewayProcess=Process.Start(info)!;var go=gatewayProcess.StandardOutput.ReadToEndAsync();var ge=gatewayProcess.StandardError.ReadToEndAsync();

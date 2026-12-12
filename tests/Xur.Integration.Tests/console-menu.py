@@ -3,8 +3,8 @@
 import select,time,http.server,json,os,pathlib,socketserver,subprocess,tempfile,threading
 
 repo=pathlib.Path(__file__).resolve().parents[2]
-sdk=os.environ.get('XUR_DOTNET',str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet'))
-binary=repo/'src/Xur.Control/bin/Release/net10.0/Xur.Control.dll'
+sdk=os.environ.get('XUR_DOTNET','dotnet')
+binary=repo/'src/Xur.Control/bin/Release/net11.0/Xur.Control.dll'
 evidence=repo/'.build/evidence';evidence.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory(dir=evidence,prefix='console-') as temp:
     posts=[];display_payloads=[]

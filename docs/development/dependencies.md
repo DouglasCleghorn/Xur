@@ -16,7 +16,7 @@ source/package pins and matching local tags require the manual review below.
 | Dependencies | Authoritative files | Dependabot ecosystem |
 | --- | --- | --- |
 | NuGet packages | Project files and `packages.lock.json` in all configured project directories | `nuget` |
-| .NET SDK | `global.json`; workflows read that file directly | `dotnet-sdk` |
+| .NET SDK | Build scripts and GitHub Actions read the stable channel from `global.json`. Source checks enforce that selector and check project targets and container tags. | `dotnet-sdk` |
 | GitHub Actions | `.github/workflows/*.yml` | `github-actions` |
 | llama.cpp and audio.cpp variants, vLLM and Omni | `catalog/engines/Containerfile`, embedded by `EngineImages`; rolling channels refresh on start, with a pinned Omni ROCm release | `docker` |
 | Intel Omni layer | `catalog/engines/omni-xpu.Containerfile`, embedded by the agent; builds on the mirrored, matching vLLM XPU release | `docker` for the base; manual source/package pins |
@@ -68,6 +68,44 @@ pauses during application maintenance, and respects intentional unloads. Saved
 profiles alone do not grant automatic startup. Generic prepared containers retain
 their selected image and restart policy.
 
+## NuGet updates and reproducible restores
+
+Dependabot proposes updates to package references on Mondays. Its security
+updates run independently. On Wednesdays at 11:17 UTC, **Refresh NuGet
+lockfiles** reevaluates floating versions and SDK dependencies on the default
+branch. You can also run the workflow manually on that branch after SDK
+servicing updates. The Native AOT compiler and linker versions come from
+the SDK. If a new SDK patch causes a locked restore to fail with `NU1004`,
+run the refresh immediately and review the resulting PR before releasing.
+Ordinary restores reuse the committed versions and hashes.
+
+The workflow verifies every lock with a second, locked restore. If the graph
+changed, it runs the unit, utility, robot and backup suites before a separate
+job opens or updates one PR from `automation/nuget-locks`. Only existing
+`packages.lock.json` files can change. A run with no changes creates no PR.
+The workflow never approves or merges changes. GitHub may require a writer to
+[approve the PR workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+for PRs created with the repository token.
+
+CI audits direct and transitive dependencies. High and critical advisories
+(`NU1903` and `NU1904`) and unavailable audit data (`NU1900` and `NU1905`)
+fail CI. Fix a vulnerable dependency in the manifest or update the dependency
+that brings it in, then regenerate and review the affected locks in the same PR.
+Self-contained applications receive runtime fixes when rebuilt and distributed.
+
+Run the file-based C# tool from the repository root. Use `--refresh` only
+when preparing a dependency change.
+
+```sh
+export XUR_DOTNET="$(bash eng/dotnet-sdk.sh)"
+"$XUR_DOTNET" run eng/nuget-locks/app.cs
+"$XUR_DOTNET" run eng/nuget-locks/app.cs -- --refresh
+```
+
+The standalone T3 MCP tool retains its own update process. The file-based
+USB updater declares package references in its source. Neither uses a
+committed NuGet lockfile.
+
 ## Manual checks
 
 Workstation previews invoke the installed host's `/usr/bin/spectacle`; no copy
@@ -86,8 +124,10 @@ release; they are deliberately manual checks, with no companion update service.
 | `eng/update-usb/app.cs` | Review the pinned TeeForge, LibArchive.Net and System.CommandLine `#:package` versions with upstream releases, keeping System.CommandLine aligned with `tools/Xur.Cli/Xur.Cli.csproj`, then run `tests/Xur.Integration.Tests/update-usb.cs` against disposable FAT32 media. Check ISO hardlinks and forward-only extraction when updating LibArchive.Net; the small metadata adapter uses its public SafeHandle and protected Entry constructor. The file-based app's package directives are maintained explicitly. |
 | `src/Xur.Control/libman.json` | Check AG Grid Community releases during the weekly dependency review; update the library version, build Control to restore JavaScript and its MIT notice, and run Files UI checks. LibMan manifests are unsupported by Dependabot. |
 | `src/Xur.Domain/T3CodeWorkload.cs`, `src/Xur.Domain/t3-launcher.sh`, `src/Xur.Domain/t3-docker.py`, `src/Xur.Domain/t3-native.sh`, `src/Xur.Agent/t3-setup.py` | T3, Codex, Claude Code, OpenCode, GitHub CLI, uv, Docker Engine/Compose/Buildx and the conda-forge utility bundle follow upstream latest/stable channels and update independently at container startup. Runtimes, native update selections, package libraries and notices remain in the persistent home. Review upstream installer/checksum contracts, CLI authentication flags, credential storage, provider settings and model API compatibility. Run `dotnet run --project tests/Xur.Unit.Tests -- --t3-code` and `python3 -B tests/Xur.Integration.Tests/t3-setup.py`, inspect the rendered page with `t3-setup-fixture.py`, and verify native tools and configured storage mounts on a Xur host. Runtime switching, preflight failure, rollback/recovery, disabled intent, original-home reuse and native setup identities are covered by the T3 unit suite; `node tests/Xur.Integration.Tests/t3-runtime-ui.cjs` checks configuration progress and pairing-link retention. Verify a paired client reconnects without pairing again in both directions on a systemd/container-capable Xur host. Native mode uses host binaries with systemd filesystem aliases and a persistent conda-forge tool environment, without an OCI runtime. DinD package selection, offline reuse, readiness and failure/shutdown behavior are covered by `python3 -B tests/Xur.Integration.Tests/t3-docker.py`; on a container-capable host also run `docker info`, `docker run --rm mirror.gcr.io/library/alpine:latest true`, a bind-mounted build and Compose up/down inside T3. Docker packages use signed upstream stable APT metadata and package checksums; the outer privileged container supports a rootless daemon with persistent packages/data, without a host engine socket. These runtime downloads have no fixed dependency pins and do not need a Xur release for upstream updates. |
-| `containers/robot/libman.json` | Review Microsoft's SignalR client releases, keep the browser bundle and ASP.NET Core license tag aligned, restore through LibMan, and run the robot web integration suite against the Native AOT app to verify negotiation, continuous updates and phase acknowledgements. Check authenticated proxy CSRF and long-poll shutdown too. |
-| `eng/toolchain-lock.json` | Refresh the SDK archive URL/checksum whenever `global.json` changes; also review Fedora cloud builder images/checksums, Image Builder source releases, Tailscale archives and recorded toolchain metadata. Historical host/engine version records do not select runtime images. |
+| `containers/robot/libman.json` | LibMan restores the latest stable SignalR client, license and notices from the same package. Run the robot web suite against the Native AOT app to check negotiation, continuous updates, phase acknowledgements, authenticated proxy CSRF and long-poll shutdown. |
+| `eng/dotnet-sdk.sh` | Verify the Linux x64 SDK archive against the SHA-512 in Microsoft's release metadata for the channel selected by `global.json`. |
+| `eng/prepare-msquic/app.cs` | Verify the Microsoft Ubuntu 26.04 repository signature, index and package hashes. Stage the latest stable MsQuic 2.x and its matching notices with the manager. Run the HTTP/3 checks in the [build guide](build.md). |
+| `eng/toolchain-lock.json` | Review Fedora cloud builder images/checksums, Image Builder source releases, Tailscale archives and recorded toolchain metadata. Historical host/engine version records do not select runtime images. |
 | `tools/Xur.Console/upstream-lock.json` | Check kmscon releases, refresh the source archive/checksum, and exercise console patches and PTY tests. |
 | `tools/Xur.Streaming/upstream-lock.json` | Check Sunshine releases, refresh the AppImage URL/checksum, and verify streaming and input adapters. |
 | `tools/Xur.Robotics/upstream-lock.json`, `tools/Xur.Robotics/Containerfile` and `containers/robot/Containerfile` | Keep the LeRobot release, XLeRobot commit, pygame and compatible CPU PyTorch/torchvision/TorchCodec versions aligned. Install TorchCodec from the explicit CPU index; the default Linux wheel requires CUDA libraries. Verify the decoder during the image build and run `tests/Xur.Integration.Tests/robotics-tools.py` offline without device mappings to check CLI/helper imports, CPU ACT loss/inference, native marker detection and a synthetic video round trip. Keep the AprilTag commit, marker family and native build aligned; check physical print rasters, duplicate IDs, image geometry and camera-only inspection after updates. Build/test the combined application image, preserve upstream licenses, and keep robotics dependencies out of the main Xur package; verify calibration, nested torque contexts, controller mappings, dataset recording/resume and the train/replay/rollout CLIs after updates. The offline recording script uses the lock’s upstream MuJoCo/NumPy/Pillow pins; verify model blobs, rendered gestures and simulated feedback after updates. These dependencies are excluded from the appliance app. Run source safety tests and supervised physical acceptance before release. |

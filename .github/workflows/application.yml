@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   application:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -13,7 +13,8 @@ jobs:
           global-json-file: global.json
       - name: Build and test application
         run: |
-          sudo apt-get install -y clang zlib1g-dev
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang zlib1g-dev gpg gpgv dpkg libnuma1
           export XUR_DOTNET="$(command -v dotnet)"
           python3 eng/build-app-bundle.py
           dotnet run --project tests/Xur.Unit.Tests -c Release

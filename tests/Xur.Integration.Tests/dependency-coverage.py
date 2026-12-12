@@ -33,11 +33,23 @@ with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     write('docs/development/dependencies.md', 'Manual checks')
-    write('global.json', json.dumps({'sdk': {'version': '10.0.100', 'rollForward': 'disable'}}))
-    write('containers/robot/Containerfile', 'FROM mcr.microsoft.com/dotnet/sdk:10.0.101-noble AS build\n')
-    assert any('SDK image must match global.json' in e for e in module.check(root, config))
-    write('containers/robot/Containerfile', 'FROM mcr.microsoft.com/dotnet/sdk:10.0.100-noble AS build\n')
-    assert not any('SDK image must match global.json' in e for e in module.check(root, config))
+    write('global.json', json.dumps({'sdk': {'version': '11.0.100', 'rollForward': 'latestFeature', 'allowPrerelease': False}}))
+    for image in ('sdk', 'runtime-deps'):
+        write('containers/robot/Containerfile', f'FROM mcr.microsoft.com/dotnet/{image}:10.0-resolute AS build\n')
+        assert any('image channel must match global.json' in e for e in module.check(root, config))
+        write('containers/robot/Containerfile', f'FROM mcr.microsoft.com/dotnet/{image}:11.0-resolute AS build\n')
+        assert not any('image channel must match global.json' in e for e in module.check(root, config))
+    def sdk_step(inputs):
+        write('.github/workflows/checks.yml', yaml.safe_dump({'jobs': {'build': {'steps': [
+            {'uses': 'actions/setup-dotnet@v6', 'with': inputs}
+        ]}}}))
+        return any('setup-dotnet must use global.json' in e for e in module.check(root, config))
+    assert sdk_step({'dotnet-version': '11.0.x'})
+    assert sdk_step({'global-json-file': 'global.json', 'dotnet-version': '11.0.x'})
+    assert not sdk_step({'global-json-file': 'global.json'})
+    write('Directory.Build.props', '<Project><TargetFramework>net10.0</TargetFramework></Project>')
+    errors = module.check(root, config)
+    assert any('target framework must match global.json' in e for e in errors)
     write('eng/new-project/package.json', '{"dependencies":{"example":"1.0.0"}}')
     write('eng/new-project/package-lock.json', '{"packages":{"":{"dependencies":{"example":"2.0.0"}}}}')
     write('eng/new-lock.json', '{}')
@@ -61,4 +73,5 @@ with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
     assert len([e for e in errors if 'eng/local/Containerfile: local image' in e]) == 2
     ignored = config | {'updates': [*config['updates'], local_entry | {'ignore': [{'dependency-name': 'localhost/*'}]}]}
     assert not any('eng/local/Containerfile' in e for e in module.check(root, ignored))
-print('Missing ecosystems, new unmanaged manifests, undocumented locks and unignored local images are rejected.')
+
+print('Dependency coverage and SDK channel checks passed.')

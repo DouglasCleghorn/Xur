@@ -196,10 +196,11 @@ matching source archive and Apache-2.0 license with checksums. `eng/prepare-metr
 ignored `.build/`; publication copies the runtime and notices into the agent's
 application bundle, including vendored dependency notices. Installation and updates require no runtime download.
 
-Focused checks (use the pinned SDK path from `eng/test-fast.sh`):
+Run the focused checks with the build SDK.
 
 ```sh
-dotnet run --project tests/Xur.Unit.Tests -c Release -- --telemetry
+export XUR_DOTNET="$(bash eng/dotnet-sdk.sh)"
+"$XUR_DOTNET" run --project tests/Xur.Unit.Tests -c Release -- --telemetry
 python3 tests/Xur.Integration.Tests/victoriametrics.py
 ```
 

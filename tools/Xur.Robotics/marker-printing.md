@@ -1,6 +1,6 @@
 # Marker print kit
 
-Run the .NET 10 file-based generator from the repository root:
+Run the .NET 11 file-based generator from the repository root:
 
 ```bash
 dotnet run --file tools/Xur.Robotics/print_markers.cs \

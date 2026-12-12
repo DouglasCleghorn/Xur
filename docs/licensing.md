@@ -12,6 +12,10 @@ packages, container images, games or downloaded model weights.
 
 Existing notices include:
 
+- Microsoft's MsQuic transport is MIT licensed. The manager includes the
+  matching upstream `LICENSE`, `THIRD-PARTY-NOTICES` and distribution metadata
+  under `control/licenses/msquic/`.
+
 - Guided-calibration reference photograph: Hugging Face documentation-images,
   **CC BY-NC-SA 4.0**, unchanged. Attribution, pinned source and the full license
   ship in `containers/robot/wwwroot/reference/NOTICE.txt` and
@@ -93,7 +97,7 @@ third-party notices remain in their component directories.
 - Files grid: AG Grid Community (MIT), selected in `src/Xur.Control/libman.json`.
   LibMan restores its JavaScript and copyright notice during the build; both
   ship under `wwwroot/vendor/ag-grid/`. No Enterprise modules are used.
-- Robot setup live updates: Microsoft's SignalR JavaScript client (MIT), pinned
+- Robot setup live updates: Microsoft's SignalR JavaScript client (MIT), selected
   in `containers/robot/libman.json`. LibMan restores its browser bundle, the
   matching ASP.NET Core MIT license and package third-party notices into ignored
   build paths; all three ship under `wwwroot/vendor/signalr/`.
@@ -126,7 +130,10 @@ Its Native AOT executable includes .NET/ASP.NET Core code; the image retains
 Microsoft's `LICENSE.txt` and `ThirdPartyNotices.txt` under `/app/licenses/`,
 alongside Xur's license and this document. The `mcr.microsoft.com` SDK and
 runtime-dependencies images retain their upstream and operating-system licenses.
-No third-party browser libraries are used by this dashboard.
+The image retains the managed CPython distribution and its license under
+`/opt/python/`. The build uses uv to select the current Python 3.12 patch
+release for pygame compatibility. The dashboard ships SignalR locally as
+described above.
 
 The `containers/robot-cluster` Native AOT receiver ships Xur's MIT license and
 this document, plus the .NET license and third-party notices. Recording manifests

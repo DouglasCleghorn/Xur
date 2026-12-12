@@ -3,7 +3,7 @@
 import json, os, pathlib, shutil, subprocess, tempfile
 
 repo = pathlib.Path(__file__).resolve().parents[2]
-sdk = os.environ.get('XUR_DOTNET') or shutil.which('dotnet') or str(pathlib.Path.home()/'.local/share/xur-build/dotnet/dotnet')
+sdk = os.environ.get('XUR_DOTNET') or 'dotnet'
 subprocess.run([sdk, 'run', '--project', 'tests/Xur.Util.Tests', '-c', 'Release', '--', '--update-schedule'],cwd=repo,check=True)
 evidence = repo/'.build/evidence/update-schedule'
 evidence.mkdir(parents=True, exist_ok=True)

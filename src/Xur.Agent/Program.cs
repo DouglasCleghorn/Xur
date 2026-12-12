@@ -75,7 +75,37 @@ app.MapGet("/diagnostics/system",async Task<IResult>()=>{
     try{return Results.Json(await systemDiagnostics.Collect());}
     catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
-if(!installer)_=Task.Run(async()=>{try{if((await Processes.Run("systemctl",["is-active","firewalld"],5)).ExitCode==0)await Processes.Run("firewall-cmd",["--add-port=8443/tcp","--add-port=3773/tcp"],10);}catch{}});
+if (!installer) _ = Task.Run(async () =>
+{
+    try
+    {
+        if ((await Processes.Run("systemctl", ["is-active", "firewalld"], 5)).ExitCode != 0) return;
+        var ports = await Processes.Run("firewall-cmd",
+            ["--add-port=8443/tcp", "--add-port=8443/udp", "--add-port=3773/tcp"], 10);
+        if (ports.ExitCode != 0)
+            applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning,
+                "Could not open all manager ports. Check TCP 8443, UDP 8443 and TCP 3773.");
+        // Serve handles TCP in tailscaled. Only tailnet-to-tailnet QUIC needs a host rule.
+        string[] tailnetRules =
+            ["--add-rich-rule=rule family=ipv4 source address=100.64.0.0/10 destination address=100.64.0.0/10 port port=443 protocol=udp accept",
+             "--add-rich-rule=rule family=ipv6 source address=fd7a:115c:a1e0::/48 destination address=fd7a:115c:a1e0::/48 port port=443 protocol=udp accept"];
+        var tailnet = await Processes.Run("firewall-cmd", tailnetRules, 10);
+        if (tailnet.ExitCode != 0)
+            applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning,
+                "Could not allow Tailscale HTTP/3 on UDP 443. HTTPS through Serve remains available.");
+        // Older installations predate the installer's permanent QUIC rules.
+        // Persist only these additions, without reloading or saving unrelated runtime rules.
+        var savedPort = await Processes.Run("firewall-cmd", ["--permanent", "--add-port=8443/udp"], 10);
+        var savedTailnet = await Processes.Run("firewall-cmd", ["--permanent", .. tailnetRules], 10);
+        if (savedPort.ExitCode != 0 || savedTailnet.ExitCode != 0)
+            applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning,
+                "Could not persist HTTP/3 rules. Check UDP access after a firewall reload.");
+    }
+    catch (Exception error)
+    {
+        applicationLog.Write("Firewall", Microsoft.Extensions.Logging.LogLevel.Warning, Redaction.Logs(error.Message));
+    }
+});
 Directory.CreateDirectory(stateDir);
 RegistryMirror.Ensure();
 var displayConsoles=new DisplayConsoles(Path.Combine(stateDir,"workloads"),run);

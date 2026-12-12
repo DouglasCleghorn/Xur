@@ -2,11 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 start=$SECONDS
-sdk="${XUR_DOTNET:-$HOME/.local/share/xur-build/dotnet/dotnet}"
+sdk="$(bash eng/dotnet-sdk.sh)"
+export XUR_DOTNET="$sdk"
 mkdir -p .build/fast
 python3 -m pip install --target .build/checks -r eng/requirements.txt > .build/fast/check-dependencies.log
 PYTHONPATH=.build/checks python3 eng/check-dependency-coverage.py > .build/fast/dependency-coverage.log
 PYTHONPATH=.build/checks python3 tests/Xur.Integration.Tests/dependency-coverage.py >> .build/fast/dependency-coverage.log
+"$sdk" run tests/Xur.Integration.Tests/dependency-tools/app.cs >> .build/fast/dependency-coverage.log
 python3 eng/check-web-assets.py > .build/fast/web-assets.log
 python3 tests/Xur.Integration.Tests/web-assets.py >> .build/fast/web-assets.log
 PYTHONPYCACHEPREFIX=.build/fast/pycache python3 tests/Xur.Integration.Tests/robotics-bridge.py > .build/fast/robotics-bridge.log 2>&1
@@ -31,7 +33,8 @@ python3 tests/Xur.Integration.Tests/bootstrap.py > .build/fast/control.json
 python3 tests/Xur.Integration.Tests/bootstrap.py --diagnostics > .build/fast/installer-diagnostics.json
 python3 tests/Xur.Integration.Tests/installed-management.py > .build/fast/installed-management.json
 python3 tests/Xur.Integration.Tests/account-api.py > .build/fast/account-api.json
-python3 tests/Xur.Integration.Tests/browser-sessions.py > .build/fast/browser-sessions.json
+python3 tests/Xur.Integration.Tests/browser-sessions.py --http3 > .build/fast/browser-sessions.json
+LD_LIBRARY_PATH="$PWD/.build/context/publish/control" "$sdk" run tests/Xur.Integration.Tests/tailnet-http3/app.cs -- .build/context/publish/control/Xur.Control > .build/fast/tailnet-http3.log
 node tests/Xur.Integration.Tests/audio-cpp-bridge.cjs > .build/fast/audio-cpp-bridge.log
 node tests/Xur.Integration.Tests/https-login.cjs > .build/fast/https-login.json
 node tests/Xur.Integration.Tests/updates-ui.cjs > .build/fast/updates-ui.json

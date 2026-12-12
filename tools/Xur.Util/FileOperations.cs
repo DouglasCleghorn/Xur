@@ -86,6 +86,7 @@ public sealed class FileOperations
         }
         else
         {
+            DirectoryTree.PrepareForSeeking(item);
             using var source = new FileStream(DirectoryTree.Duplicate(item), FileAccess.Read);
             using var original = new ZipArchive(source, ZipArchiveMode.Read, leaveOpen: true);
             // The framework rejects encrypted entries when opening them. Reject

@@ -7,6 +7,28 @@ host and port. Fetch Metadata rejects cross-origin and sibling-site subrequests;
 opaque (`null`) origins are rejected. The referrer policy is `same-origin` so local
 forms retain their real origin while external sites receive no referrer.
 
+Direct manager HTTPS uses HTTP/1.1 and HTTP/2 over TCP 8443 and advertises
+HTTP/3 over UDP 8443 through `Alt-Svc`. All three use the same certificate
+and authentication checks. Some clients require a trusted certificate for QUIC
+even after a user has accepted a self-signed certificate in the browser.
+When MsQuic is unavailable or UDP is already occupied at startup, the manager
+logs a warning and serves HTTPS over TCP alone. Keep TCP accessible even on
+networks that permit UDP. The installer continues to use local sockets.
+
+The tailnet manager URL uses Tailscale Serve on TCP 443. Xur advertises
+`h3=":443"` for 60 seconds on that origin once Serve is configured and the
+node certificate is ready. Kestrel terminates QUIC on UDP 443. It accepts
+only the current node's Tailscale IP addresses and DNS name, checked at TLS
+handshake and again on each request. The manager obtains the certificate
+chain and key in memory over the local tailscaled Unix socket using the
+node's verified certificate domain. It refreshes them every 12 hours and
+stops advertising HTTP/3 if the certificate expires or the node disconnects.
+Funnel requests receive no tailnet advertisement. The host firewall limits
+UDP 443 to traffic between Tailscale address ranges. The installer and agent
+use the default firewalld zone and leave interface assignments alone. If
+`tailscale0` uses a custom zone, allow UDP 443 there. Tailnet policy must
+also permit UDP 443 from the intended clients.
+
 Cookie-authenticated mutations require ASP.NET Core antiforgery validation.
 Secure cookies (Lax for remembered sign-in, Strict for setup and antiforgery),
 frame blocking, `form-action 'self'`, and the origin check are additional
@@ -46,7 +68,7 @@ temporary file in an owner-only directory during ETag calculation; the spool is 
 token and origin checks restrict access to the compression oracle (BREACH).
 
 Public, immutable-at-publication static assets contain no user data or credentials.
-.NET 10 `MapStaticAssets` serves their publish-time gzip/Brotli variants and
+.NET 11 `MapStaticAssets` serves their publish-time gzip/Brotli variants and
 content-based ETags, including `304` responses. Static endpoints remain inside the
 security middleware; no `ShortCircuit` bypass is used. The network-only service
 worker does not retain authenticated pages or API responses.
@@ -58,13 +80,21 @@ worker does not retain authenticated pages or API responses.
   cookie. API-key scope, expiry and revocation still apply; keys cannot mint other
   credentials. Supplying a bearer does not bypass a conflicting browser Origin or
   Fetch Metadata header. Bearer-only responses do not opt into compression.
-- **Tailscale Serve:** only the dedicated private Unix socket accepts Tailscale
-  identity, matched to the confirmed administrator. Public listeners ignore that
+- **Tailscale Serve** supplies a Tailscale identity header through its dedicated
+  private Unix socket, matched to the confirmed administrator. Public listeners ignore that
   identity header. Serve rewrites the Host for Unix backends, so only that
   private socket accepts its overwritten `X-Forwarded-Host` to recover the original
   HTTPS origin. Public listeners ignore forwarding headers. Malformed or multiple
   forwarded hosts are rejected; Origin and Fetch Metadata checks still apply.
   Tailscale browser mutations still require antiforgery tokens.
+- **Tailscale HTTP/3** uses tailscaled's local WhoIs API with the UDP peer's
+  actual address and port. Administrator access requires a configured manager
+  account, an untagged remote node owning that exact IP and a login matching
+  the confirmed administrator. Loopback, the appliance's own Tailscale IPs
+  and its stable node ID cannot grant administrator access. Local users must
+  sign in separately. A failed lookup grants no identity. Normal manager
+  sign-in, bearer, origin and antiforgery checks still apply. Direct HTTPS on
+  8443 never uses this lookup.
 - **Local console:** `/local/*` is accessible only through the private local Unix
   socket. It is not exposed through LAN HTTPS or the Serve socket.
 - **Workstation profile controls:** a separate length-framed JSON Unix socket
@@ -96,7 +126,7 @@ secret value in process arguments. Updating/removing it applies to new model
 containers after unloading/reloading; existing mounted files remain until stopped.
 Downloaded models remain on disk. Logs redact raw Hugging Face tokens.
 
-References: [ASP.NET antiforgery](https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-10.0),
-[HTTPS compression](https://learn.microsoft.com/en-us/aspnet/core/performance/response-compression?view=aspnetcore-10.0),
-[static asset mapping](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/static-files?view=aspnetcore-10.0),
+References: [ASP.NET antiforgery](https://learn.microsoft.com/en-us/aspnet/core/security/anti-request-forgery?view=aspnetcore-11.0),
+[HTTPS compression](https://learn.microsoft.com/en-us/aspnet/core/performance/response-compression?view=aspnetcore-11.0),
+[static asset mapping](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/static-files?view=aspnetcore-11.0),
 [Hugging Face environment variables](https://huggingface.co/docs/huggingface_hub/main/package_reference/environment_variables).

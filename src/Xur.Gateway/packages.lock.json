@@ -1,7 +1,7 @@
 {
   "version": 1,
   "dependencies": {
-    "net10.0": {
+    "net11.0": {
       "System.IO.Hashing": {
         "type": "Transitive",
         "resolved": "10.0.11",
@@ -27,6 +27,7 @@
           "TeeForge": "[0.1.0, )"
         }
       }
-    }
+    },
+    "net11.0/linux-x64": {}
   }
 }

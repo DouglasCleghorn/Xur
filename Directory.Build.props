@@ -1,13 +1,21 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(GITHUB_ACTIONS)' == 'true' and Exists('$(MSBuildProjectDirectory)/packages.lock.json')">true</RestoreLockedMode>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <WarningsAsErrors Condition="'$(GITHUB_ACTIONS)' == 'true'">$(WarningsAsErrors);NU1900;NU1903;NU1904;NU1905</WarningsAsErrors>
     <Deterministic>true</Deterministic>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Util.Core' or '$(MSBuildProjectName)' == 'Xur.Util' or '$(MSBuildProjectName)' == 'Xur.Util.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot' or '$(MSBuildProjectName)' == 'Xur.Robot.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Protocol' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Tests'">
+  <!-- Keep the same lock graph for local builds and self-contained Linux publishes,
+       including the portable libraries referenced by the published executables. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.Agent' or '$(MSBuildProjectName)' == 'Xur.Control' or '$(MSBuildProjectName)' == 'Xur.Gateway' or '$(MSBuildProjectName)' == 'Xur.Domain' or '$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Util.Core' or '$(MSBuildProjectName)' == 'Xur.Cli'">
+    <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Xur.Mcp' or '$(MSBuildProjectName)' == 'Xur.IO' or '$(MSBuildProjectName)' == 'Xur.Util.Core' or '$(MSBuildProjectName)' == 'Xur.Util' or '$(MSBuildProjectName)' == 'Xur.Util.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot' or '$(MSBuildProjectName)' == 'Xur.Robot.Tests' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Protocol' or '$(MSBuildProjectName)' == 'Xur.Robot.Backup.Tests'">
     <BaseOutputPath>$(MSBuildProjectDirectory)/.build/bin/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/.build/obj/</BaseIntermediateOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**;.build/**</DefaultItemExcludes>

@@ -12,11 +12,15 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      - name: Audit and verify committed NuGet locks
+        run: |
+          dotnet run eng/nuget-locks/app.cs
+          dotnet run tests/Xur.Integration.Tests/dependency-tools/app.cs
       - name: Native AOT prerequisites
         timeout-minutes: 10
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang zlib1g-dev btrfs-progs
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang zlib1g-dev gpg gpgv dpkg libnuma1 btrfs-progs
       - run: |
           mkdir -p .build/checks
           python3 -m pip install --target .build/checks -r eng/requirements.txt
@@ -32,7 +36,10 @@ jobs:
           dotnet run --project tests/Xur.Robot.Tests -c Release
           dotnet run --project tests/Xur.Robot.Backup.Tests -c Release
           python3 tests/Xur.Integration.Tests/robot-boundary.py
-          XUR_CONTROL_BINARY="$PWD/src/Xur.Control/bin/Release/net10.0/Xur.Control" python3 tests/Xur.Integration.Tests/browser-sessions.py
+          dotnet publish src/Xur.Control -c Release -r linux-x64 --self-contained true -o .build/test-control
+          dotnet run eng/prepare-msquic/app.cs -- .build/test-control
+          XUR_CONTROL_BINARY="$PWD/.build/test-control/Xur.Control" python3 tests/Xur.Integration.Tests/browser-sessions.py --http3
+          LD_LIBRARY_PATH="$PWD/.build/test-control" dotnet run tests/Xur.Integration.Tests/tailnet-http3/app.cs -- .build/test-control/Xur.Control
           XUR_DOTNET="$(command -v dotnet)" python3 tests/Xur.Integration.Tests/profile-access.py
           python3 tests/Xur.Integration.Tests/desktop-timezone.py
           python3 tests/Xur.Integration.Tests/os-update.py

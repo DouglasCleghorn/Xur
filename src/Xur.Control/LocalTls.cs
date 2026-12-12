@@ -1,8 +1,24 @@
+using System.Net;
+using System.Net.Quic;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 namespace Xur.Control;
 public static class LocalTls
 {
+    public static string? QuicUnavailableReason(int port)
+    {
+        if (!QuicListener.IsSupported) return "native transport unavailable";
+        // Kestrel would otherwise fail the entire manager startup on a UDP conflict.
+        try
+        {
+            using var probe = new Socket(SocketType.Dgram, ProtocolType.Udp);
+            probe.Bind(new IPEndPoint(Socket.OSSupportsIPv6 ? IPAddress.IPv6Any : IPAddress.Any, port));
+            return null;
+        }
+        catch (SocketException error) { return $"UDP {port}: {error.SocketErrorCode}"; }
+    }
+
     public static X509Certificate2 Load(string directory)
     {
         var path=Path.Combine(directory,"manager-tls.pfx");

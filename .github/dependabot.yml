@@ -69,8 +69,7 @@ updates:
     patterns: ["*"]
     multi-ecosystem-group: weekly-dependencies
 
-  # SDK PRs also need a reviewed refresh of eng/toolchain-lock.json's download
-  # URL/checksum. Workflows read global.json; Dependabot cannot edit custom locks.
+  # Local builds and GitHub Actions read the stable SDK channel from global.json.
   - package-ecosystem: dotnet-sdk
     directory: /
     patterns: ["*"]

@@ -1,13 +1,15 @@
 # Update an existing installer USB
 
-On Linux with .NET 10 installed, run from this checkout:
+On Linux with .NET 11 installed, run from this checkout:
 
 ```sh
 ./eng/update-usb.sh --check
 ./eng/update-usb.sh
 ```
 
-The launcher uses sudo and runs the file-based C# app at
+The launcher finds `dotnet` on your PATH or uses `XUR_DOTNET` when set.
+To use the build SDK, run `export XUR_DOTNET="$(bash eng/dotnet-sdk.sh)"`
+before launching. The script uses sudo and runs the file-based C# app at
 `eng/update-usb/app.cs`. It finds the removable FAT32 USB that already contains
 Xur and exactly one `xur-diagnostics.yml` or `.yaml`. If several drives qualify,
 select the partition explicitly with `--device /dev/sdX1`.

@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
+sdk="$(command -v "${XUR_DOTNET:-dotnet}" || true)"
+[[ -x "$sdk" ]] || { echo 'Install .NET 11 or set XUR_DOTNET to its executable.' >&2; exit 1; }
 if (( EUID != 0 )); then
-    exec sudo -- "$0" "$@"
+    exec sudo -- env XUR_DOTNET="$sdk" "$0" "$@"
 fi
-sdk="${XUR_DOTNET:-$(command -v dotnet || true)}"
-if [[ -z "$sdk" ]]; then
-    user_dir="$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)"
-    sdk="$user_dir/.local/share/xur-build/dotnet/dotnet"
-fi
-[[ -x "$sdk" ]] || { echo 'Install .NET 10 or set XUR_DOTNET to its executable.' >&2; exit 1; }
 cache="$script_dir/../.build/usb-update"
 mkdir -p "$cache/tmp"
 export TMPDIR="$cache/tmp" TMP="$cache/tmp" TEMP="$cache/tmp"

@@ -146,6 +146,9 @@ public sealed class Appliance
     public string TailUrl { get; private set; } = "";
     public string TailIdentity { get; private set; } = "";
     public bool TailServeReady {get;private set;}
+    internal TailnetNode? HttpsNode => TailServeReady && serveHost == TailUrl && httpsNode is { } node &&
+        TailUrl == $"https://{node.Host}/" ? node : null;
+    volatile TailnetNode? httpsNode;
     public string TailServeStatus {get;private set;}="Not configured";
     readonly SemaphoreSlim serveGate=new(1,1);
     DateTimeOffset nextServeCheck;string serveHost="";
@@ -202,8 +205,10 @@ public sealed class Appliance
             TailLoginUrl = "";
             var self = root.GetProperty("Self");
             var dns = self.GetProperty("DNSName").GetString()?.TrimEnd('.') ?? "";
-            TailUrl="";
-            if (Uri.CheckHostName(dns) == UriHostNameType.Dns) TailUrl = "https://" + dns + "/";
+            var url = Uri.CheckHostName(dns) == UriHostNameType.Dns ? "https://" + dns + "/" : "";
+            if (url != TailUrl) TailServeReady = false;
+            TailUrl = url;
+            httpsNode = TailnetNode.FromStatus(root, dns);
             if (root.TryGetProperty("User",out var users) && self.TryGetProperty("UserID",out var uid) && users.TryGetProperty(uid.ToString(),out var user))
                 TailIdentity = user.GetProperty("LoginName").GetString() ?? "";
             await RefreshServe();
