@@ -80,6 +80,8 @@ each item before confirming. Stop any other applications using the original path
   for shared files in the review. Other files and subfolders stay in place.
 - A Hugging Face cache moves as a whole into the shared hub cache, including
   every downloaded revision, blob, internal link and extra file in the repository.
+  Each link must point directly to an existing file inside that repository
+  using a relative path.
 
 The move runs in the background. Return to **Models** to check its status.
 Xur verifies the copies with SHA-256 and flushes the managed data to disk

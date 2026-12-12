@@ -43,11 +43,12 @@ public sealed partial class DirectoryTree : IDisposable
         if (parts.Length != 1) throw new ArgumentException("Invalid child name.");
         return Beneath(parent, name, directory, access: access);
     }
-    public (SafeFileHandle Folder, string Name) Parent(string path)
+    public (SafeFileHandle Folder, string Name) Parent(string path) => Parent(Root, path);
+    public static (SafeFileHandle Folder, string Name) Parent(SafeFileHandle root, string path)
     {
         var parts = Parts(path);
         if (parts.Length == 0) throw new ArgumentException("The root folder cannot be changed.");
-        return (Open(string.Join('/', parts[..^1]), true), parts[^1]);
+        return (parts.Length == 1 ? Duplicate(root) : Beneath(root, string.Join('/', parts[..^1]), true), parts[^1]);
     }
     public bool Within(Metadata metadata) => metadata.DeviceMajor == Identity.DeviceMajor && metadata.DeviceMinor == Identity.DeviceMinor && metadata.Mount == Identity.Mount;
     public static Metadata Inspect(SafeFileHandle parent, string name = "")

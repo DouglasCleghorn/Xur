@@ -52,7 +52,7 @@ public sealed partial class ModelLibrary
                 foreach(var entry in tree.Nodes)
                 {
                     var relative=plan.Single||plan.Cache?entry.Relative:Path.GetFileName(tree.Path);
-                    var (parent,name)=root.Parent(Path.Combine(staging,"model",relative));
+                    var (parent,name)=DirectoryTree.Parent(stage,Path.Combine("model",relative));
                     using(parent)
                     {
                         var output=DirectoryTree.ChildPath(parent,name);
@@ -82,6 +82,7 @@ public sealed partial class ModelLibrary
             if((await PlanImport(plan.Model.Path,plan.Destination,CancellationToken.None,staged:true)).Digest!=plan.Digest)
                 throw new InvalidOperationException(Changed);
             using(var current=new DirectoryTree(ModelsRoot))DirectoryTree.Verify(root.Identity,current.Root);
+            DirectoryTree.Verify(DirectoryTree.Inspect(root.Root,staging),stage);
             VerifyImport(Path.Combine(plan.Root,staging,"model"),created);
             DirectoryTree.Move(stage,"model",destination,Path.GetFileName(plan.Destination));
             committed=true;
@@ -101,7 +102,7 @@ public sealed partial class ModelLibrary
             {
                 if(!committed)foreach(var entry in created.AsEnumerable().Reverse())
                 {
-                    var (parent,name)=root.Parent(Path.Combine(staging,"model",entry.Relative));
+                    var (parent,name)=DirectoryTree.Parent(stage,Path.Combine("model",entry.Relative));
                     using(parent)
                         if(entry.Stat.SameFile(DirectoryTree.Inspect(parent,name)))DirectoryTree.Delete(parent,name,entry.Stat.Kind=="folder");
                 }

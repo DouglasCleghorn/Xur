@@ -35,9 +35,11 @@ static class ModelImportTests
         long free=1L<<40;
         Action? checkingSpace=null;
         var storage=new DataStorage(state,available:_=>{checkingSpace?.Invoke();return free;});
-        var lib=new ModelLibrary(state,storage,root+"/empty-volumes");lib.Load();
+        Directory.CreateDirectory(state+"/model-avatars");
+        File.Copy("src/Xur.Control/wwwroot/icons/xur-icon-32.png",state+"/model-avatars/test.avatar");
+        var lib=new ModelLibrary(state,storage,root+"/empty-volumes",new ModelAvatarCache(state));lib.Load();
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        while(lib.Status().Scanning)await Task.Delay(10,timeout.Token);
+        while(lib.Status() is {Scanning:true} or {AvatarsPending:true})await Task.Delay(10,timeout.Token);
         ModelImportRequest Approve(ModelImportReview plan)=>new(plan.Path,plan.Destination,plan.Digest,true);
         async Task Reject(Func<Task> operation,string reason)
         {
@@ -97,6 +99,13 @@ static class ModelImportTests
         await lib.Import(Approve(await lib.ReviewImport(mixed)),[]);
         check(lib.Status().Import?.Error==false&&File.Exists(tensors.Destination+"/part.safetensors")&&File.ReadAllText(tensors.Destination+"/config.json")=="edited"&&
             File.Exists(other)&&File.Exists(side)&&!File.Exists(weights)&&!File.Exists(extra),"Only reviewed checkpoint files move and unrelated files remain");
+        var ancillary=second+"/config.json";
+        File.CreateSymbolicLink(ancillary,"../../blobs/missing");
+        await Reject(()=>lib.ReviewImport(first),"An unselected revision cannot bring a dangling link into the managed cache");
+        File.Delete(ancillary);
+        File.CreateSymbolicLink(ancillary,"../../../models--test--one/blobs/weights");
+        await Reject(()=>lib.ReviewImport(first),"Cache links cannot route through the parent outside the reviewed repository");
+        File.Delete(ancillary);
         var cache=await lib.ReviewImport(first);
         check(cache.Destination==libraryPath+"/huggingface/hub/models--test--one"&&cache.Entries.All(e=>e.Destination==cache.Destination+e.Path[repository.Length..]),
             "The cache preview maps every entry to the shared managed repository");
@@ -109,6 +118,8 @@ static class ModelImportTests
         File.Delete(repository+"/unexpected");
         await lib.Import(Approve(await lib.ReviewImport(first)),[]);
         var saved=JsonSerializer.Deserialize<ModelScanStatus>(File.ReadAllText(inventory))!;
+        check(lib.Status().Models.Count(m=>m.Path.StartsWith(cache.Destination+"/")&&m.AvatarPublisher=="test")==2,
+            "The cached publisher follows all imported revisions without another scan");
         check(lib.Status().Import?.Error==false&&!Directory.Exists(repository)&&File.ReadAllText(cache.Destination+"/snapshots/b/model.safetensors")=="content"&&
             new FileInfo(cache.Destination+"/snapshots/a/model.safetensors").LinkTarget=="../../blobs/weights"&&
             saved.Models.Count(m=>m.Path.StartsWith(cache.Destination+"/"))==2&&saved.Models.Any(m=>m.Path==other)&&

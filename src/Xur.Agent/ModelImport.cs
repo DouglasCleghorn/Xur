@@ -109,6 +109,7 @@ public sealed partial class ModelLibrary
                     {
                         if(m.Path!=plan.Model.Path&&!(plan.Cache&&Within(m.Path,plan.Source)))return m;
                         var path=plan.Cache?Path.Combine(plan.Destination,Path.GetRelativePath(plan.Source,m.Path)):plan.Destination;
+                        if(plan.Cache)avatarScan?.Relocate(m.Path,path);
                         return m with{Path=path,Source="Xur model storage",External=false,DeletePath=null,DeleteUnavailableReason=null};
                     }
                     var models=snapshot.Models.Where(m=>m.Path!=plan.Destination&&!Within(m.Path,plan.Destination)).Select(Relocate);

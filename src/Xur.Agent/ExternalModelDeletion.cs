@@ -61,7 +61,7 @@ public sealed partial class ModelLibrary
         return files.ToArray();
     }
 
-    static DataStorage.Tree ExternalCache(ModelFolder model,string target)
+    static DataStorage.Tree ExternalCache(ModelFolder model,string target,bool moving)
     {
         var budget=ReviewLimit;
         var tree=DataStorage.ReadTree(model.Path,target,"external",ref budget);
@@ -71,23 +71,29 @@ public sealed partial class ModelLibrary
         var files=tree.Nodes.Where(n=>n.Stat.Kind=="file").ToDictionary(n=>n.Relative,StringComparer.Ordinal);
         var weights=tree.Nodes.Where(n=>n.Stat.Kind is "file" or "link" && (model.Format=="GGUF"?
             n.Relative==relative:Path.GetDirectoryName(n.Relative)==relative&&TensorName(Path.GetFileName(n.Relative)))).ToArray();
-        long WeightSize(DataStorage.Node weight)
+        long FileSize(DataStorage.Node entry)
         {
-            if(weight.Link==null)return (long)weight.Stat.Size;
-            var parent=Path.GetDirectoryName(Path.Combine(target,weight.Relative))!;
-            var link=Path.GetRelativePath(target,Path.GetFullPath(weight.Link,parent));
-            if(!files.TryGetValue(link,out var blob))throw new InvalidOperationException(Changed);
+            if(entry.Link==null)return (long)entry.Stat.Size;
+            var parent=Path.GetDirectoryName(Path.Combine(target,entry.Relative))!;
+            var resolved=Path.GetFullPath(entry.Link,parent);
+            // Only direct relative references to a reviewed file are portable.
+            // Normalizing a detour through a directory link or outside the repo
+            // could otherwise hide a different target after relocation.
+            if(Path.GetRelativePath(parent,resolved)!=entry.Link||
+                !files.TryGetValue(Path.GetRelativePath(target,resolved),out var blob))
+                throw new InvalidOperationException("A cache link does not point directly to a file in this repository.");
             return (long)blob.Stat.Size;
         }
+        if(moving)foreach(var entry in tree.Nodes.Where(n=>n.Link!=null))FileSize(entry);
         if(!tree.Nodes.Any(n=>n.Relative=="blobs"&&n.Stat.Kind=="folder")||weights.Length==0||
-            weights.Length!=model.Files||weights.Sum(WeightSize)!=model.Bytes)
+            weights.Length!=model.Files||weights.Sum(FileSize)!=model.Bytes)
             throw new InvalidOperationException(Changed);
         return tree;
     }
 
     static (DataStorage.Tree[] Trees,string Digest) ExternalPlan(ModelFolder model,string target,bool moving=false)
     {
-        DataStorage.Tree[] trees=target==model.Path?ExternalWeights(model,moving):[ExternalCache(model,target)];
+        DataStorage.Tree[] trees=target==model.Path?ExternalWeights(model,moving):[ExternalCache(model,target,moving)];
         var mount=trees[0].Nodes[0].Stat.Mount;
         var info=File.ReadLines("/proc/self/mountinfo").FirstOrDefault(line=>line.StartsWith(mount+" ",StringComparison.Ordinal))?.Split(' ');
         if(info is not {Length:>=10}||!info[5].Split(',').Contains("rw")||info[^1].Split(',').Contains("ro"))
