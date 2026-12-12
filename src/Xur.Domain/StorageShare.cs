@@ -15,7 +15,7 @@ public record StorageShare(string Id,string Name,string Path,StorageShareKind Ki
         [..status.Connections.Select(c=>For(c,mounts)),..status.Hosted.Select(h=>For(h,mounts))];
 
     static ShareCapacity? Capacity(StorageMount? m)=>
-        m is {Bytes:>0,Used:>=0,Available:>=0} && m.Used<=m.Bytes && m.Available<=m.Bytes?new(m.Bytes,m.Used,m.Available):null;
+        m is {UsageAvailable:true,Bytes:>0,Used:>=0,Available:>=0} && m.Used<=m.Bytes-m.Available?new(m.Bytes,m.Used,m.Available):null;
 
     public static StorageShare For(SmbConnectionStatus status,StorageMount[] mounts)
     {

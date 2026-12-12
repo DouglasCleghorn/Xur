@@ -29,7 +29,9 @@
    if(share)return 'var(--drive-'+(parseInt(share[1],16)%12)+')';
    return m&&colors.has(source(m))?'var(--drive-'+(colors.get(source(m))%12)+')':'var(--accent)';
   }
-  const lowSpace=mount=>mount.available<mount.bytes/10;
+  const freeSpace=mount=>mount?.usageAvailable===false?null:mount?.available;
+  const freeLabel=mount=>freeSpace(mount)==null?'Free space unavailable':size(mount.available)+' free';
+  const lowSpace=mount=>freeSpace(mount)!=null&&mount.available<mount.bytes/10;
   const kind=d=>({root:'Mount point',folder:'Folder',file:/\.zip$/i.test(d.name)?'ZIP archive':'File',link:'Link',mount:'Nested mount',special:'Special file'})[d.kind]||d.kind;
   const fullPath=row=>row.mount?.path??absolute(target(row));
   const moveUrl=row=>storage&&canMove&&window.xurStorageMoveUrl(managed.get(fullPath(row)));
@@ -112,7 +114,7 @@
    wrap.title=annotation(d);
    if(storage&&compact()&&d.bytes!=null)wrap.append(usageBar(d));
    if(d.mount&&host.clientWidth<740){
-    const free=element('span',size(d.mount.available)+' free','file-subtitle');
+    const free=element('span',freeLabel(d.mount),'file-subtitle');
     free.classList.toggle('file-low',lowSpace(d.mount));
     wrap.append(free);
    }
@@ -134,7 +136,7 @@
     {...number,field:'bytes',headerName:storage?'Disk usage':'Size',width:148,sort:storage?'desc':null,cellRenderer:sizeCell,
      getQuickFilterText:p=>String(p.value??'')+' '+size(p.value),tooltipValueGetter:p=>annotation(p.data)},
     {...number,colId:'capacity',headerName:'Capacity',width:132,hide:!storage,valueGetter:p=>p.data.mount?.bytes},
-    {...number,colId:'free',headerName:'Free',width:116,hide:!storage,valueGetter:p=>p.data.mount?.available,
+    {...number,colId:'free',headerName:'Free',width:116,hide:!storage,valueGetter:p=>freeSpace(p.data.mount),
      cellClassRules:{'file-low':p=>p.data.mount&&lowSpace(p.data.mount)}},
     {field:'modified',headerName:'Modified',filter:'agDateColumnFilter',width:208,hide:storage,
      valueGetter:p=>p.data.modified?new Date(p.data.modified*1000):null,valueFormatter:p=>p.value?.toLocaleString()||''},
@@ -194,7 +196,7 @@
    if(storage){
     add('Filesystem',mount.source+(mount.type?' · '+mount.type:''));
     add('Capacity',size(mount.bytes));
-    add('Free',size(mount.available));
+    add('Free',size(freeSpace(mount)));
    }
    if(row.shared?.length)add('Shared with',row.shared.join(', '));
    if(mount.readOnly)add('Access','Read only');
@@ -259,7 +261,7 @@
   function mountRow(m){
    if(!colors.has(source(m)))colors.set(source(m),colors.size);
    const shared=roots.filter(r=>r.id!==m.id&&(m.uuid?r.uuid===m.uuid:source(r)===source(m))).map(r=>r.path);
-   const details=m.source+' · '+size(m.bytes)+' capacity · '+size(m.available)+' free'+
+   const details=m.source+' · '+size(m.bytes)+' capacity · '+freeLabel(m)+
     (shared.length?' · Shares filesystem with '+shared.join(', '):'')+(m.readOnly?' · Read only':'');
    return {name:m.path,kind:'root',bytes:null,scanning:true,shared,details,mount:m};
   }

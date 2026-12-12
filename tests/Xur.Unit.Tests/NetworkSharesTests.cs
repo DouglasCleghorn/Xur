@@ -93,10 +93,16 @@ static class NetworkSharesTests
         check(StorageShare.For(connected with{Path=connected.Path+"/child"},mounts).Space==null && StorageShare.For(connected with{Connection=connection with{Share="other"}},mounts).Space==null
             && StorageShare.For(connected,[remote with{Type="nfs"}]).Space==null,"Share space requires the exact mount point, CIFS type and configured source");
         check(StorageShare.For(connected,[remote with{Bytes=0}]).Space==null && StorageShare.For(connected,[remote with{Used=1001}]).Space==null
+            && StorageShare.For(connected,[remote with{Available=600}]).Space==null
             && StorageShare.For(connected,[]).Space==null,"Missing or unusable readings show unavailable capacity");
+        var partial=StorageMounts.Parse("""{"filesystems":[{"source":"//nas.home/data","target":"/remote","fstype":"cifs","size":1000,"used":500,"avail":null}]}""","""{"blockdevices":[]}""");
+        check(partial.Length==1 && StorageShare.For(connected with{Path="/remote"},partial).Space==null,"A missing free-space reading keeps the mount visible without reporting it as full");
         check(StorageShare.For(connected,[remote with{Used=0,Available=1000}]).Space?.UsedPercent==0 &&
             StorageShare.For(connected,[remote with{Used=1000,Available=0}]).Space is {Low:true,UsedPercent:100},"Empty and full shares keep their actual readings");
         var folder=new SmbHostedShare("hosted","data","/srv/data","reader",1000,1000,true,disk.Uuid!);
+        var subvolume=StorageMounts.Parse("""{"filesystems":[{"source":"/dev/sda1[/@srv]","target":"/srv","fstype":"btrfs","size":500,"used":250,"avail":230,"maj:min":"0:42"}]}""",
+            """{"blockdevices":[{"path":"/dev/sda1","uuid":"disk-uuid","maj:min":"8:1"}]}""");
+        check(StorageShare.For(folder,subvolume).Space==new ShareCapacity(500,250,230),"A hosted Btrfs subvolume can have a different device number from its block device");
         check(StorageShare.For(folder,[disk,disk with{Path="/srv/dat",Uuid="other"}]).Space==new ShareCapacity(500,250,230),"Hosted space follows directory boundaries and reports free bytes separately from reserved space");
         check(StorageShare.For(folder,[disk,disk with{Path="/srv",Uuid="other"}]).Space==null && StorageShare.For(folder with{FilesystemUuid="missing"},mounts).Space==null,
             "A replaced or missing hosted filesystem never borrows another disk's usage");

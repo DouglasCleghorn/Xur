@@ -135,6 +135,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
     public async Task<DataStorageStatus> Status()
     {
         var config=Config();var mounts=await StorageMounts.Read(run);var network=await NetworkShares.Status();var rows=new List<DataStorageGroup>();
+        var shares=StorageShare.Build(network,mounts);
         foreach(var group in groups)
         {
             var paths=Parts(group).Select(p=>PathFor(group,p,config)).ToArray();string? error=null;long? free=null;
@@ -143,11 +144,11 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
             else if(config.Locations.TryGetValue(group,out var location) && location.Uuid!=null && (mount?.Uuid!=location.Uuid || mount.Path!=Path.Combine(mountRoot,location.Uuid)))error="Selected drive is not mounted. Workload startup will try its UUID and fail if it is unavailable.";
             else if(mount?.ReadOnly==true)error="Selected storage is read only.";
             else if(config.Locations.ContainsKey(group)&&paths.Any(p=>!Directory.Exists(p)))error="Selected storage folders are missing. Inspect the retained migration copy.";
-            else if(mount!=null)free=mount.Available;
+            else if(remote?.ConnectionId is {} id)free=shares.FirstOrDefault(s=>s.Id==id)?.Space?.Available;
+            else if(mount is {UsageAvailable:true})free=mount.Available;
             rows.Add(new(group,group=="models"?"Xur model library":"Unsloth workspace and Studio",config.Overrides.GetValueOrDefault(group,"inherit"),paths,free,error));
         }
-        return new(config.DefaultUuid??"system",DataDrives(mounts),rows.ToArray(),Busy,LastJob,network.Connections,Free(state),
-            ShareUsage:StorageShare.Build(network,mounts));
+        return new(config.DefaultUuid??"system",DataDrives(mounts),rows.ToArray(),Busy,LastJob,network.Connections,Free(state),ShareUsage:shares);
     }
     public async Task Move(DataStorageRequest request,Guid? jobId=null)
     {

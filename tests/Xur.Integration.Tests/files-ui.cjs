@@ -10,7 +10,7 @@ const fs=require('fs'),assert=require('assert/strict');
  await context.route('http://files.test/**',async r=>{
   const u=new URL(r.request().url());
   if(u.pathname==='/api/storage/usage')return r.fulfill({status:503,json:{error:'Snapshot temporarily unavailable'}});
-  if(usageScenario&&u.pathname==='/api/storage/mounts')return r.fulfill({json:[['ssd','/var'],['etc','/etc'],['broken','/unreadable']].map(([id,path])=>({id,path,source:'/dev/nvme0n1p2',uuid:'shared-fixture',bytes:2000000000000,available:600000000000,readOnly:false}))});
+  if(usageScenario&&u.pathname==='/api/storage/mounts')return r.fulfill({json:[['ssd','/var'],['etc','/etc'],['broken','/unreadable']].map(([id,path])=>({id,path,source:'/dev/nvme0n1p2',uuid:'shared-fixture',bytes:2000000000000,available:id==='broken'?0:600000000000,usageAvailable:id!=='broken',readOnly:false}))});
   if(usageScenario&&u.pathname==='/api/storage/files/size'){
    sizes.push(u.href);const id=u.searchParams.get('id'),path=u.searchParams.get('path');
    if(id==='broken'||path==='folder-18')return r.fulfill({status:503,json:{error:'Permission denied.'}});
@@ -112,6 +112,7 @@ const fs=require('fs'),assert=require('assert/strict');
   assert.match(await page.locator('#usage-list').textContent(),/≥ 15.3 MiB/);
   assert.match(await page.locator('#usage-list').textContent(),/Unavailable/);
   assert.match(await page.locator('#usage-list').getByRole('link',{name:'/var',exact:true}).getAttribute('title'),/Shares filesystem with/);
+  assert.match(await page.locator('#usage-list').getByRole('link',{name:'/unreadable',exact:true}).getAttribute('title'),/Free space unavailable/);
   await page.getByRole('button',{name:'Actions for /var',exact:true}).click();
   await page.getByRole('menuitem',{name:'Details',exact:true}).click();
   const info=page.getByRole('dialog',{name:'/var',exact:true});
