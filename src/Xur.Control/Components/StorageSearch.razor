@@ -1,0 +1,10 @@
+<label class="storage-search">
+    <StorageIcon Name="search" />
+    <input type="search" id="@Id" aria-label="@Label" placeholder="@(Placeholder??Label)" aria-controls="@Target" maxlength="200" />
+</label>
+@code {
+    [Parameter,EditorRequired] public string Id {get;set;}="";
+    [Parameter,EditorRequired] public string Label {get;set;}="";
+    [Parameter] public string? Placeholder {get;set;}
+    [Parameter,EditorRequired] public string Target {get;set;}="";
+}

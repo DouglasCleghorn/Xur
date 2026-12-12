@@ -88,8 +88,112 @@ static class DataStorageTests
             check((await f.Storage.Status()).Job?.Stage=="Interrupted"&&!f.Storage.Selected("models"),"An interrupted process reports the unfinished move and keeps original locations");
             await Reject(()=>f.Storage.Move(new("default","../../wrong")),"Storage requests cannot supply arbitrary paths",check);
         }
+        await Items(check);
+        await StorageTransferTests.Run(check);
         await NetworkStorage(check);
         await Reject(()=>{DataStorage.CheckAvailable(20L<<30,19L<<30);return Task.CompletedTask;},"Download capacity reserves working space",check);
+    }
+    static async Task Items(Action<bool,string> check)
+    {
+        using var f=new Fixture{Mounted=true};
+        var storage=f.Storage;
+        var sameDisk=new DataStorage(f.Root+"/mounts/"+Fixture.Uuid+"/state",f.Run,f.Root+"/mounts",f.Root+"/volumes",_=>f.Free);
+        check((await sameDisk.Status()).Drives.Length==0,"A writable system filesystem cannot be chosen again under its device UUID");
+        var models=f.Root+"/state/models";
+        var sha=new string('b',64);
+        var asset=new ModelAsset("https://example.test/asset",sha,11,"MIT","owner/model","main");
+        ModelFile[] files=[new("model.gguf",asset)];
+        var key="model-sets/"+Canonical.Hash(files);
+        var blobKey="models/"+sha+".gguf";
+        Directory.Move(f.Root+"/state/model-sets/snapshot",storage.ItemPath(key));
+        File.Move(models+"/blob.gguf",storage.ItemPath(blobKey));
+        File.WriteAllText(models+"/other.gguf","GGUF not moved");
+        Directory.CreateDirectory(models+"/Evaluation data");
+        File.WriteAllText(models+"/Evaluation data/labels.csv","labels");
+        var repo="models/huggingface/hub/models--owner--example";
+        var hub=storage.ItemPath(repo);
+        Directory.CreateDirectory(hub+"/snapshots/main");
+        Directory.CreateDirectory(hub+"/blobs");
+        File.WriteAllText(hub+"/blobs/weights","weights");
+        File.CreateSymbolicLink(hub+"/snapshots/main/model.safetensors","../../blobs/weights");
+        var data=f.Workspace+"/First dataset";
+        Directory.CreateDirectory(data);
+        File.WriteAllText(data+"/labels.json","training data");
+        Directory.CreateSymbolicLink(f.Workspace+"/outside",models);
+        var inventory=await storage.Inventory();
+        var folder=inventory.Items.Single(i=>i.Name=="Evaluation data");
+        check(folder.Kind=="Library folder"&&folder.Bytes==6&&folder.BrowsePath(folder.Paths[0])==folder.Paths[0],"A non-model library folder can be browsed and moved as one item");
+        check(inventory.Warnings.Any(w=>w.Contains("outside"))&&inventory.Items.All(i=>!i.Name.Contains("outside")),"Storage discovery blocks symlink escapes");
+        var set=inventory.Items.Single(i=>i.Kind=="GGUF set");
+        check(set.Keys.SequenceEqual([key,blobKey])&&set.Files==1&&set.Bytes==11,"A GGUF snapshot moves with its hard-linked cache blob and counts it once");
+        var hf=inventory.Items.Single(i=>i.Kind=="Hugging Face");
+        var dataset=inventory.Items.Single(i=>i.Name=="First dataset");
+        var request=new DataStorageRequest("items",Fixture.Uuid,[set.Id,hf.Id,dataset.Id],true);
+        await Reject(()=>storage.Estimate(request with{Items=["../../outside"]}),"No source paths are accepted",check);
+        await Reject(()=>storage.Estimate(request with{Items=[set.Id,set.Id]}),"Repeated items cannot be double counted",check);
+        await Reject(()=>storage.Estimate(request with{RemoveSource=false}),"A move requires confirmation of source removal",check);
+        await Reject(()=>storage.Estimate(request with{Destination="system"}),"Items do not copy onto their own drive",check);
+        f.Free=10L<<30;
+        await Reject(()=>storage.Estimate(request),"The preview reserves working space for the whole selection",check);
+        f.Free=80L<<30;
+        check((await storage.Estimate(request)).Bytes==31&&f.Copies==0,"Review measures real bytes without copying");
+        f.FailCopy=true;
+        await Reject(()=>storage.Move(request),"Failure in the last selected item prevents the whole switch",check);
+        check(storage.Config().Items.Count==0&&File.Exists(data+"/labels.json")&&File.Exists(storage.ItemPath(blobKey)),"All originals remain active when any copy fails");
+        f.FailCopy=false;
+        await storage.Move(request);
+        var loaded=new DataStorage(f.Root+"/state",f.Run,f.Root+"/mounts",f.Root+"/volumes",_=>f.Free);
+        var recipe=new Recipe("fixture","Fixture","mirror.gcr.io/library/alpine:latest",[],0,"","CPU",0,0,"",Files:files);
+        await loaded.RequireItems(recipe);
+        var target=loaded.ItemPath(key);
+        var inode=await Processes.Run("stat",["-c","%i",target+"/model.gguf",loaded.ItemPath(blobKey)]);
+        check(inode.ExitCode==0&&inode.Output.Trim().Split('\n').Distinct().Count()==1&&File.ReadAllText(target+"/model.gguf")=="model bytes","After restart, set and blob resolve to the same verified inode on the destination");
+        check(!Directory.Exists(data)&&!Directory.Exists(hub)&&!File.Exists(models+"/"+sha+".gguf")&&File.Exists(models+"/other.gguf")&&File.Exists(f.Workspace+"/dataset.txt"),"Successful item cleanup only removes verified sources");
+        check(File.ReadAllText(loaded.ItemPath(repo)+"/snapshots/main/model.safetensors")=="weights","A repository retains internal cache links at its new location");
+        var args=loaded.ItemArguments(UnslothWorkload.Recipe,"/shared-models/huggingface");
+        check(args.Contains(target+":/"+key+":ro,z")&&args.Contains(loaded.ItemPath("workspace/First dataset")+":/workspace/First dataset:rw,z")&&args.Contains(loaded.ItemPath(repo)+":/shared-models/huggingface/hub/models--owner--example:rw,z"),"Unsloth sees moved files under the original logical paths");
+        check((await new T3Storage(f.Root+"/state",loaded).Arguments()).Contains(target+":/"+key+":rw,rbind,rslave"),"T3 uses the same relocated model paths");
+        check((await loaded.Inventory()).Items.Count(i=>i.Drive==Fixture.Uuid)==3,"Dashboard lists active placements once after restart");
+        var job=loaded.LastJob!;
+        File.WriteAllText(f.Root+"/state/storage-move.json",JsonSerializer.Serialize(job with{Stage="Cleaning"}));
+        check((await loaded.Status()).Job is {Stage:"Interrupted"} interrupted&&interrupted.Message.Contains("Cleanup")&&
+            File.Exists(loaded.ItemPath(blobKey)),"Interrupted cleanup preserves the committed destination and reports the remaining work");
+        await Reject(()=>loaded.Move(request),"Obsolete item selections fail closed",check);
+        f.Present=false;
+        await Reject(()=>loaded.RequireItems(recipe),"A missing item drive blocks dependent workloads",check);
+        await loaded.RequireItems(recipe with{Files=null,Model=asset with{Sha256=new string('c',64)}});
+        f.Present=true;
+        var moved=(await loaded.Inventory()).Items.Single(i=>i.Kind=="GGUF set");
+        await loaded.Move(new("items","system",[moved.Id],true));
+        check(File.ReadAllText(loaded.ItemPath(key)+"/model.gguf")=="model bytes"&&!Directory.Exists(target),"A selected set moves back to system storage without rewriting profiles");
+        var library=new ModelLibrary(f.Root+"/state",loaded,f.Root+"/volumes");
+        library.Start(false);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while(library.Status().Scanning)await Task.Delay(10,timeout.Token);
+        var repository=loaded.ItemPath(repo);
+        var snapshot=library.Status().Models.Single(m=>m.Path==repository+"/snapshots/main");
+        check(snapshot.DeletePath==repository,"Model discovery follows a moved repository and preserves its deletion boundary");
+        var deletion=new ModelDeleteRequest(snapshot.Path,repository,true);
+        await Reject(()=>library.Delete(deletion,[new("studio","Studio",UnslothWorkload.Recipe,[],"studio")]),"A running Studio still protects moved models",check);
+        await library.Delete(deletion,[]);
+        check(!loaded.Config().Items.ContainsKey(repo)&&!Directory.Exists(repository),"Deleting a moved repository forgets its binding so a future download can start");
+        f.ChangeAfterVerification=true;
+        await Reject(()=>loaded.Move(new("items",Fixture.Uuid,[folder.Id],true)),"A destination changed after hashing fails the final manifest check",check);
+        check(File.ReadAllText(folder.Paths[0]+"/labels.csv")=="labels"&&loaded.LastJob?.CopyPath!=null,"A failed move leaves the original active and exposes the partial copy for inspection");
+        f.ChangeAfterVerification=false;
+        await loaded.Move(new("items",Fixture.Uuid,[folder.Id],true));
+        var relocated=loaded.ItemPath(folder.Keys[0]);
+        await loaded.Move(new("models",Fixture.Uuid));
+        check(loaded.ItemPath(folder.Keys[0])==relocated&&File.ReadAllText(relocated+"/labels.csv")=="labels","Changing the library default preserves individual placements");
+        await loaded.Move(new("models","system"));
+        models=loaded.PathFor("models","models");
+        var other=(await loaded.Inventory()).Items.Single(i=>i.Name=="other.gguf");
+        File.AppendAllText(models+"/other.gguf","changed");
+        await Reject(()=>loaded.Move(new("items",Fixture.Uuid,[other.Id],true)),"Changes since review invalidate an item move",check);
+        f.Corrupt=true;
+        other=(await loaded.Inventory()).Items.Single(i=>i.Name=="other.gguf");
+        await Reject(()=>loaded.Move(new("items",Fixture.Uuid,[other.Id],true)),"A same-size item checksum mismatch leaves the source in place",check);
+        check(File.ReadAllText(models+"/other.gguf")=="GGUF not movedchanged","Failed verification never cleans the original");
     }
     static async Task NetworkStorage(Action<bool,string> check)
     {
@@ -130,6 +234,7 @@ static class DataStorageTests
         public string Root=Path.GetFullPath(".build/evidence/storage/"+Guid.NewGuid().ToString("N"));
         public DataStorage Storage;public bool Present=true,Mounted,WrongIdentity,ReadOnly,FailCopy,Corrupt,WrongVolume;public int Copies;public long Free=100L<<30;public long? Measured;
         public TaskCompletionSource? Block,Reached;
+        public bool ChangeAfterVerification;
         public string Workspace=>Root+"/volumes/"+UnslothWorkload.Mounts[0].Volume+"/_data";
         public Fixture()
         {
@@ -149,12 +254,15 @@ static class DataStorageTests
             if(exe=="podman"&&args[1]=="inspect")return new(0,JsonSerializer.Serialize(new[]{new{Labels=new Dictionary<string,string>{{"io.xur.volume",args[^1]}},Mountpoint=WrongVolume?Root+"/elsewhere":Root+"/volumes/"+args[^1]+"/_data"}}));
             if(exe=="podman")return new(0,"");
             if(exe=="du"&&Measured is {} bytes)return new(0,bytes+"\t"+args[^1]);
+            if(exe=="sync"&&ChangeAfterVerification&&args[^1].StartsWith(Root+"/mounts/"))
+                File.WriteAllText(Directory.EnumerateFiles(args[^1],"labels.csv",SearchOption.AllDirectories).Single(),"edited");
             if(exe=="cp")
             {
                 Copies++;if(Block!=null){Reached!.TrySetResult();await Block.Task;}
                 if(FailCopy&&args.Any(a=>a.Contains("volumes")))return new(1,"Injected copy failure");
                 var result=await Processes.Run(exe,args,seconds);
-                if(Corrupt)File.WriteAllText(args[^1]+"/models/blob.gguf","model wrong");
+                if(Corrupt&&File.Exists(args[^1]+"/other.gguf"))File.WriteAllText(args[^1]+"/other.gguf","GGUF not movedCHANGED");
+                else if(Corrupt)File.WriteAllText(args[^1]+"/models/blob.gguf","model wrong");
                 return result;
             }
             return await Processes.Run(exe,args,seconds);

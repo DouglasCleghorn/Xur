@@ -21,8 +21,26 @@ static class ControlPanelRender
         var gpu=new GpuDevice("0000:01:00.0","NVIDIA","NVIDIA GeForce RTX 3090","nvidia","",24576,[],[]);
         agent.MapGet("/gpu-telemetry",()=>new GpuTelemetrySnapshot(DateTimeOffset.UtcNow,Enumerable.Range(1,4).Select(n=>new GpuTelemetry(gpu with{Pci=$"0000:0{n}:00.0"},"test",new(DateTimeOffset.UtcNow,MemoryUsedMiB:n==4?null:n*4096,MemoryTotalMiB:24576),[],[])).ToArray()));
         agent.MapGet("/storage-usage",()=>new StorageUsageSnapshot(DateTimeOffset.UtcNow,false,
-            [new("/dev/nvme0n1p2","btrfs",["/","/var","/sysroot","/etc/ostree/deploy/default/"+new string('a',64)],500L<<30,120L<<30,380L<<30),new("/dev/mapper/data","xfs",["/data"],1L<<40,200L<<30,824L<<30)],
-            [new("/dev/nvme0n1","System SSD",500L<<30,["/dev/nvme0n1p2"],["/","/var"],new(80)),new("/dev/nvme1n1","Data SSD",1L<<40,["/dev/dm-0"],["/data"],new(100)),new("/dev/sda","USB archive",2L<<40,[],[],new(UnavailableReason:"Write endurance not reported"))],[]));
+            [new("/dev/nvme0n1p2","btrfs",["/","/var","/sysroot","/etc/ostree/deploy/default/"+new string('a',64)],500L<<30,476L<<30,24L<<30),
+             new("/dev/nvme2n1p1","ext4",["/projects"],1L<<40,890L<<30,128L<<30),
+             new("/dev/sdb1","ext4",["/archive"],2L<<40,1580L<<30,468L<<30),
+             new("/dev/sdc1","btrfs",["/scratch"],500L<<30,292L<<30,208L<<30),
+             new("/dev/mapper/data","xfs",["/data"],1L<<40,200L<<30,824L<<30)],
+            [new("/dev/nvme0n1","System SSD",500L<<30,["/dev/nvme0n1p2"],["/","/var"],new(80)),
+             new("/dev/nvme1n1","Data SSD",1L<<40,["/dev/dm-0"],["/data"],new(100)),
+             new("/dev/nvme2n1","Project NVMe",1L<<40,["/dev/nvme2n1p1"],["/projects"],new(93)),
+             new("/dev/sdb","Archive HDD",2L<<40,["/dev/sdb1"],["/archive"]),
+             new("/dev/sdc","Scratch SSD",500L<<30,["/dev/sdc1"],["/scratch"],new(87)),
+             new("/dev/sda","USB archive",2L<<40,[],[],new(UnavailableReason:"Write endurance not reported"))],
+            [new("Models",["/var/lib/xur/models","/var/lib/xur/model-sets"],156L<<30),new("User files",["/var/home"],62L<<30),
+             new("Containers & engines",["/var/lib/containers/storage"],38L<<30),new("Unsloth data",["/data/training"],25L<<30),
+             new("System logs",["/var/log"],1320L<<20)],
+            Inventory:new([
+                new(new string('1',64),"Qwen/Qwen4-32B","Hugging Face","system",["models/huggingface/hub/models--Qwen--Qwen4-32B"],["/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B"],62L<<30,18,["/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B"]),
+                new(new string('2',64),"Studio training set","Workspace","a111-b222",["workspace/Studio training set"],["/data/training/Studio training set"],25L<<30,2814),
+                new(new string('3',64),"Aurora-22B-Q5_K_M.gguf","GGUF set","system",["model-sets/"+new string('e',64)],["/var/lib/xur/model-sets/"+new string('e',64)],15L<<30,3),
+                new(new string('4',64),"Studio export <April>.zip","Workspace","system",["workspace/Studio export <April>.zip"],["/var/lib/containers/storage/volumes/example/_data/Studio export <April>.zip"],6L<<30,1)
+            ],[])));
         agent.MapGet("/storage/network",()=>new NetworkSharesStatus(new("192.0.2.10",false),[new("smb-host","datasets","/srv/datasets","reader",1000,1000,true,"fixture-uuid")],[new(new("smb-"+new string('a',32),"NAS datasets","nas.example","datasets","reader","",1000,1000),"/var/mnt/xur-smb/fixture",false,"Not mounted")],false,true,false,null));
         agent.MapGet("/timezone",()=>new TimezoneStatus("America/Denver",["UTC","America/Denver"],true));
         agent.MapGet("/network/settings",()=>new NetworkSettingsStatus([new("eno1","02:00:00:00:00:10","Connected",["192.0.2.10/24"],"uuid",new("manual",["192.0.2.10/24"],"192.0.2.1",["192.0.2.53"]),new("auto"),true)],null));
@@ -31,13 +49,15 @@ static class ControlPanelRender
         agent.MapGet("/ntp",()=>new NtpStatus(true,true,true,["time.cloudflare.com"],""));
         DiagnosticSshStatus diagnosticSsh=new();
         agent.MapGet("/diagnostics/ssh",()=>diagnosticSsh);
-        agent.MapGet("/storage/locations",()=>new DataStorageStatus("system",[new("data","/data","/dev/nvme1n1p1","ext4",2L<<40,1L<<40,1L<<40,true,true,false,"a111-b222")],[new("models","Xur model library","inherit",["/var/lib/xur/models","/var/lib/xur/model-sets"],100L<<30,null),new("unsloth","Unsloth workspace and Studio","inherit",["/var/lib/containers/storage/volumes/example/_data"],100L<<30,null)],false,null,[new(new("smb-"+new string('b',32),"NAS models","nas.example","models","writer","",1000,1000,ReadOnly:false),"/var/mnt/xur-smb/models",true,null),new(new("smb-"+new string('a',32),"NAS archive","nas.example","archive","reader","",1000,1000),"/var/mnt/xur-smb/archive",true,null)]));
+        agent.MapGet("/storage/locations",()=>new DataStorageStatus("system",[new("data","/data","/dev/mapper/data","xfs",1L<<40,200L<<30,824L<<30,true,true,false,"a111-b222"),
+            new("projects","/projects","/dev/nvme2n1p1","ext4",1L<<40,890L<<30,128L<<30,true,true,false,"a222-c333")],[new("models","Xur model library","inherit",["/var/lib/xur/models","/var/lib/xur/model-sets"],24L<<30,null),new("unsloth","Unsloth workspace and Studio","inherit",["/var/lib/containers/storage/volumes/example/_data"],24L<<30,null)],false,null,[new(new("smb-"+new string('b',32),"NAS models","nas.example","models","writer","",1000,1000,ReadOnly:false),"/var/mnt/xur-smb/models",true,null),new(new("smb-"+new string('a',32),"NAS archive","nas.example","archive","reader","",1000,1000),"/var/mnt/xur-smb/archive",true,null)],24L<<30));
         agent.MapGet("/models",()=>new ModelScanStatus(DateTimeOffset.UtcNow,false,[
+            new("Qwen/Qwen4-32B","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B/snapshots/example","Safetensors",62L<<30,18,"Xur model storage","/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B"),
             new("GGUF fixture <safe>","/var/lib/xur/models/fixture.gguf","GGUF",1L<<30,1,"Xur model storage","/var/lib/xur/models/fixture.gguf"),
             new("owner/fixture","/var/lib/containers/storage/volumes/xur-cache-fixture/_data/huggingface/hub/models--owner--fixture/snapshots/revision","Safetensors",2L<<30,1,"Persistent engine cache","/var/lib/containers/storage/volumes/xur-cache-fixture/_data/huggingface/hub/models--owner--fixture"),
             new("External fixture","/mnt/archive/external.gguf","GGUF",3L<<30,1,"Attached storage",DeleteUnavailableReason:"Only models in Xur-managed storage can be deleted here.")
         ],[],[]));
-        agent.MapGet("/storage/trim",()=>new TrimStatus(false,"ActiveState=active","Result=success",[new("ssd","/etc","/dev/nvme0n1p2[/ostree/deploy/default/deploy/"+new string('a',64)+".0/etc]","btrfs",1000,400,500,true,true,false),new("readonly","/boot","/dev/nvme1n1p1","ext4",1000,400,500,true,false,true)],[]));
+        agent.MapGet("/storage/trim",()=>new TrimStatus(false,"ActiveState=active\nNextElapseUSecRealtime=Mon 2026-12-14 00:30:00 MST","Result=success\nExecMainExitTimestamp=Mon 2026-12-07 00:31:16 MST",[new("ssd","/etc","/dev/nvme0n1p2[/ostree/deploy/default/deploy/"+new string('a',64)+".0/etc]","btrfs",1000,400,500,true,true,false),new("readonly","/boot","/dev/nvme1n1p1","ext4",1000,400,500,true,false,true)],[]));
         agent.MapGet("/updates",()=>new OsUpdateStatus(null,new("new","digest","image",false),null,null,false,true,false,null,""));
         agent.MapGet("/application-updates",()=>new ApplicationUpdateStatus("http://192.0.2.10:8088",new("current","1"),null,null,null,false,true,"local","-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----","http://192.0.2.10:8088"));
         agent.MapGet("/station-devices",()=>new StationDeviceInventory([new("usb:"+new string('a',64),"Desk hub","Serial","/usb/hub",true,false,[],[],Serial:"hub-serial"),new("usb:"+new string('b',64),"Keyboard","Port","/usb/keyboard",false,false,[],[]),new("usb:"+new string('c',64),"Second hub","Serial","/usb/hub2",true,false,[],[],Serial:"hub-serial")],[],[],[
@@ -82,7 +102,7 @@ static class ControlPanelRender
             services.AddSingleton(documentation
                 ? new Appliance((_, _, _) => Task.FromResult(new ProcessResult(1, "")), () => [])
                 : new Appliance());
-            services.AddSingleton(manager);services.AddSingleton(new ProfileAccessSettings(root+"/profile-access.json"));services.AddSingleton(new RecipeCatalog(root+"/catalog"));services.AddSingleton(new Bootstrap(directory:root));services.AddSingleton<NavigationManager>(new Navigation());
+            services.AddSingleton(manager);services.AddSingleton(new ProfileAccessSettings(root+"/profile-access.json"));services.AddSingleton(new RecipeCatalog(root+"/catalog"));services.AddSingleton(new Bootstrap(directory:root));var navigation=new Navigation();services.AddSingleton<NavigationManager>(navigation);
             await using var provider=services.BuildServiceProvider();await using var renderer=new HtmlRenderer(provider,provider.GetRequiredService<ILoggerFactory>());
             var desk = new Workload("gaming","Gaming workstation",stationRecipe,[gpu.Pci],"desktop");
             var assistant = new Workload("assistant","Assistant",stationRecipe with { Kind="Model" },[],"assistant");
@@ -114,7 +134,14 @@ static class ControlPanelRender
             {
                 if(page=="t3-install")File.Move(root+"/catalog/t3-code.json",root+"/t3-code.json");
                 diagnosticSsh=page=="settings-ssh-enabled"?new(true,2):new();
+                navigation.Page=page switch {"storage" or "files" or "models"=>page,"network-shares"=>"storage/network",_=>""};
                 var priorSnapshot=observer.Snapshot;
+                if(page=="storage")
+                {
+                    var recipe=RecipeGpuSelectionTests.Llama() with {Model=null,Files=null,Hub=new("Qwen/Qwen4-32B","main","fixture")};
+                    store.Save(new Profile("storage-demo","Local assistant",1,[new("chat","Chat",recipe,[],"chat")]));
+                    store.Save(new Profile("studio-demo","Fine-tuning",1,[new("training","Studio",UnslothWorkload.Recipe,[gpu.Pci],"studio")]));
+                }
                 if(page=="profile-edit")observer.Snapshot=observer.Snapshot with{Gpus=[gpu with{ShortId="GPU 1",Cards=["/dev/dri/card0"]}]};
                 RenderFragment body=b=>{b.OpenComponent(0,page=="profiles"?typeof(Xur.Control.Components.Pages.Profiles):page=="profile-view"?typeof(FixtureProfileView):page=="unsloth"?typeof(Xur.Control.Components.Pages.Unsloth):page is "t3-code" or "t3-install"?typeof(Xur.Control.Components.Pages.T3Code):page=="displays"?typeof(Xur.Control.Components.Pages.Displays):page=="profile-switch"?typeof(Xur.Control.Components.Pages.ProfileSwitch):page=="workstations"?typeof(Xur.Control.Components.Pages.Workstations):page=="endpoints"?typeof(Xur.Control.Components.Pages.Endpoints):page=="profile-edit"?typeof(ProfileEditor):page=="network-settings"?typeof(Xur.Control.Components.Pages.NetworkSettingsPage):page is "settings" or "settings-ssh-enabled"?typeof(Xur.Control.Components.Pages.Network):page=="diagnostics"?typeof(Xur.Control.Components.Pages.Diagnostics):page=="network-shares"?typeof(Xur.Control.Components.Pages.NetworkSharesPage):page=="storage"?typeof(Xur.Control.Components.Pages.StorageUsagePage):page=="api-keys"?typeof(Xur.Control.Components.Pages.ApiKeysPage):page=="models"?typeof(Xur.Control.Components.Pages.Models):page=="model-lab"?typeof(Xur.Control.Components.Pages.ModelLab):page=="home"?typeof(Xur.Control.Components.Pages.Home):page=="files"?typeof(Xur.Control.Components.Pages.Files):typeof(Xur.Control.Components.Pages.Monitoring));b.CloseComponent();};
                 var html=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<Xur.Control.Components.Layout.MainLayout>(ParameterView.FromDictionary(new Dictionary<string,object?>{{"Body",body}}))).ToHtmlString());
@@ -123,8 +150,12 @@ static class ControlPanelRender
                 if(page=="profile-edit") html=html.Replace("<div id=\"workload-rows\"", "<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\"><div id=\"workload-rows\"");
                 if(page=="unsloth")html=html.Replace("id=\"unsloth-page\">","id=\"unsloth-page\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
                 if(page is "t3-code" or "t3-install")html=html.Replace("<div id=\"t3-code-page\">","<div id=\"t3-code-page\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
-                if(page is "network-settings" or "models" or "network-shares")html=System.Text.RegularExpressions.Regex.Replace(html,"(<form\\b[^>]*>)","$1<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
-                await File.WriteAllTextAsync(Path.Combine(output,page+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=xur-csrf content=fixture-only><script src='/app-fetch.js'></script><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'><link rel=stylesheet href='/files.css'><link rel=stylesheet href='/profile-editor.css'><link rel=stylesheet href='/profile-switcher.css'><link rel=stylesheet href='/t3-code.css'></head><body>"+html+"</body></html>");
+                if(page is "network-settings" or "models" or "network-shares" or "storage")html=System.Text.RegularExpressions.Regex.Replace(html,"(<form\\b[^>]*>)","$1<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
+                await File.WriteAllTextAsync(Path.Combine(output,page+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=xur-csrf content=fixture-only><script src='/app-fetch.js'></script><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'><link rel=stylesheet href='/storage.css'>"+(page is "models" or "network-shares" or "files"?"<link rel=stylesheet href='/"+page+".css'>":"")+"<link rel=stylesheet href='/profile-editor.css'><link rel=stylesheet href='/profile-switcher.css'><link rel=stylesheet href='/t3-code.css'></head><body>"+html+"</body></html>");
+                if(page=="storage")
+                {
+                    store.Remove("profile","storage-demo");store.Remove("profile","studio-demo");
+                }
                 if(page=="t3-install")File.Move(root+"/t3-code.json",root+"/catalog/t3-code.json");
                 observer.Snapshot=priorSnapshot;
             }
@@ -196,7 +227,12 @@ static class ControlPanelRender
     sealed class FixtureProfileView:Xur.Control.Components.Pages.ProfileView { protected override async Task OnParametersSetAsync(){Id="1";await base.OnParametersSetAsync();} }
     sealed class ProfileEditor:Xur.Control.Components.Pages.ProfileEdit { protected override async Task OnInitializedAsync(){Id="1";await base.OnInitializedAsync();} }
     sealed class EmptyProfileEditor:Xur.Control.Components.Pages.ProfileEdit { protected override async Task OnInitializedAsync(){Id="2";await base.OnInitializedAsync();} }
-    sealed class Navigation:NavigationManager {public Navigation(){Initialize("http://home.test/","http://home.test/");} protected override void NavigateToCore(string uri,bool forceLoad){} }
+    sealed class Navigation:NavigationManager
+    {
+        public Navigation(){Initialize("http://home.test/","http://home.test/");}
+        public string Page {set=>Uri=BaseUri+value;}
+        protected override void NavigateToCore(string uri,bool forceLoad){}
+    }
     sealed class Observer:IWorkloadRuntime
     {
         public RuntimeObservation Snapshot=new("generation",[],[]);

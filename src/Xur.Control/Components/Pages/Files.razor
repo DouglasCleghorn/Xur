@@ -1,35 +1,64 @@
 @page "/files"
 @inject Appliance Device
 <PageTitle>Files · Xur</PageTitle>
-<HeadContent><link rel="stylesheet" href="/files.css" /></HeadContent>
-<div class="page-heading"><h1>Files</h1><a class="button quiet" href="/workstations">Workstations</a></div>
+<StorageHeader Active="files"><a href="/workstations">Workstations</a></StorageHeader>
 @if(Device.Installer) { <p>Files are available after installation.</p> }
 else
 {
-    <div class="file-tabs" role="tablist" aria-label="File locations">
-        <a class="button" href="/files?tab=storage" id="storage-files-tab" role="tab" data-file-tab="storage" aria-controls="usage-explorer" aria-selected="true">Storage files</a>
-        <a class="button" href="/files?tab=workstation" id="workstation-files-tab" role="tab" data-file-tab="workstation" aria-controls="file-explorer" aria-selected="false" tabindex="-1">Workstation files</a>
+    <div class="file-browser">
+        <div class="file-controls">
+            <div class="file-tabs" role="tablist" aria-label="File locations">
+                <a href="/files?tab=storage" id="storage-files-tab" role="tab" data-file-tab="storage" aria-controls="usage-explorer" aria-selected="true">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14 5 4h14l3 10M2 14h20v6H2z M6 17h1m3 0h1"/></svg>
+                    Storage files
+                </a>
+                <a href="/files?tab=workstation" id="workstation-files-tab" role="tab" data-file-tab="workstation" aria-controls="file-explorer" aria-selected="false" tabindex="-1">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>
+                    Workstation files
+                </a>
+            </div>
+            @foreach(var prefix in new[]{"usage","file"})
+            {
+                <div class="file-toolbar" id="@(prefix+"-tools")" hidden="@(prefix=="file")">
+                    <label class="file-search">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                        <input id="@(prefix+"-filter")" type="search" placeholder="Search this folder" aria-label="Search this folder" maxlength="200" aria-controls="@(prefix+"-list")" />
+                    </label>
+                    <button type="button" class="quiet" id="@(prefix+"-clear")" hidden>Clear filters</button>
+                    <button type="button" class="file-refresh secondary" id="@(prefix+"-refresh")" aria-label="Refresh" title="@(prefix=="usage"?"Refresh files and rescan sizes":"Refresh files")">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 3v8h-8"/></svg>
+                    </button>
+                </div>
+            }
+        </div>
+        @foreach(var storage in new[]{true,false})
+        {
+            var prefix=storage?"usage":"file";
+            <section class="file-panel" id="@(prefix+"-explorer")" role="tabpanel" aria-labelledby="@(storage?"storage-files-tab":"workstation-files-tab")" hidden="@(!storage)">
+                <div class="file-location">
+                    @if(!storage)
+                    {
+                        <label class="file-user-label"><span class="sr-only">User</span><select id="file-user" required><option value="">Loading users…</option></select></label>
+                    }
+                    <div class="file-path" role="navigation" id="@(storage?"usage-path":"file-breadcrumbs")" aria-label="@(storage?"Storage path":"Folder path")"></div>
+                    <div class="file-summary">
+                        @if(storage) { <span id="usage-total" class="file-usage-total" role="status"></span> }
+                        <span id="@(prefix+"-status")" role="status">@(storage?"Reading mount points…":"Loading files…")</span>
+                    </div>
+                </div>
+                <div id="@(prefix+"-list")" class="file-grid" aria-label="@(storage?"Storage files and folders":"Workstation files and folders")"></div>
+            </section>
+        }
+        <details class="file-help">
+            <summary>File sizes and shortcuts</summary>
+            <p>Storage shows the disk space each item occupies. Bars compare items with the largest entry in this list. Mounts on the same filesystem can overlap. Workstation files show file lengths.</p>
+            <p>Folder sizes are cached for 30 minutes. Use Refresh in Storage files to scan again. A ≥ marks a partial measurement. Scans include hidden files and skip links and nested mounts.</p>
+            <p>Use Enter or the right arrow to open a folder and the left arrow to go up. For models and training data, use <a href="/storage?view=move">Move files</a> to change drives without editing profiles.</p>
+        </details>
     </div>
-    <section class="panel file-panel" id="usage-explorer" role="tabpanel" aria-labelledby="storage-files-tab">
-        <div class="section-heading"><h2>Storage files</h2><button type="button" class="secondary" id="usage-refresh">Refresh</button></div>
-        <p class="secondary-text">Find what uses disk space. Sizes measure allocated space below each path, largest first. Mounts on the same filesystem can overlap; their sizes must not be added together.</p>
-        <nav class="file-path" id="usage-path" aria-label="Storage path"></nav>
-        <p id="usage-total" class="file-usage-total" role="status"></p>
-        <div class="file-toolbar"><label>Search this folder<input id="usage-filter" type="search" placeholder="Search all columns…" maxlength="200" /></label><button type="button" class="quiet" id="usage-clear">Clear filters</button></div>
-        <p id="usage-status" role="status">Reading mount points…</p>
-        <div id="usage-list" class="file-grid" aria-label="Storage files and folders"></div>
-    </section>
-    <section class="panel file-panel" id="file-explorer" role="tabpanel" aria-labelledby="workstation-files-tab" hidden>
-        <div class="section-heading"><h2>Workstation files</h2><button type="button" class="secondary" id="file-refresh">Refresh</button></div>
-        <label class="file-user-label">User<select id="file-user" required><option value="">Loading users…</option></select></label>
-        <nav class="file-path" aria-label="Folder path" id="file-breadcrumbs"></nav>
-        <div class="file-toolbar"><label>Search this folder<input id="file-filter" type="search" placeholder="Search all columns…" maxlength="200" /></label><button type="button" class="quiet" id="file-clear">Clear filters</button></div>
-        <p id="file-status" role="status">Loading files…</p>
-        <div id="file-list" class="file-grid" aria-label="Workstation files and folders"></div>
-    </section>
-    <p class="secondary-text">Sizes are scanned in the background and cached for 30 minutes. Storage Refresh scans sizes again. A ≥ marks an incomplete scan. Links and nested mounts are not followed. Hidden files are included. In the grid, use Enter or → to open a folder and ← to go up.</p>
     <script src="/vendor/ag-grid/ag-grid-community.min.js" defer></script>
     <script src="/file-navigation.js" defer></script>
+    <script src="/storage-inventory.js" defer></script>
     <script src="/file-grid.js" defer></script>
     <script src="/storage-explorer.js" defer></script>
     <script src="/files.js" defer></script>

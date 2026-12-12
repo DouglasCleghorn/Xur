@@ -6,9 +6,14 @@ namespace Xur.Agent;
 public static class SharedModelCache
 {
     public const string Label="io.xur.model-storage";
-    public static string Policy(Workload workload,DataStorage storage)=>Canonical.Hash(new{Version=1,
-        Models=storage.PathFor("models","models"),Sets=storage.PathFor("models","model-sets"),
-        Studio=UnslothWorkload.Is(workload.Recipe)?new[]{storage.PathFor("unsloth","workspace"),storage.PathFor("unsloth","studio")}:[]});
+    public static string Policy(Workload workload,DataStorage storage)
+    {
+        var policy=Canonical.Hash(new{Version=1,
+            Models=storage.PathFor("models","models"),Sets=storage.PathFor("models","model-sets"),
+            Studio=UnslothWorkload.Is(workload.Recipe)?new[]{storage.PathFor("unsloth","workspace"),storage.PathFor("unsloth","studio")}:[]});
+        var items=storage.Bindings(workload.Recipe);
+        return items.Length==0?policy:Canonical.Hash(new{policy,items});
+    }
     public static bool Applies(Workload workload)=>UnslothWorkload.Is(workload.Recipe)||workload.Recipe.Kind=="Model";
     public static async Task<string?> ImportAsset(DataStorage storage,ModelAsset asset)
     {
@@ -16,22 +21,19 @@ public static class SharedModelCache
         if(!Uri.TryCreate(asset.Url,UriKind.Absolute,out var url)||url.Host!="huggingface.co")return null;
         var parts=url.AbsolutePath.Split('/',StringSplitOptions.RemoveEmptyEntries);
         if(parts.Length<5||parts[2]!="resolve"||!System.Text.RegularExpressions.Regex.IsMatch(parts[0]+"/"+parts[1],@"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z"))return null;
-        var root=storage.HuggingFacePath;
-        var blob=Path.Combine(root,"hub","models--"+parts[0]+"--"+parts[1],"blobs",asset.Sha256);
+        var root=await storage.OptionalCache(StorageItem.HubPrefix+"models--"+parts[0]+"--"+parts[1]);
+        if(root==null)return null;
+        var blob=Path.Combine(root,"blobs",asset.Sha256);
         if(!File.Exists(blob))return null;
         // Reuse only ordinary files inside the selected cache. Never trust a path
         // from downloaded metadata without verifying the requested content hash.
         for(FileSystemInfo? entry=new FileInfo(blob);entry!=null;entry=entry is FileInfo file?file.Directory:((DirectoryInfo)entry).Parent)
-        {
             if(entry.LinkTarget!=null)return null;
-            if(entry.FullName==root)break;
-        }
         if(new FileInfo(blob).Length!=asset.Bytes)return null;
         // Publish an independent inode. Studio may replace or modify its writable
         // cache while a different runtime is serving the imported model.
-        var models=storage.PathFor("models","models");
-        DataStorage.CheckCapacity(models,asset.Bytes);
-        var target=Path.Combine(models,asset.Sha256+".gguf");
+        var target=storage.ItemPath("models/"+asset.Sha256+".gguf");
+        DataStorage.CheckCapacity(Path.GetDirectoryName(target)!,asset.Bytes);
         var temporary=target+"."+Guid.NewGuid().ToString("N")+".partial";
         try
         {

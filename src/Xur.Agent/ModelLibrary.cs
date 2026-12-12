@@ -13,7 +13,12 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
             try
             {
                 if(!allStorage)foreach(var entry in Status().Models)if(Directory.Exists(entry.Path)||File.Exists(entry.Path))models[entry.Path]=entry;
-                if(storage!=null)await storage.Require("models");
+                if(storage!=null)
+                {
+                    await storage.Require("models");
+                    await storage.RequireItems();
+                    roots.AddRange(storage.Bindings().Select(p=>Path.GetDirectoryName(p.Value.Path)!));
+                }
                 var caches=new[]{storage?.PathFor("models","models")??directory+"/models",storage?.PathFor("models","model-sets")??directory+"/model-sets"};
                 foreach(var root in caches)if(Directory.Exists(root))roots.Add(root);
                 if(Directory.Exists(volumes))roots.AddRange(Directory.GetDirectories(volumes,"xur-cache-*").Select(p=>p+"/_data"));

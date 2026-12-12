@@ -1,0 +1,99 @@
+@using static Xur.Control.Components.Pages.StorageUsagePage
+@{
+    var rows=StorageUsageRow.Build(Usage);
+    var mounted=rows.Count(Mounted);
+}
+<section class="storage-devices" aria-labelledby="storage-devices" data-storage-panel="disks" hidden="@(!Visible)">
+    <h2 id="storage-devices" class="sr-only">Disks &amp; mounts</h2>
+    <div class="storage-toolbar">
+        <div class="storage-switch" role="group" aria-label="Mount status">
+            <button type="button" data-mount-filter="all" aria-pressed="true">All <span>@rows.Length</span></button>
+            <button type="button" data-mount-filter="mounted" aria-pressed="false">Mounted <span>@mounted</span></button>
+            <button type="button" data-mount-filter="unmounted" aria-pressed="false">Unmounted <span>@(rows.Length-mounted)</span></button>
+        </div>
+        <StorageSearch Id="disk-search" Label="Search disks or mounts" Target="disk-rows" />
+    </div>
+    <div class="storage-table-scroll">
+        <table class="storage-table" aria-label="Disks and mounts" aria-describedby="storage-endurance-note">
+            <thead><tr><th scope="col">Disk</th><th scope="col">Filesystem &amp; mounts</th><th scope="col">Space</th><th scope="col">Write endurance</th></tr></thead>
+            <tbody id="disk-rows">
+            @foreach(var row in rows)
+            {
+                var drive=Drives.FirstOrDefault(d=>d.Filesystem==row.Filesystem);
+                var wear=row.Disks.Where(d=>d.Endurance is {RemainingPercent:not null} or {RemainingBytes:not null}).ToArray();
+                <tr data-mount="@(Mounted(row)?"mounted":"unmounted")" style="@drive?.ColorStyle">
+                    <td>
+                        @foreach(var disk in row.Disks)
+                        {
+                            <div class="storage-device">
+                                <StorageIcon Name="drive" />
+                                <div><strong>@(disk.Model.Length==0?disk.Path:disk.Model)</strong>
+                                    <small>@if(disk.Model.Length>0){<code>@disk.Path</code><text> · </text>}@Size(disk.Bytes)</small>
+                                </div>
+                            </div>
+                        }
+                        @if(row.Disks.Length==0) { <span class="secondary-text">Backing disk unavailable</span> }
+                    </td>
+                    <td class="disk-mounts">
+                        @if(row.Filesystem is {} fs)
+                        {
+                            <span>@fs.Type · <code>@fs.Source</code></span>
+                            <div>
+                                @foreach(var mount in fs.Mounts.Take(2)) { <a href="@StorageFiles.Url(mount)"><code>@mount</code></a> }
+                                @if(fs.Mounts.Length>2)
+                                {
+                                    <details><summary>@(fs.Mounts.Length-2) more @(fs.Mounts.Length==3?"mount":"mounts")</summary>
+                                        @foreach(var mount in fs.Mounts.Skip(2)) { <a href="@StorageFiles.Url(mount)"><code class="mount-path">@mount</code></a> }
+                                    </details>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <span class="secondary-text">@(Mounted(row)?"Filesystem usage unavailable":"No mounted filesystem")</span>
+                            @foreach(var mount in row.Disks.SelectMany(d=>d.Mounts).Distinct()) { <a href="@StorageFiles.Url(mount)"><code class="mount-path">@mount</code></a> }
+                        }
+                    </td>
+                    <td>
+                        @if(row.Filesystem is { Bytes: >0 } space)
+                        {
+                            <div class="storage-space @(drive?.Low==true?"drive-low":"")">
+                                <div><strong>@Size(space.Used) used</strong> <span>of @Size(space.Bytes)</span></div>
+                                <meter min="0" max="@space.Bytes" value="@space.Used" aria-label="@("Used space on "+space.Source)">@Size(space.Used)</meter>
+                                <span class="drive-free">@Size(space.Available) free</span>
+                            </div>
+                        }
+                        else { <span class="secondary-text">Usage unavailable</span> }
+                    </td>
+                    <td>
+                        @foreach(var disk in wear)
+                        {
+                            <div class="storage-endurance">
+                                @if(row.Disks.Length>1) { <code class="mount-path">@disk.Path</code> }
+                                @if(disk.Endurance?.RemainingPercent is {} remaining)
+                                {
+                                    <strong>@remaining.ToString("0.#")% remaining</strong>
+                                }
+                                @if(disk.Endurance?.RemainingBytes is {} bytes) { <span>@Size(bytes) remaining</span> }
+                            </div>
+                        }
+                        @if(wear.Length==0) { <span class="secondary-text">Not reported</span> }
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+    @if(rows.Length==0) { <p>No disks or mounted filesystems reported.</p> }
+    else { <p class="empty-state" id="disk-empty" hidden>No matching disks or mounts. <button class="quiet" type="button">Clear filters</button></p> }
+    <details class="storage-help"><summary>About space and endurance</summary>
+        <p id="storage-endurance-note">Space is measured per filesystem. Shared filesystems appear once with all detected backing disks. Select a mount path to browse its files.</p>
+        <p>Endurance reflects the drive’s reported wear. Xur shows remaining bytes only if the drive reports them.</p>
+    </details>
+</section>
+@code {
+    [Parameter,EditorRequired] public StorageUsageSnapshot Usage {get;set;}=null!;
+    [Parameter,EditorRequired] public StorageDrive[] Drives {get;set;}=[];
+    [Parameter] public bool Visible {get;set;}
+    static bool Mounted(StorageUsageRow row)=>row.Filesystem!=null||row.Disks.Any(d=>d.Mounts.Length>0);
+}

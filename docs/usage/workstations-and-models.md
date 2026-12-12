@@ -46,15 +46,18 @@ basic display-only VM adapter can display and stream a connected virtual screen,
 but may not support headless capture. Capture failure is shown explicitly.
 Independent desktops on separate outputs of one GPU remain future work.
 
-The Models page inventories managed downloads on startup and provides an explicit
-Search attached storage action. GGUF downloads are stored in `/var/lib/xur/models`;
-model sets are under `/var/lib/xur/model-sets`. Hugging Face engine caches use
-persistent Podman volumes named `xur-cache-*`, mounted at `/root/.cache` inside
+**Storage manager → Models** lists managed downloads on startup. Choose
+**Scan storage** to search attached drives or **Change drive** to review
+a movable item. GGUF downloads start in `/var/lib/xur/models`
+and model sets in `/var/lib/xur/model-sets`. Use [Move files](storage.md#move-selected-items)
+to relocate selected models or change the library default without editing profiles.
+Studio and vLLM share the selected Hugging Face library. Private engine caches
+can also use persistent Podman volumes named `xur-cache-*` at `/root/.cache` inside
 containers. Stopping workloads, changing profiles, application updates and
 rebooting do not delete these files or volumes. Temporary download files become
 complete files only after validation and durable flush.
 
-Use **Delete** beside a managed model on the Models page to remove it permanently.
+Use **Delete** beside a managed model on the **Models** tab to remove it permanently.
 The confirmation shows the exact path. For Hugging Face caches this removes the
 whole cached repository, including blobs and all downloaded revisions. Stop or
 disable workloads using the files first; unload their profile when applicable.

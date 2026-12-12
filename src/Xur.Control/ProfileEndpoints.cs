@@ -24,11 +24,22 @@ public static class ProfileEndpoints
         app.MapPost("/api/container-jobs",(ContainerPrepareRequest request)=>Safe(()=>Relay("/container-jobs",JsonContent.Create(request))));
         app.MapGet("/api/container-volumes",()=>Safe(()=>Relay("/container-volumes")));
         app.MapGet("/api/storage/locations",()=>Safe(()=>Relay("/storage/locations")));
-        app.MapPost("/api/storage/locations",(DataStorageRequest request)=>Safe(()=>Relay("/storage/locations",JsonContent.Create(request))));
+        app.MapPost("/api/storage/locations",(DataStorageRequest request)=>Safe(()=>{
+            if(request.Group=="items"||manager.Transfer is {Busy:true})throw new InvalidOperationException("Review the move in Storage manager first.");
+            return Relay("/storage/locations",JsonContent.Create(request));
+        }));
+        app.MapPost("/api/storage/moves/preview",(DataStorageRequest request)=>Safe(async()=>Results.Json(await manager.ReviewStorage(appliance.Agent,request))));
+        app.MapPost("/api/storage/moves",(StorageApproval approval,HttpContext context)=>Safe(async()=>Results.Json(
+            await manager.StartStorage(appliance.Agent,approval,ProfileSwitchAudit.Request(context)),statusCode:202)));
+        app.MapGet("/api/storage/moves",()=>Safe(()=>Task.FromResult(Results.Json(manager.Transfer))));
         app.MapGet("/api/storage/usage",()=>Safe(()=>Relay("/storage-usage")));
         app.MapGet("/api/steam-storage",()=>Safe(()=>Relay("/steam-storage")));
         app.MapPost("/api/storage/usage/refresh",()=>Safe(()=>Relay("/storage-usage/refresh",JsonContent.Create(new{}))));
-        app.MapPost("/storage/refresh",async()=>await Safe(async()=>{using var r=await appliance.Agent.PostAsJsonAsync("/storage-usage/refresh",new{});r.EnsureSuccessStatusCode();return Results.Redirect("/storage");}));
+        app.MapPost("/storage/refresh",(string? view)=>Safe(async()=>{
+            using var r=await appliance.Agent.PostAsJsonAsync("/storage-usage/refresh",new{});
+            r.EnsureSuccessStatusCode();
+            return Results.Redirect(view is "move" or "defaults" or "disks"?"/storage?view="+view:"/storage");
+        }));
         app.MapGet("/api/tool-updates",()=>Safe(()=>Relay("/tool-updates")));
         app.MapPost("/workstations/manage",async Task<IResult>(HttpContext ctx)=> {
             try {

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 88" fill="none">
+  <defs>
+    <pattern id="dots" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r=".8" fill="#9ac9ff" opacity=".19"/>
+    </pattern>
+    <path id="layer" d="M-37 0 0-17 37 0 0 17Z"/>
+    <g id="stack" stroke="#94bbeb" stroke-width=".9" stroke-linejoin="round">
+      <use href="#layer" y="22" opacity=".14"/>
+      <use href="#layer" y="16" opacity=".25"/>
+      <use href="#layer" y="10" opacity=".38"/>
+      <use href="#layer" y="4" opacity=".48"/>
+      <use href="#layer" y="-2" opacity=".65"/>
+      <path d="M-9-2 0-6 9-2 0 2Z" fill="#edc473" stroke="none"/>
+    </g>
+  </defs>
+  <path fill="url(#dots)" d="M0 0H400V88H0Z"/>
+  <path stroke="#94bbeb" stroke-opacity=".26" stroke-dasharray="2 4" d="m-16 20 48 22 84-29 84 29 84-29 84 29 48-22M0 68l32-14 84 29 84-29 84 29 84-29 32 14"/>
+  <use href="#stack" x="32" y="46" opacity=".4"/>
+  <use href="#stack" x="116" y="23" opacity=".66"/>
+  <use href="#stack" x="200" y="46"/>
+  <use href="#stack" x="284" y="23" opacity=".66"/>
+  <use href="#stack" x="368" y="46" opacity=".4"/>
+</svg>

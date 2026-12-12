@@ -1,0 +1,39 @@
+@inject Appliance Device
+<HeadContent>
+    <link rel="stylesheet" href="/storage.css" />
+    @if(Active=="models") { <link rel="stylesheet" href="/models.css" /> }
+    @if(Active=="shares") { <link rel="stylesheet" href="/network-shares.css" /> }
+    @if(Active=="files") { <link rel="stylesheet" href="/files.css" /> }
+</HeadContent>
+<div class="page-heading storage-heading">
+    <h1>Storage manager</h1>
+    @if(!Device.Installer) { @ChildContent }
+</div>
+@if(!Device.Installer)
+{
+    <div class="storage-tabs" role="navigation" aria-label="Storage manager">
+        @foreach(var tab in Tabs)
+        {
+            <a href="@tab.Url" data-storage-tab="@tab.Id" aria-current="@(Active==tab.Id?"page":null)">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="@tab.Icon"/></svg>
+                @tab.Label
+            </a>
+        }
+    </div>
+    <script src="/storage-tabs.js" defer></script>
+}
+@code {
+    [Parameter,EditorRequired] public string Active {get;set;}=null!;
+    [Parameter] public RenderFragment? ChildContent {get;set;}
+    // These are real page links so file paths, model operations and network forms keep their own URLs.
+    static readonly (string Id,string Label,string Url,string Icon)[] Tabs=[
+        ("overview","Overview","/storage","M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"),
+        ("files","Files","/files","M3 19V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18"),
+        ("models","Models","/models","M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5"),
+        ("move","Move files","/storage?view=move","M3 7h17l-4-4m4 4-4 4 M21 17H4l4 4m-4-4 4-4"),
+        ("disks","Disks","/storage?view=disks","M2 14 5 4h14l3 10M2 14h20v6H2z M6 17h1m3 0h1"),
+        ("trim","SSD TRIM","/storage?view=trim","M4 4v16h16 M8 15l4-4 3 2 6-8 M16 5h5v5"),
+        ("shares","Shares","/storage/network","M9 3h6v6H9zM3 16h6v5H3zM15 16h6v5h-6zM12 9v4M6 16v-3h12v3"),
+        ("defaults","Defaults","/storage?view=defaults","M3 7h4m4 0h10M3 17h10m4 0h4 M7 4h4v6H7z M13 14h4v6h-4z")
+    ];
+}

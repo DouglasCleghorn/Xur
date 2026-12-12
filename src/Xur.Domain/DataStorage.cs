@@ -1,8 +1,35 @@
 namespace Xur.Domain;
 
-public record StorageLocation(string? Uuid,string Path,string? ConnectionId=null);
-public record DataStorageConfig(string Installation,string? DefaultUuid,Dictionary<string,string> Overrides,Dictionary<string,StorageLocation> Locations);
-public record DataStorageRequest(string Group,string Destination);
-public record DataStorageJob(string Id,string Stage,string Message,DateTimeOffset Updated,string[] RetainedPaths);
+public record StorageLocation(string? Uuid,string Path,string? ConnectionId=null,bool? IsDirectory=null);
+public record DataStorageConfig(string Installation,string? DefaultUuid,Dictionary<string,string> Overrides,Dictionary<string,StorageLocation> Locations)
+{
+    // Keys are relative to a logical workload mount. Profiles never store host paths.
+    public Dictionary<string,StorageLocation> Items {get;init;}=new();
+}
+public record DataStorageRequest(string Group,string Destination,string[]? Items=null,bool RemoveSource=false);
+public record StorageItem(string Id,string Name,string Kind,string Drive,string[] Keys,string[] Paths,long Bytes,int Files,string[]? Folders=null)
+{
+    public const string HubPrefix="models/huggingface/hub/";
+    public const string WorkspacePrefix="workspace/";
+    public string BrowsePath(string path)=>Folders?.Contains(path)==true?path:Path.GetDirectoryName(path)!;
+    public static IEnumerable<string> References(Recipe recipe)
+    {
+        if(UnslothWorkload.Is(recipe))yield return WorkspacePrefix;
+        if(recipe.Hub!=null)yield return HubPrefix+"models--"+recipe.Hub.Repository.Replace("/","--");
+        if(recipe.Model is {} model)yield return "models/"+model.Sha256+".gguf";
+        if(recipe.Files is {} files)
+        {
+            yield return "model-sets/"+Canonical.Hash(files);
+            foreach(var file in files)yield return "models/"+file.Asset.Sha256+".gguf";
+        }
+    }
+}
+public record StorageInventory(StorageItem[] Items,string[] Warnings);
+public record StorageEstimate(long Bytes,long Available,long Required);
+public record StorageReview(DataStorageRequest Request,string? Profile,string Digest,StorageEstimate? Estimate);
+public record StorageApproval(DataStorageRequest Request,string Digest);
+public record StorageTransfer(string Id,string Stage,string Message,bool Busy,string? JobId=null);
+public record DataStorageJob(string Id,string Stage,string Message,DateTimeOffset Updated,string[] RetainedPaths,bool ItemMove=false,string? CopyPath=null);
 public record DataStorageGroup(string Id,string Name,string Selection,string[] Paths,long? Available,string? Error);
-public record DataStorageStatus(string DefaultSelection,StorageMount[] Drives,DataStorageGroup[] Groups,bool Busy,DataStorageJob? Job,SmbConnectionStatus[]? NetworkShares=null);
+public record DataStorageStatus(string DefaultSelection,StorageMount[] Drives,DataStorageGroup[] Groups,bool Busy,DataStorageJob? Job,SmbConnectionStatus[]? NetworkShares=null,long? SystemAvailable=null);
+public record StorageMoveState(bool Busy,DataStorageJob? Job);
