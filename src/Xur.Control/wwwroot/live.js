@@ -1,6 +1,6 @@
 (() => {
     const listeners = new Map();
-    let panel, queued = false;
+    let panel, queued = false, reloadPending = false;
     function sync() {
         if (!panel || queued) return;
         queued = true;
@@ -12,10 +12,24 @@
     }
     window.xurLive = {
         attach(reference) { panel = reference; sync(); },
-        reloadWhenIdle() {
-            if (document.activeElement?.matches('input,textarea,select'))
-                document.activeElement.addEventListener('blur', () => requestAnimationFrame(() => this.reloadWhenIdle()), {once:true});
-            else location.reload();
+        reloadWhenIdle(blocked = () => false) {
+            // The server only sends changed snapshots. Remember a completed
+            // operation even if a user is editing when its last frame arrives.
+            if (reloadPending) return;
+            reloadPending = true;
+            const ready = () => !blocked() && !document.activeElement?.matches('input,textarea,select');
+            if (ready()) { location.reload(); return; }
+            const events = new AbortController();
+            const check = () => {
+                if (events.signal.aborted || !ready()) return;
+                changes.disconnect();
+                events.abort();
+                location.reload();
+            };
+            const changes = new MutationObserver(check);
+            changes.observe(document.body, {subtree:true, attributeFilter:['data-moving','data-editing','open','aria-pressed','hidden']});
+            for (const type of ['focusout','input','click'])
+                document.addEventListener(type, () => requestAnimationFrame(check), {signal:events.signal});
         },
         watch(topic, receive) {
             if (!listeners.has(topic)) listeners.set(topic, new Set());

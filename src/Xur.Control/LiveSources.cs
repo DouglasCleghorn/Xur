@@ -23,6 +23,7 @@ public static class LiveSources
                         case "/api/application-updates" or "/application-updates/action" or "/local/application-updates/{action}":
                             feed.Refresh("updates"); break;
                         case "/api/storage/moves": feed.Refresh("moves", "locations"); break;
+                        case "/storage/refresh" or "/api/storage/usage/refresh": feed.Refresh("storage"); break;
                         case "/storage/trim": feed.Refresh("trim"); break;
                         case "/api/t3-code/prepare" or "/api/container-jobs": feed.Refresh("jobs"); break;
                         case "/api/t3-code/enabled" or "/api/t3-code/runtime": feed.Refresh("t3", "t3-runtime"); break;

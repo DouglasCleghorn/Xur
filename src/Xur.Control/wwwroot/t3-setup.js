@@ -112,10 +112,18 @@
    await Promise.all(due.map(c=>action(c,'status',flows.has(c.dataset.provider)?{flowId:flows.get(c.dataset.provider)}:{})));
   }catch(e){running=false;cards.forEach(c=>render(c,{state:'Unavailable',message:'Check the T3 workload and retry.'}));fail(e);}
  }
+ let pendingModels;
+ function flushModels(){
+  if(pendingModels!==undefined&&!modelsBusy&&!connecting&&!modelList.contains(document.activeElement))models(pendingModels);
+ }
+ modelList.addEventListener('focusout',()=>requestAnimationFrame(flushModels));
  async function models(snapshot){
-  if(modelsBusy||connecting)return;modelsBusy=true;
+  if(modelsBusy||connecting||modelList.contains(document.activeElement)){
+   if(snapshot!==undefined)pendingModels=snapshot;
+   return;
+  }
+  pendingModels=undefined;modelsBusy=true;
   try{
-   if(modelList.contains(document.activeElement))return;
    const data=snapshot===undefined?await api('models'):snapshot;if(!data)throw Error('Models unavailable.');const signature=JSON.stringify([data,running]);if(signature===previous)return;previous=signature;modelList.replaceChildren();
    modelStatus.textContent=data.models.length?'Choose a model below. Availability refreshes every 15 seconds.':'No saved language models. Add one to a profile first.';
    for(const model of data.models){
@@ -138,7 +146,7 @@
       connecting=true;button.disabled=true;result.textContent='Checking compatibility from T3. This can take a few minutes…';
       try{const connection=await api('connect',{workloadId:model.workloadId,harness:harness.value,modelId:select.value,origin:location.origin,contextTokens:Number(context.value)});
        result.textContent='Connected. In T3, refresh provider status and select this model. ';const link=el('a','Open model in T3');link.href=providerUrl(connection.id);link.target='_blank';link.rel='noopener noreferrer';result.append(link);
-      }catch(e){result.textContent=e.message;}finally{connecting=false;button.disabled=!running;}
+      }catch(e){result.textContent=e.message;}finally{connecting=false;button.disabled=!running;flushModels();}
      };
     }else{const link=el('a','Review profiles','button secondary');link.href='/profiles';row.append(link);}
     for(const connection of data.connections.filter(c=>c.workloadId===model.workloadId&&c.configured)){
@@ -147,7 +155,7 @@
     modelList.append(row);
    }
    const focus=new URL(location.href).searchParams.get('workload');if(focus){const index=data.models.findIndex(m=>m.workloadId===focus);if(index>=0)modelList.children[index]?.scrollIntoView({block:'nearest'});}
-  }catch(e){previous='';modelList.replaceChildren();modelStatus.textContent=e.message;}finally{modelsBusy=false;}
+  }catch(e){previous='';modelList.replaceChildren();modelStatus.textContent=e.message;}finally{modelsBusy=false;flushModels();}
  }
  document.getElementById('t3-setup-refresh').onclick=()=>refresh();document.getElementById('t3-models-refresh').onclick=()=>{previous='';models();};
  if(window.xurLive){

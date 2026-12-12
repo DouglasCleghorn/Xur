@@ -94,13 +94,16 @@
             try
             {
                 using var response = await Device.Agent.PostAsJsonAsync("/t3-code/setup", request, stop);
-                status = response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<T3SetupState>(stop) : null;
+                status = response.StatusCode == System.Net.HttpStatusCode.Conflict
+                    ? new T3SetupState("Failed", "Setup session ended. Refresh setup and try again.")
+                    : response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<T3SetupState>(stop) : null;
             }
             catch (Exception e) when (e is HttpRequestException or JsonException or OperationCanceledException)
             {
                 status = null;
             }
             if (status == null || previous != status) yield return new(status, status == null);
+            if (status?.State == "Failed") yield break;
             previous = status;
             await Task.Delay(TimeSpan.FromSeconds(5), stop);
         }

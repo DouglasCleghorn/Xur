@@ -12,6 +12,10 @@ static class LiveFeedTests
         var reads = Channel.CreateUnbounded<int>();
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var count = 0;
+        async Task WaitForRead(int number)
+        {
+            while (Volatile.Read(ref count) < number) await Task.Delay(1, stop);
+        }
         feed.Add("test", TimeSpan.FromMilliseconds(1), async token =>
         {
             Interlocked.Increment(ref count);
@@ -38,6 +42,9 @@ static class LiveFeedTests
         reads.Writer.TryWrite(-1);
         reads.Writer.TryWrite(1);
         await first.MoveNextAsync();
+        // The first consumer can resume before the publisher writes to the
+        // second queue. Starting the next read guarantees fan-out is complete.
+        await WaitForRead(6);
         await second.MoveNextAsync();
         check(!first.Current.Failed && ReferenceEquals(first.Current, second.Current),
             "Slow viewers receive the latest snapshot and recovery publishes even an unchanged value");
@@ -45,7 +52,7 @@ static class LiveFeedTests
         reads.Writer.TryWrite(2);
         await second.MoveNextAsync();
         check(!stopped.Task.IsCompleted, "A remaining viewer keeps the shared read alive");
-        while (Volatile.Read(ref count) < 7) await Task.Delay(1, stop);
+        await WaitForRead(7);
         var lastValue = second.Current;
         await second.DisposeAsync();
         await stopped.Task.WaitAsync(stop);

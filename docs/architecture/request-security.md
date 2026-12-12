@@ -58,7 +58,11 @@ unchanged bodies. The browser retains a bounded cache in page memory only.
 
 The manager's Blazor Interactive Server circuit uses the existing browser or
 trusted administrator identity and same-origin checks. SignalR negotiation
-sends the page's antiforgery token. Browser sign-out stops subscriptions for
+sends the page's antiforgery token. The framework sends a form beacon to
+`/_blazor/disconnect` when leaving a page. That cleanup route accepts the
+framework's protected circuit ID without an antiforgery header only when
+the authenticated request includes an explicit matching Origin.
+Browser sign-out stops subscriptions for
 that session across connected tabs. Mutations still use the authenticated
 forms and APIs. The circuit accepts only registered reads with bounded ranges.
 T3 setup progress stays within the requesting circuit and requires the provider

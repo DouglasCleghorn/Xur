@@ -97,6 +97,9 @@ const assert=require('assert/strict');
   // status fetches, even when an update arrives after the initial render.
   assert.equal((await request.post(tls+'/_blazor/negotiate?negotiateVersion=1')).status(),400);
   assert.equal((await request.post(tls+'/_blazor/negotiate?negotiateVersion=1',{headers:{Origin:'https://evil.example'}})).status(),403);
+  const disconnect=tls+'/_blazor/disconnect';
+  assert.equal((await request.post(disconnect,{form:{circuitId:'invalid'}})).status(),400);
+  assert.equal((await request.post(disconnect,{headers:{Origin:'https://evil.example'},form:{circuitId:'invalid'}})).status(),403);
   const tabs=[signup,await context.newPage()],reads=[],sockets=[];
   await signup.addInitScript(()=>{
    window.WebSocket=class extends WebSocket {
@@ -125,6 +128,13 @@ const assert=require('assert/strict');
   await signup.locator('#update-window-notice').waitFor({state:'hidden',timeout:4000});
   assert.equal(await signup.locator('#http-filter').inputValue(),'unsaved');
   assert.equal(sockets.length,3);
+  const leaving=await context.newPage();
+  await leaving.goto(tls+'/monitoring/http');
+  await leaving.locator('#http-error').waitFor({state:'visible'});
+  const receipt=leaving.waitForResponse(disconnect);
+  await leaving.evaluate(()=>Blazor.disconnect());
+  assert((await receipt).ok(),'The framework must be able to dispose a circuit on navigation');
+  await leaving.close();
   const logoutToken=await signup.locator('meta[name=xur-csrf]').getAttribute('content');
   await request.post(tls+'/auth/logout',{headers:{RequestVerificationToken:logoutToken}});
   for(const tab of tabs){await tab.waitForURL(tls+'/login',{timeout:10000});await tab.close();}

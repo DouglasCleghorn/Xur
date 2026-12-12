@@ -223,7 +223,13 @@ async Task StartHost()
         if(path is "/api/bootstrap" or "/api/auth/login" or "/api/auth/setup" && ctx.Request.Method=="POST" && !ctx.Request.HasJsonContentType())
         { ctx.Response.StatusCode=415; return; }
         if (circuitRequest && bearer && remembered==null) { ctx.Response.StatusCode=403;return; }
-        if (!(ctx.Request.Path=="/_blazor" && ctx.WebSockets.IsWebSocketRequest) && ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && path is not ("/api/bootstrap" or "/api/auth/login") && !((bearer || setupBearer && path=="/api/auth/setup") && (path.StartsWith("/api/") || path.StartsWith("/robot/api/") || path.StartsWith("/inference/"))))
+        // Blazor's pagehide beacon carries the protected circuit ID but cannot set
+        // a request header. Require an explicit Origin validated by UseBrowserOrigin
+        // for this transport cleanup. Negotiation and other POSTs still require CSRF.
+        var disconnect = path=="/_blazor/disconnect" && HttpMethods.IsPost(ctx.Request.Method)
+            && ctx.Request.HasFormContentType && !string.IsNullOrWhiteSpace(ctx.Request.Headers.Origin);
+        var webSocket = ctx.Request.Path=="/_blazor" && ctx.WebSockets.IsWebSocketRequest;
+        if (!disconnect && !webSocket && ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && path is not ("/api/bootstrap" or "/api/auth/login") && !((bearer || setupBearer && path=="/api/auth/setup") && (path.StartsWith("/api/") || path.StartsWith("/robot/api/") || path.StartsWith("/inference/"))))
         {
             try { await ctx.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(ctx); }
             catch (AntiforgeryValidationException) {
