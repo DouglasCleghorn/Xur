@@ -1,9 +1,4 @@
 #!/usr/bin/bash
-# Retain the legacy executable path; the application bundle pins its utility.
+# Keep the entry point for installed timers and older agents.
 set -euo pipefail
-root=$(dirname -- "$(readlink -f -- "$0")")
-case "${1:-}" in
-  auto|status|initialize|schedule|skip|enable|disable|notify)
-    exec /usr/bin/python3 "$root/update-schedule" "$@" ;;
-  *) exec "$root/xurutil" os-update "$@" ;;
-esac
+exec "$(dirname -- "$(readlink -f -- "$0")")/xurutil" os-update "$@"

@@ -55,7 +55,8 @@ if (args is ["--migration-fixture", var unit])
     return;
 }
 
-if (args is ["--os-update"]) await RuntimeTests.OsUpdates();
+if (args is ["--update-schedule"]) await UpdateScheduleTests.Run();
+else if (args is ["--os-update"]) await RuntimeTests.OsUpdates();
 else if (args is ["--installer-progress"]) await RuntimeTests.Progress();
 else if (args is ["--steam"]) await SteamTests.Run();
 else if (args is ["--files"]) await FileTests.Run();
@@ -74,6 +75,7 @@ else
     await IOTests.Run();
     await FileTests.Run();
     await RuntimeTests.OsUpdates();
+    await UpdateScheduleTests.Run();
     await RuntimeTests.Progress();
     await SteamTests.Run();
     await ToolTests.Preflight();

@@ -3,14 +3,14 @@ using Xur.Domain;
 namespace Xur.Agent;
 public sealed class UpdateAll
 {
-    const string Program="/var/lib/xur/app/current/host/xurutil";
-    public static async Task<bool> Running()=> (await Processes.Run("systemctl",["is-active","xur-update-all.service"],5)).Output.Trim() is "active" or "activating";
-    public async Task<UpdateAllStatus> Status()
+    readonly Xur.Util.UpdateAll updates=new("/var/lib/xur/update-all","",new Xur.Util.Runtime(),new Xur.Util.DurableFiles());
+    public static async Task<bool> Running(CancellationToken stop=default)=>
+        (await Processes.Run("systemctl",["is-active","xur-update-all.service"],5,stop)).Output.Trim() is "active" or "activating";
+    public async Task<UpdateAllStatus> Status(CancellationToken stop)
     {
-        var result=await Processes.Run(Program,["update-all","status"],10);
-        if(result.ExitCode!=0)throw new InvalidOperationException("Update All status is unavailable.");
-        var status=JsonSerializer.Deserialize<UpdateAllStatus>(result.Output,new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-        return status with{Busy=status.Busy||await Running()};
+        var status=updates.Status().Deserialize<UpdateAllStatus>(JsonSerializerOptions.Web)
+            ?? throw new InvalidOperationException("Update All status is unavailable.");
+        return status with{Busy=status.Busy||await Running(stop)};
     }
     public async Task Start()
     {

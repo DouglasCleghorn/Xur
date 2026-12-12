@@ -12,12 +12,26 @@ Directory.CreateDirectory(run);
 File.SetUnixFileMode(run, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 var socket = Path.Combine(run, "agent.sock"); File.Delete(socket);
 builder.WebHost.ConfigureKestrel(k => k.ListenUnixSocket(socket));
+bool installer = File.ReadAllText("/proc/cmdline").Split(' ').Contains("xur.installer=1");
+var metrics=VictoriaMetrics.Local();
+if(!installer)builder.Services.AddHostedService(_=>new HttpRequestMetrics("agent",metrics,applicationLog));
+var updates=new OsUpdates();
+var appUpdates=new ApplicationUpdates();
+var updateAll=new UpdateAll();
+var osStatus=new UpdateStatusCache<OsUpdateStatus>("OS update",updates.Status,s=>s.Busy,applicationLog,"/var/lib/xur/updates");
+var appStatus=new UpdateStatusCache<ApplicationUpdateStatus>("Application update",appUpdates.Status,s=>s.Busy,applicationLog,"/var/lib/xur/app");
+var allStatus=new UpdateStatusCache<UpdateAllStatus>("Update All",updateAll.Status,s=>s.Busy,applicationLog,"/var/lib/xur/update-all");
+if(!installer)
+{
+    builder.Services.AddHostedService(_=>osStatus);
+    builder.Services.AddHostedService(_=>appStatus);
+    builder.Services.AddHostedService(_=>allStatus);
+}
 var app = builder.Build();
 _=ApplicationIdentity.Id;
 var storage = new Storage();
 var bootDisplayHistory=new BootDisplayHistory();
 app.MapGet("/diagnostics/display-history",()=>Results.Json(bootDisplayHistory.Read()));
-bool installer = File.ReadAllText("/proc/cmdline").Split(' ').Contains("xur.installer=1");
 if(!installer && File.Exists("/var/lib/xur/installed"))await HostFilesystem.RequireBtrfs();
 // New agent startup is reached by the previous updater on the first upgrade.
 // Keep this repair before health readiness; do not rely on a new updater hook.
@@ -144,7 +158,7 @@ app.MapPost("/network/wifi/connect",async Task<IResult>(WifiConnectRequest reque
 var ntpSettings=new NtpSettings();
 app.MapGet("/ntp",async Task<IResult>()=> {try{return Results.Json(await ntpSettings.Read());}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});
 app.MapPost("/ntp",async Task<IResult>(NtpRequest request)=> {try{return Results.Json(await ntpSettings.Set(request));}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
-var timezoneSettings=new TimezoneSettings(stateDir);
+var timezoneSettings=new TimezoneSettings(stateDir,zoneChanged:osStatus.Invalidate);
 if(!installer){_=Task.Run(async()=>{try{await ntpSettings.Initialize();}catch(Exception e){Console.Error.WriteLine("NTP default setup: "+e.Message);}});_=Task.Run(()=>timezoneSettings.Initialize(app.Lifetime.ApplicationStopping));}
 app.MapPost("/timezone/refresh",async Task<IResult>()=>{try{return Results.Json(await timezoneSettings.Refresh());}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}});
 app.MapGet("/timezone",async Task<IResult>()=> {try{return Results.Json(await timezoneSettings.Read());}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});
@@ -285,7 +299,6 @@ if(!installer)
             "Robotics container setup requires inspection; gamepads remain reserved. "+Redaction.Logs(error.Message));
     }
 }
-var metrics=VictoriaMetrics.Local();
 var storageUsage=new StorageUsage(metrics,storage:dataStorage);
 var modelLibrary=new ModelLibrary(stateDir,dataStorage);
 app.MapGet("/storage/move",()=>installer?Results.Conflict():Results.Json(new StorageMoveState(workloads.StorageMoveBusy,dataStorage.LastJob)));
@@ -482,15 +495,15 @@ app.MapPost("/workloads/stop",async(RuntimeStop request)=> {
         return Results.Json(new {error="The agent could not finish stopping the workload. Open Diagnostics for the stop failure. Device ownership is retained until release is verified."},statusCode:500);
     }
 });
-var appUpdates=new ApplicationUpdates();
 app.MapGet("/application-health",()=>Results.Json(new {id=ApplicationIdentity.Id,busy=containers.Busy||workloads.StorageMoveBusy}));
-app.MapGet("/application-updates",async Task<IResult>()=> {
+app.MapGet("/application-updates",async Task<IResult>(CancellationToken ct)=> {
     if(installer)return Results.Conflict();
-    try{return Results.Content(await appUpdates.Status(),"application/json");}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
+    try{return Results.Json(await appStatus.Read(ct));}
+    catch(InvalidOperationException e){return Results.Json(new{error=e.Message},statusCode:503);}
 });
 app.MapPost("/application-updates",async Task<IResult>(ApplicationUpdateRequest request)=> {
     if(installer)return Results.Conflict();
-    try{await appUpdates.Act(request);return Results.Accepted();}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
+    try{await appUpdates.Act(request);appStatus.Invalidate();return Results.Accepted();}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
 var gpuPower=new GpuPower(stateDir);
 if(!installer)_=Task.Run(()=>gpuPower.Run(app.Lifetime.ApplicationStopping));
@@ -535,27 +548,36 @@ app.MapPost("/models/delete",async Task<IResult>(ModelDeleteRequest request)=>{
 var networkUsage=new NetworkUsage(metrics);if(!installer)_=Task.Run(()=>networkUsage.Run(app.Lifetime.ApplicationStopping));
 app.MapGet("/network-usage",async(int? minutes,CancellationToken ct)=>Results.Json(await networkUsage.Read(minutes??15,ct)));
 var monitor=new SystemMonitor();
-var updates=new OsUpdates();
-if(!installer)_=Task.Run(async()=>{try{await updates.Initialize();}catch(Exception e){applicationLog.Write("UpdateSchedule",Microsoft.Extensions.Logging.LogLevel.Error,Redaction.Logs(e.Message));}});
-var updateAll=new UpdateAll();
-app.MapGet("/update-all",async Task<IResult>()=> {
+if(!installer)_=Task.Run(async()=>{try{await updates.Initialize(app.Lifetime.ApplicationStopping);}catch(Exception e){applicationLog.Write("UpdateSchedule",Microsoft.Extensions.Logging.LogLevel.Error,Redaction.Logs(e.Message));}});
+app.MapGet("/update-all",async Task<IResult>(CancellationToken ct)=> {
     if(installer)return Results.Conflict();
-    try{return Results.Json(await updateAll.Status());}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
+    try{return Results.Json(await allStatus.Read(ct));}
+    catch(InvalidOperationException e){return Results.Json(new{error=e.Message},statusCode:503);}
 });
 app.MapPost("/update-all",async Task<IResult>()=> {
     if(installer)return Results.Conflict();
-    try{await updateAll.Start();return Results.Accepted();}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
+    try{await updateAll.Start();allStatus.Invalidate();osStatus.Invalidate();appStatus.Invalidate();return Results.Accepted();}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
 var toolUpdates=new ToolUpdateInventory();
 app.MapGet("/tool-updates",async Task<IResult>()=>installer?Results.Conflict():Results.Json(await toolUpdates.Read()));
-app.MapGet("/updates",async Task<IResult>()=> {
+app.MapGet("/updates",async Task<IResult>(CancellationToken ct)=> {
     if(installer)return Results.Conflict();
-    try{return Results.Json(await updates.Status());}
-    catch(Exception e) when(e is InvalidOperationException or IOException or JsonException){return Results.Problem("OS update status is unavailable.");}
+    try{return Results.Json(await osStatus.Read(ct));}
+    catch(InvalidOperationException e){return Results.Json(new{error=e.Message},statusCode:503);}
+});
+app.MapGet("/updates/window",IResult ()=> {
+    if(installer)return Results.Conflict();
+    // Page rendering never waits for a deployment probe, even on cold start.
+    var current=osStatus.Current;
+    return Results.Json(new UpdateNotice(current?.Window,current!=null));
+});
+app.MapGet("/updates/progress",IResult ()=> {
+    if(installer)return Results.Conflict();
+    return Results.Json(UpdateProgress.From(osStatus.Current,appStatus.Current,allStatus.Current));
 });
 app.MapPost("/updates",async Task<IResult>(OsUpdateAction request)=> {
     if(installer)return Results.Conflict();
-    try{await updates.Start(request);return Results.Accepted();}
+    try{await updates.Start(request);osStatus.Invalidate();return Results.Accepted();}
     catch(InvalidOperationException e){return Results.Conflict(new {error=e.Message});}
 });
 app.MapGet("/system",async()=>Results.Json(await monitor.Observe()));

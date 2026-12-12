@@ -1,0 +1,32 @@
+#http-performance{font-variant-numeric:tabular-nums}
+.http-controls{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}
+.http-controls label{flex:1 1 130px;max-width:190px}
+.http-controls label:last-child{flex:2 1 230px;max-width:420px}
+.http-controls :is(select,input){display:block;width:100%;margin-top:4px;min-height:40px}
+#http-chart .section-heading{flex-wrap:wrap;gap:6px}
+#http-template{overflow-wrap:anywhere}
+#http-p99{color:var(--accent);font-size:20px}
+.http-axis{display:flex;justify-content:space-between;color:var(--muted);font-size:13px;margin:4px 0}
+#http-bars{height:144px;display:flex;align-items:flex-end;border-block:1px solid var(--rule);background:linear-gradient(var(--rule) 1px,transparent 1px) 0 0/100% 25%;cursor:crosshair}
+#http-bars span{flex:1;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center}
+#http-bars span.active{background:#99c5ff26}
+#http-bars i{background:var(--accent);width:80%;min-height:2px;border-radius:2px 2px 0 0}
+#http-bars .active i{background:var(--text)}
+#http-reading{min-height:1.5em;font-size:14px}
+.http-scroll{overflow-x:auto}
+#http-results table{width:100%;border-collapse:collapse;font-size:14px;text-align:right}
+#http-results :is(th,td){text-align:right;padding:10px 12px;border-bottom:1px solid var(--rule);white-space:nowrap}
+#http-results thead th{color:var(--muted);font-weight:500}
+#http-results th:first-child{text-align:left;min-width:170px;white-space:normal}
+#http-results tr:has([aria-pressed=true]){background:#2a3647;box-shadow:inset 3px 0 var(--accent)}
+#http-results button{display:block;padding:0;min-height:24px;width:100%;background:none;color:var(--accent);text-align:left;white-space:normal;overflow-wrap:anywhere}
+#http-results button:hover{text-decoration:underline}
+#http-results td:first-of-type{font-weight:600}
+#http-results .low{color:var(--amber);font-size:12px;margin-left:6px}
+#http-results .failures{color:var(--red)}
+#http-results p{margin-top:14px}
+@media(max-width:700px){
+    .http-controls label,.http-controls label:last-child{max-width:none}
+    #http-results :is(th,td){padding:9px 6px}
+    #http-results th:first-child{min-width:135px}
+}

@@ -12,6 +12,8 @@ builder.WebHost.ConfigureKestrel(k=> {
     k.ListenUnixSocket(admin,l=>l.Use(next=>c=> {c.Features.Set(new GatewayAdmin());return next(c);}));
     k.ListenUnixSocket(data);
 });
+if(!File.ReadAllText("/proc/cmdline").Split(' ').Contains("xur.installer=1"))
+    builder.Services.AddHostedService(_=>new HttpRequestMetrics("gateway",VictoriaMetrics.Local(),applicationLog));
 var app=builder.Build();_=ApplicationIdentity.Id;var routes=new RouteTable(state);
 using var backend=new HttpClient(new SocketsHttpHandler {AllowAutoRedirect=false,UseCookies=false}) {Timeout=Timeout.InfiniteTimeSpan};
 app.MapGet("/health",(HttpContext c)=>c.Features.Get<GatewayAdmin>()!=null ? Results.Json(new {status="ok",id=ApplicationIdentity.Id}) : Results.NotFound());

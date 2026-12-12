@@ -1,31 +1,28 @@
 (() => {
     const panel = document.getElementById('application-update');
-    if (!panel) return;
     const os = document.getElementById('os-update');
-    let disconnected = false, busy = panel.dataset.busy === 'true', osBusy = os?.dataset.busy === 'true';
-    const reload = () => {
-        if (!document.activeElement?.matches('input,textarea,select')) location.reload();
-    };
-    setInterval(async () => {
-        if(document.hidden)return;
+    const all = document.currentScript.dataset.all;
+    let disconnected = false, busy = panel?.dataset.busy === 'true', osBusy = os?.dataset.busy === 'true';
+    async function refresh() {
         try {
-            const response = await (window.xurFetch ?? window.fetch)('/api/application-updates');
+            if (document.hidden) return;
+            const response = await (window.xurFetch ?? window.fetch)('/api/page-state/updates');
             if (!response.ok) return;
             const state = await response.json();
-            if (disconnected || state.current.id !== panel.dataset.current ||
-                !state.busy && (busy || (state.operation?.id || '') !== (panel.dataset.operation || ''))) {
-                reload(); return;
+            const appChanged = state.busy != null && (!panel || state.current !== panel.dataset.current ||
+                !state.busy && (busy || (state.operation?.id || '') !== (panel.dataset.operation || '')));
+            const osChanged = state.osBusy != null && (!os ||
+                !state.osBusy && (osBusy || (state.osOperation || '') !== (os.dataset.operation || '')));
+            if (disconnected || appChanged || osChanged || (all && state.version && state.version !== all)) {
+                if (!document.activeElement?.matches('input,textarea,select')) location.reload();
+                return;
             }
-            busy = busy || state.busy;
-            const progress = panel.querySelector('[role="status"]');
+            busy ||= state.busy;
+            osBusy ||= state.osBusy;
+            const progress = panel?.querySelector('[role="status"]');
             if (progress && state.operation) progress.textContent = state.operation.stage + ' · ' + state.operation.message;
-            if (os) {
-                const response = await (window.xurFetch ?? window.fetch)('/api/updates');
-                if (!response.ok) return;
-                const state = await response.json();
-                if (!state.busy && (osBusy || (state.operation?.id || '') !== (os.dataset.operation || ''))) reload();
-                osBusy = osBusy || state.busy;
-            }
         } catch { disconnected = true; }
-    }, 3000);
+        finally { setTimeout(refresh, busy || osBusy || all || disconnected ? 3000 : 15000); }
+    }
+    setTimeout(refresh, 3000);
 })();

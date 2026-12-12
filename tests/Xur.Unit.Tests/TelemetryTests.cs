@@ -8,13 +8,15 @@ static class TelemetryTests
     // Protocol fixture for ordinary tests. The same assertions run against the pinned real server below.
     public sealed class Handler:HttpMessageHandler
     {
-        public bool Offline;public int Imports;public int Snapshots;readonly List<string> lines=[];
+        public string QueryResponse="";
+        public bool Offline;public int Queries;public int Imports;public int Snapshots;readonly List<string> lines=[];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             if(Offline)return new(HttpStatusCode.ServiceUnavailable);
             var path=request.RequestUri!.AbsolutePath;string body="";
             lock(lines)
             {
+                if(path=="/api/v1/query_range"){Queries++;body=QueryResponse;}
                 if(path=="/api/v1/export")
                 {
                     var selector=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(request.RequestUri.Query)["match[]"].ToString();
@@ -32,6 +34,7 @@ static class TelemetryTests
     }
     public static async Task Run(Action<bool,string> check,VictoriaMetrics? real=null)
     {
+        await HttpRequestMetricsTests.Run(check,real);
         var handler=new Handler();using var http=new HttpClient(handler){BaseAddress=new Uri("http://metrics")};var store=real??new(http);
         var at=DateTimeOffset.UtcNow.AddHours(-1).AddTicks(1234);
         GpuReading[] readings=[new(at,0,1200.25,24576,23375.75,35.55,200,42,0,0,210,405,"P8"),new(at.AddSeconds(15)),new(at.AddSeconds(30),PowerWatts:135.1,FanRpm:1200,PerformanceState:"P2")];

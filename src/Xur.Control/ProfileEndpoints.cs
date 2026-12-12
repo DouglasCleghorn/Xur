@@ -74,15 +74,15 @@ public static class ProfileEndpoints
         }));
         app.MapPost("/api/profiles",(Profile p)=>Safe(async()=>Results.Json(await manager.Save(p))));
         app.MapPost("/api/profiles/create",(ProfileCreateRequest request)=>Safe(async()=>Results.Json(await manager.Create(request.Copy))));
-        async Task<IResult> PreviewResult(ProfilePlan plan, HttpRequest request)
+        async Task<IResult> PreviewResult(string? id,HttpRequest request)
         {
-            if (request.GetTypedHeaders().Accept?.Any(a => a.MediaType.Value == "text/html") != true)
-                return Results.Json(plan);
-            return new RazorComponentResult<ProfileChanges>(new { Plan = plan, State = await manager.State() });
+            var html=request.GetTypedHeaders().Accept?.Any(a=>a.MediaType.Value=="text/html")==true;
+            var (plan,review)=await manager.PreviewSwitch(id,html);
+            return review==null?Results.Json(plan):new RazorComponentResult<ProfileChanges>(new { Plan=plan, State=review });
         }
-        app.MapPost("/api/profiles/unload/preview",(HttpRequest request)=>Safe(async()=>await PreviewResult(await manager.PreviewUnload(),request)));
+        app.MapPost("/api/profiles/unload/preview",(HttpRequest request)=>Safe(()=>PreviewResult(null,request)));
         app.MapPost("/api/profiles/{id}/delete",(string id,ProfileDeleteRequest request)=>Safe(async()=>{await manager.Delete(id,request.Revision);return Results.Ok();}));
-        app.MapPost("/api/profiles/{id}/preview",(string id,HttpRequest request)=>Safe(async()=>await PreviewResult(await manager.Preview(id),request)));
+        app.MapPost("/api/profiles/{id}/preview",(string id,HttpRequest request)=>Safe(()=>PreviewResult(id,request)));
         app.MapPost("/api/profiles/{id}/load",(string id,HttpContext context)=>Safe(async()=>{var plan=await manager.Preview(id);return Results.Json(await manager.Apply(new(plan.Id,plan.Digest),ProfileSwitchAudit.Request(context)));}));
         app.MapPost("/api/profiles/apply",(Approval p,HttpContext context)=>Safe(async()=>Results.Json(await manager.Apply(p,ProfileSwitchAudit.Request(context)))));
         app.MapPost("/api/profiles/cancel",(ProfileCancelRequest request)=>Safe(async()=>{if(string.IsNullOrEmpty(request.Id))throw new InvalidOperationException("Specify the current operation ID.");await manager.Cancel(request.Id);return Results.Accepted();}));

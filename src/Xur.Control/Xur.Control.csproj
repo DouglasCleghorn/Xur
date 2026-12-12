@@ -14,6 +14,8 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
     <PackageReference Include="QRCoder" Version="1.8.1" />
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
+    <!-- IdentityModel requests an older patch. Resolve the latest stable .NET 10 patch on lock refresh. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.*" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
   </ItemGroup>
   <!-- LibMan restores into ignored .build/; include its output before the

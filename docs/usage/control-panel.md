@@ -9,6 +9,19 @@ Installed Home is a compact control panel: Update All, confirmed reboot, a pendi
 
 Storage-device/RAM/VRAM meters, charts, network traffic history, workloads and system services are under `/monitoring`. It is in desktop navigation and the phone's More menu. Installation runs in the local console; web management starts after reboot into the installed system. Unknown device telemetry is never displayed as zero.
 
+Open **Monitoring → HTTP performance** at `/monitoring/http` to find slow
+requests. Choose Control for the web manager, Agent for host operations or
+Gateway for workload traffic. Filter by method or route template, then select
+a route to see its p99 history. All IDs for a route such as
+`POST /api/profiles/{id}/preview` contribute to the same row.
+
+The table estimates response times for the whole selected range. A p99 of
+200 ms means about 99% of requests finished within 200 ms on the server.
+Check the request count, especially below 100 requests where one slow response
+can dominate. Hover over the chart or focus it and use the arrow keys to see
+an interval's p99 and request count. Empty intervals have no samples.
+Streaming times include the full response. Use **Model lab** for time to first token.
+
 **Switch profile** opens a picker with an explicit workload review and Load
 profile or Unload all action. **Settings → Profile access** chooses web-only,
 server-console or all-workstation access. The web keyboard shortcut is **Ctrl + Alt + P**; a native Plasma

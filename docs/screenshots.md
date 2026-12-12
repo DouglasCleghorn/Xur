@@ -1,5 +1,11 @@
 # Screenshot and artwork register
 
+- On 2026-12-12 we reviewed `image.png` in the private T3 conversation about
+  profile switch performance. The Profiles page capture shows repeated update
+  requests in the DevTools Network panel. The capture date and installed
+  version are unknown. It shows a partial private hostname. Keep the image
+  in the private conversation.
+
 - 2026-12-12. The working tree based on `3bbe0eb` refreshed the private
   `.build/evidence/storage-dashboard/*.png` and `.build/evidence/files-grid/*.png`
   capture families. They cover the storage tabs from 320 to 1440 pixels,
