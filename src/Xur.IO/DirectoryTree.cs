@@ -87,6 +87,13 @@ public sealed partial class DirectoryTree : IDisposable
     }
     static void SingleName(string name)
     { if (Parts(name).Length != 1) throw new ArgumentException("Invalid child name."); }
+    public static void CreateDirectory(SafeFileHandle parent, string name, uint mode = 0x1ed)
+    { SingleName(name); Check(Mkdirat(parent, name, mode), "Could not create folder"); }
+    public static string ChildPath(SafeFileHandle parent, string name)
+    {
+        SingleName(name);
+        return $"/proc/self/fd/{parent.DangerousGetHandle()}/{name}";
+    }
     public static void Delete(SafeFileHandle folder, string name, bool directory = false)
     { SingleName(name); Check(Unlinkat(folder, name, directory ? 0x200 : 0), "Could not delete item"); }
     public static void Move(SafeFileHandle source, string name, SafeFileHandle destination, string target)
@@ -168,5 +175,6 @@ public sealed partial class DirectoryTree : IDisposable
     [LibraryImport("libc", EntryPoint = "readdir64", SetLastError = true)] private static partial IntPtr Readdir(IntPtr directory);
     [LibraryImport("libc", EntryPoint = "closedir")] private static partial int Closedir(IntPtr directory);
     [LibraryImport("libc", EntryPoint = "unlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Unlinkat(SafeFileHandle fd, string name, int flags);
+    [LibraryImport("libc", EntryPoint = "mkdirat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Mkdirat(SafeFileHandle fd, string name, uint mode);
     [LibraryImport("libc", EntryPoint = "renameat2", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Renameat2(SafeFileHandle source, string name, SafeFileHandle destination, string target, uint flags);
 }

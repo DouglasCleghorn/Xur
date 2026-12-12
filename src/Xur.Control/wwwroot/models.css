@@ -17,11 +17,20 @@
 .model-actions button{min-width:36px;padding:6px}
 .model-actions button:enabled:hover{color:var(--red)!important}
 .model-change{gap:5px;font-size:13px;min-height:36px}
-.model-change svg{width:15px}
+.model-change svg,.model-import svg{width:15px}
+.model-import{font-size:13px}
+.model-import-status{overflow-wrap:anywhere}
 .model-path,.model-delete-reason{grid-column:1/-1;padding-left:30px;margin:0}
 .model-path{font-size:12px;line-height:1.6;color:var(--muted)}
 .model-path:hover{color:var(--accent)}
 .model-path code{white-space:normal}
+#delete-model-dialog:has(#delete-model-review:not([hidden])){width:min(680px,calc(100% - 32px))}
+#delete-model-entries{max-height:36dvh;overflow:auto;margin:0 0 18px;padding:0;list-style:none;border-block:1px solid var(--rule)}
+#delete-model-entries li{display:flex;align-items:baseline;justify-content:space-between;gap:4px 14px;padding:8px 0;flex-wrap:wrap}
+#delete-model-entries li+li{border-top:1px solid var(--rule)}
+#delete-model-entries code{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;direction:ltr;unicode-bidi:isolate}
+#delete-model-entries small{color:var(--muted);white-space:nowrap}
+#delete-model-entries .model-destination{flex-basis:100%;color:var(--accent)}
 .model-browser #data-storage{padding:0;margin:18px 0 0;border:none;background:none;font-size:14px}
 .model-browser #data-storage summary{font-weight:500;width:fit-content}
 .model-browser #data-storage p{margin:8px 0}

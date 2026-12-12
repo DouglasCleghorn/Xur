@@ -8,12 +8,15 @@ public sealed partial class ModelLibrary
     static bool Overlaps(string a,string b)=>a==b||Within(a,b)||Within(b,a);
     string ModelsRoot=>storage?.PathFor("models","models")??Path.Combine(directory,"models");
     string SetsRoot=>storage?.PathFor("models","model-sets")??Path.Combine(directory,"model-sets");
-    string DeleteTarget(ModelFolder model)
+    const string MountRequired="Mount this drive with write access and scan storage again.";
+    (string Path,bool External) DeleteTarget(ModelFolder model)
     {
         var path=model.Path;
-        if(!Path.IsPathFullyQualified(path)||Path.GetFullPath(path)!=path)
-            throw new InvalidOperationException("Mount this storage first. Only models in Xur-managed storage can be deleted here.");
+        if(path.StartsWith("/dev/",StringComparison.Ordinal))throw new InvalidOperationException(MountRequired);
+        if(!Path.IsPathFullyQualified(path)||path=="/"||Path.GetFullPath(path)!=path||Path.GetFileName(path).Length==0)
+            throw new InvalidOperationException("Invalid model location. Scan storage again.");
         string target=path;
+        bool external=false;
         var hub=Path.Combine(ModelsRoot,"huggingface","hub");
         var moved=storage?.Bindings().FirstOrDefault(p=>p.Value.Path==path||Within(path,p.Value.Path));
         if(moved is {Key:not null} placement)
@@ -28,24 +31,37 @@ public sealed partial class ModelLibrary
         else if(!Within(path,ModelsRoot)&&!Within(path,SetsRoot))
         {
             var relative=Path.GetRelativePath(volumes,path).Split('/');
-            if(relative.Length<4||!relative[0].StartsWith("xur-cache-",StringComparison.Ordinal)||relative[1]!="_data"||!Within(path,volumes))
-                throw new InvalidOperationException("Only models in Xur-managed storage can be deleted here.");
-            // Remove the whole HF repository, including blobs and every revision.
-            // Removing a snapshot alone leaves its weight blobs in the cache.
-            var repository=Array.FindIndex(relative,2,p=>p.StartsWith("models--",StringComparison.Ordinal));
-            if(repository>=0)target=Path.Combine(volumes,Path.Combine(relative[..(repository+1)]));
+            if(relative.Length>=4&&relative[0].StartsWith("xur-cache-",StringComparison.Ordinal)&&relative[1]=="_data"&&Within(path,volumes))
+            {
+                // Removing a snapshot alone leaves its weight blobs in the cache.
+                var repository=Array.FindIndex(relative,2,p=>p.StartsWith("models--",StringComparison.Ordinal));
+                if(repository>=0)target=Path.Combine(volumes,Path.Combine(relative[..(repository+1)]));
+            }
+            else
+            {
+                external=true;
+                target=ExternalRepository(model.Format=="GGUF"?Path.GetDirectoryName(path)!:path)??path;
+            }
         }
+        return (target,external);
+    }
+    static void CheckTarget(string target)
+    {
         // Recheck every ancestor, including a moved storage root. Never follow
         // a caller-controlled directory link into unrelated host files.
         for(FileSystemInfo? entry=Directory.Exists(target)?new DirectoryInfo(target):new FileInfo(target);entry!=null;
             entry=entry is DirectoryInfo folder?folder.Parent:((FileInfo)entry).Directory)
             if(entry.LinkTarget!=null)throw new InvalidOperationException("This model location contains a symbolic link. Search storage again or manage the original location directly.");
         if(!File.Exists(target)&&!Directory.Exists(target))throw new InvalidOperationException("This model is no longer available. Search storage again.");
-        return target;
     }
     ModelFolder DeletionInfo(ModelFolder model)
     {
-        try{return model with{DeletePath=DeleteTarget(model),DeleteUnavailableReason=null};}
+        try
+        {
+            var target=DeleteTarget(model);
+            CheckTarget(target.Path);
+            return model with{DeletePath=target.Path,DeleteUnavailableReason=null,External=target.External};
+        }
         catch(Exception error) when(error is InvalidOperationException or IOException or UnauthorizedAccessException)
         {return model with{DeletePath=null,DeleteUnavailableReason=error.Message};}
     }
@@ -63,37 +79,57 @@ public sealed partial class ModelLibrary
                 Overlaps(target,Path.Combine(volumes,"xur-cache-"+w.Id,"_data"))||
                 w.Recipe.Engine=="audio.cpp"&&Overlaps(target,Path.Combine(ModelsRoot,"audio.cpp",w.Id))||
                 UnslothWorkload.Is(w.Recipe)||w.Recipe.Kind=="Model"&&Overlaps(target,Path.Combine(ModelsRoot,"huggingface"));
-            if(used)throw new InvalidOperationException("Stop or disable '"+w.Name+"' before deleting this model. Unload its profile if it is profile-managed.");
+            if(used)throw new InvalidOperationException("Stop or disable '"+w.Name+"' before moving or deleting this model. Unload its profile if it is profile-managed.");
         }
+    }
+    ModelFolder ListedModel(string path)
+    {
+        lock(gate)return snapshot.Models.SingleOrDefault(m=>m.Path==path)
+            ??throw new InvalidOperationException("This model is no longer listed. Search storage again.");
     }
     public async Task Delete(ModelDeleteRequest request,Workload[] workloads)
     {
         lock(gate)
         {
-            if(snapshot.Scanning||deleting)throw new InvalidOperationException("Wait for the current model scan or deletion to finish.");
+            RequireIdle();
             deleting=true;
         }
         try
         {
             if(!request.Confirm)throw new InvalidOperationException("Confirm permanent model deletion first.");
-            ModelFolder model;lock(gate)model=snapshot.Models.SingleOrDefault(m=>m.Path==request.Path)
-                ??throw new InvalidOperationException("This model is no longer listed. Search storage again.");
-            if(storage!=null)await storage.RequireModelPath(model.Path);
-            var target=DeleteTarget(model);
+            var model=ListedModel(request.Path);
+            var (target,external)=DeleteTarget(model);
             if(target!=request.DeletePath)throw new InvalidOperationException("The model location changed. Refresh the page and confirm its new location.");
+            if(!external&&storage!=null)await storage.RequireModelPath(model.Path);
+            CheckTarget(target);
             RequireUnused(target,workloads);
-            if(Directory.Exists(target))Directory.Delete(target,true);else File.Delete(target);
-            if(storage!=null)await storage.ForgetDeletedModel(target);
+            if(external)
+            {
+                DeleteExternal(model,target,request.ReviewDigest);
+            }
+            else
+            {
+                if(!string.IsNullOrEmpty(request.ReviewDigest))
+                    throw new InvalidOperationException("The storage location changed. Review the model again.");
+                if(Directory.Exists(target))Directory.Delete(target,true);else File.Delete(target);
+                if(storage!=null)await storage.ForgetDeletedModel(target);
+            }
             lock(gate)
             {
+                import=null;
                 // One HF repository may appear as several snapshots or files.
-                snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,Models=snapshot.Models.Where(m=>m.Path!=target&&!Within(m.Path,target)).ToArray()};
-                Directory.CreateDirectory(directory);
-                using(var file=new FileStream(Path.Combine(directory,"model-library.json.tmp"),FileMode.Create,FileAccess.Write))
-                {JsonSerializer.Serialize(file,snapshot);file.Flush(true);}
-                File.Move(Path.Combine(directory,"model-library.json.tmp"),Path.Combine(directory,"model-library.json"),true);
+                var removeChildren=!external||target!=model.Path;
+                snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,Models=snapshot.Models.Where(m=>m.Path!=target&&!(removeChildren&&Within(m.Path,target))).ToArray()};
+                SaveInventory();
             }
         }
         finally{lock(gate)deleting=false;}
+    }
+    void SaveInventory()
+    {
+        Directory.CreateDirectory(directory);
+        using(var file=new FileStream(Path.Combine(directory,"model-library.json.tmp"),FileMode.Create,FileAccess.Write))
+        {JsonSerializer.Serialize(file,snapshot);file.Flush(true);}
+        File.Move(Path.Combine(directory,"model-library.json.tmp"),Path.Combine(directory,"model-library.json"),true);
     }
 }

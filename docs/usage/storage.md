@@ -8,7 +8,7 @@ browser’s Back and Forward buttons.
 | --- | --- |
 | **Overview** | Compare drives, find low space and check folder or container volume usage under **Categories**. |
 | **Files** | [Browse and download files](files.md) on a mounted disk or in a workstation home. |
-| **Models** | [Find downloaded models](workstations-and-models.md), scan attached storage or delete a managed copy. |
+| **Models** | [Find downloaded models](workstations-and-models.md), scan attached storage, [move an external model into Xur](workstations-and-models.md#move-an-external-model-into-xur) or delete a copy. |
 | **Move files** | [Move selected models or workspace items](#move-selected-items) between drives while keeping profile paths stable. |
 | **Disks** | Inspect filesystems, mount points and drive wear. |
 | **SSD TRIM** | [Check the schedule](#ssd-trim) or run TRIM on an eligible SSD. |

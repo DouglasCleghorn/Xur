@@ -47,6 +47,22 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
     }
     Task? storageMove;
     public bool StorageMoveBusy=>storageMove is {IsCompleted:false};
+    public async Task ImportModel(ModelLibrary library,ModelImportRequest request,Action? completed=null)
+    {
+        if(!await gate.WaitAsync(0))throw new InvalidOperationException("Wait for the current workload or storage change before moving a model.");
+        try
+        {
+            if(File.Exists("/var/lib/xur/app/maintenance"))throw new InvalidOperationException("Wait for the application update before moving models.");
+            var move=library.Import(request,Definitions());
+            storageMove=Finish();
+            async Task Finish()
+            {
+                try{await move;completed?.Invoke();}
+                finally{gate.Release();}
+            }
+        }
+        catch{gate.Release();throw;}
+    }
     public async Task<string> MoveStorage(DataStorageRequest request,Action? completed=null)
     {
         if(StorageMoveBusy)throw new InvalidOperationException("A storage move is already running.");

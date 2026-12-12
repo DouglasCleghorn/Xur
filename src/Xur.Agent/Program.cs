@@ -565,9 +565,32 @@ app.MapPost("/storage-usage/refresh",async Task<IResult>()=>{
 if(!installer)modelLibrary.Load();
 app.MapGet("/models",()=>installer?Results.Conflict():Results.Json(modelLibrary.Status()));
 app.MapPost("/models/scan",()=>{if(installer)return Results.Conflict();modelLibrary.Start(true);return Results.Accepted();});
+app.MapPost("/models/import/preview",async Task<IResult>(ModelImportRequest request,CancellationToken token)=>{
+    if(installer)return Results.Conflict();
+    try{return Results.Json(await modelLibrary.ReviewImport(request.Path,token));}
+    catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
+    catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+    {return Results.Conflict(new{error="Could not inspect the source or model library. Check storage permissions and scan storage again."});}
+});
+app.MapPost("/models/import",async Task<IResult>(ModelImportRequest request)=>{
+    if(installer)return Results.Conflict();
+    try
+    {
+        await workloads.ImportModel(modelLibrary,request,()=>{StationFiles.InvalidateSizes();storageUsage.Invalidate();});
+        return Results.Accepted();
+    }
+    catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
+});
+app.MapPost("/models/delete/preview",IResult(ModelDeleteRequest request)=>{
+    if(installer)return Results.Conflict();
+    try{return Results.Json(modelLibrary.ReviewDeletion(request));}
+    catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
+    catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+    {return Results.Conflict(new{error="Could not inspect all model files. Check storage permissions and scan storage again."});}
+});
 app.MapPost("/models/delete",async Task<IResult>(ModelDeleteRequest request)=>{
     if(installer)return Results.Conflict();
-    try{await workloads.DeleteModel(modelLibrary,request);return Results.Ok();}
+    try{await workloads.DeleteModel(modelLibrary,request);StationFiles.InvalidateSizes();storageUsage.Invalidate();return Results.Ok();}
     catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
     catch(Exception error) when(error is IOException or UnauthorizedAccessException)
     {

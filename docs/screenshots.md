@@ -1,5 +1,13 @@
 # Screenshot and artwork register
 
+- 2026-12-12. The working tree based on `a3e728a` refreshed the private
+  `.build/evidence/storage-dashboard/*.png` family at five widths from 320 to
+  1440 pixels. The Models tab includes external weights, a cache and an
+  unmounted drive to check deletion and Move to Xur availability alongside
+  storage transfers.
+  All paths, models, drive information and accounts are synthetic. Keep these
+  captures local and regenerate when the affected controls change.
+
 - On 2026-12-12 we reviewed `image.png` in the private T3 conversation about
   profile switch performance. The Profiles page capture shows repeated update
   requests in the DevTools Network panel. The capture date and installed
