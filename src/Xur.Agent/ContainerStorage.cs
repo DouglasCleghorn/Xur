@@ -130,22 +130,54 @@ public sealed partial class DataStorage
         await FlushCopy(GraphParent);
     }
 
-    static void NoSubmounts(string path)
+    sealed record StoreMount(string Id,string Device,string Root,string Target);
+
+    static IEnumerable<StoreMount> StoreMounts()
     {
-        // findmnt --df omits virtual mounts, including bind mounts inside volumes.
+        // mountinfo includes bind roots, unlike findmnt --df. Normalize directory
+        // boundaries so paths with common prefixes cannot match each other.
+        static string Folder(string value)=>value.Replace(@"\040"," ").Replace(@"\011","\t")
+            .Replace(@"\012","\n").Replace(@"\134","\\").TrimEnd('/')+"/";
         foreach(var line in File.ReadLines("/proc/self/mountinfo"))
         {
-            var target=line.Split(' ',6)[4].Replace(@"\040"," ").Replace(@"\134","\\");
-            if(target.StartsWith(path+"/",StringComparison.Ordinal))
-                throw new InvalidOperationException("Unmount nested filesystems before moving container storage.");
+            var fields=line.Split(' ',6);
+            yield return new(fields[0],fields[2],Folder(fields[3]),Folder(fields[4]));
         }
+    }
+
+    static void NoSubmounts(string path)
+    {
+        var prefix=path+"/";
+        if(StoreMounts().Any(m=>m.Target!=prefix&&m.Target.StartsWith(prefix,StringComparison.Ordinal)))
+            throw new InvalidOperationException("Unmount nested filesystems before moving container storage.");
+    }
+
+    // Xur's UUID mount can coexist with a desktop automount. Translate the
+    // detached directory into every path by which a process could have opened it.
+    static string[] StoreAliases(string source)
+    {
+        var mounts=StoreMounts().ToArray();
+        var id=Identity(source).Mount.ToString();
+        var owner=mounts.SingleOrDefault(m=>m.Id==id);
+        if(owner==null||!source.StartsWith(owner.Target,StringComparison.Ordinal))
+            throw new InvalidOperationException("The container storage mount changed.");
+        var directory=owner.Root+source[owner.Target.Length..]+"/";
+        var paths=new List<string>();
+        foreach(var mount in mounts.Where(m=>m.Device==owner.Device))
+        {
+            if(mount.Root.StartsWith(directory,StringComparison.Ordinal))
+                throw new InvalidOperationException("A container folder is still mounted elsewhere. Unmount it before moving storage.");
+            if(directory.StartsWith(mount.Root,StringComparison.Ordinal))
+                paths.Add(mount.Target+directory[mount.Root.Length..]);
+        }
+        return paths.ToArray();
     }
 
     // Renaming the original system directory does not close handles held by
     // host processes. Check after detaching and again before removing it.
     static void NoOpenWriters(string source)
     {
-        var prefix=source+"/";
+        var prefixes=StoreAliases(source);
         foreach(var process in Directory.EnumerateDirectories("/proc"))
         {
             if(!int.TryParse(Path.GetFileName(process),out _))continue;
@@ -153,7 +185,7 @@ public sealed partial class DataStorage
             {
                 foreach(var fd in Directory.EnumerateFiles(process+"/fd"))
                 {
-                    if(new FileInfo(fd).LinkTarget?.StartsWith(prefix,StringComparison.Ordinal)!=true)continue;
+                    if(new FileInfo(fd).LinkTarget is not {} path||!prefixes.Any(prefix=>path.StartsWith(prefix,StringComparison.Ordinal)))continue;
                     var flags=File.ReadLines(process+"/fdinfo/"+Path.GetFileName(fd))
                         .FirstOrDefault(line=>line.StartsWith("flags:",StringComparison.Ordinal));
                     if(flags==null||(Convert.ToUInt32(flags[6..].Trim(),8)&3)!=0)
@@ -274,6 +306,7 @@ public sealed partial class DataStorage
                     throw new InvalidOperationException("The container copy did not match the original. Inspect the destination before retrying.");
                 NoSubmounts(source);
                 NoSubmounts(destination);
+                NoOpenWriters(source);
                 if(!stat.SameFile(Identity(source))||!target.Identity.SameFile(Identity(destination)))
                     throw new InvalidOperationException("Storage changed during the move.");
                 CheckLocation(next,next.Locations["containers"]);

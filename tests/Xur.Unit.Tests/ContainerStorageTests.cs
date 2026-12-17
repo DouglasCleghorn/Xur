@@ -75,7 +75,7 @@ static partial class DataStorageTests
 
     // Opt-in Linux smoke test. Run as root in a private mount namespace.
     // Only hardware discovery is simulated. Podman uses a disposable graph root.
-    public static async Task ContainerSmoke(Action<bool,string> check)
+    public static async Task ContainerSmoke(Action<bool,string> check,string filesystem)
     {
         using var f=new Fixture{Mounted=true};
         var graph=f.Root+"/containers/storage";
@@ -96,8 +96,8 @@ static partial class DataStorageTests
         }
         DataStorage Agent()=>new(f.Root+"/state",Run,f.Root+"/mounts",graph+"/volumes",_=>f.Free);
         var disk=f.Root+"/drive.img";
-        using(var image=File.Create(disk))image.SetLength(256L<<20);
-        await Command("mkfs.ext4","-q",disk);
+        using(var image=File.Create(disk))image.SetLength(512L<<20);
+        await Command(filesystem=="xfs"?"mkfs.xfs":"mkfs.ext4","-q",disk);
         await Command("mount","-o","loop,nodev,nosuid",disk,drive);
         try
         {
@@ -116,6 +116,10 @@ static partial class DataStorageTests
             var external=storage.Config().Locations["containers"].Path;
             check(!Directory.Exists(graph+".xur-original")&&File.ReadAllText(external+"/volumes/t3/_data/save")=="contents","Podman switched to the managed drive and the old system copy was removed");
             check((await storage.Status()).Groups.Single(g=>g.Id=="unsloth").CurrentDrive==Fixture.Uuid,"Unsloth data in Podman volumes reports the container drive");
+            var instance=await Command("podman",["create","--pull=never","--network=none",..T3CodeRuntime.ContainerArguments(),
+                "--volume","t3:/home/node","localhost/xur-storage-smoke","/bin/true"]);
+            check(instance.Length>0,"Podman accepts T3 runtime mounts and the relocated home volume");
+            await Command("podman","rm",instance);
             var imagePath=await Command("podman","image","mount","localhost/xur-storage-smoke");
             try
             {
@@ -134,6 +138,22 @@ static partial class DataStorageTests
             f.Present=true;
             await storage.RestoreLocalMounts();
             check((await Command("podman","volume","inspect","--format","{{.Mountpoint}}","t3"))==data,"A reconnected drive restores the original named volume path");
+            var alias=Directory.CreateDirectory(f.Root+"/other mount").FullName;
+            await Command("mount","--bind",drive,alias);
+            try
+            {
+                var aliasFile=Path.Combine(alias,Path.GetRelativePath(drive,external),"volumes/t3/_data/save");
+                using var writer=File.Open(aliasFile,FileMode.Open,FileAccess.Write,FileShare.ReadWrite);
+                await Reject(()=>storage.Move(containers with{Destination="system"}),"A writer on another mount of the same drive blocks the move",check);
+                check(storage.Config().Locations["containers"].Path==external&&File.Exists(data+"/save"),"A blocked move keeps the current store attached");
+            }
+            finally{await Command("umount",alias);}
+            await Command("mount","--bind",external+"/volumes/t3/_data",alias);
+            try
+            {
+                await Reject(()=>storage.Move(containers with{Destination="system"}),"A volume still mounted outside Podman blocks the move",check);
+            }
+            finally{await Command("umount",alias);}
             await storage.Move(containers with{Destination="system"});
             check(!Directory.Exists(external)&&File.ReadAllText(data+"/symlink")=="contents"&&
                 (await Command("stat","-c","%i",data+"/save",data+"/link")).Split('\n').Distinct().Count()==1&&

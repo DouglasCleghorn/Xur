@@ -99,6 +99,9 @@ static class T3CodeTests
                 "Existing T3 containers migrate once to current bootstrap while preserving recipe identity");
             var command=T3CodeRuntime.Command(workload.Recipe);
             var arguments=T3CodeRuntime.ContainerArguments();
+            check(arguments[Array.IndexOf(arguments,"--tmpfs")+1]=="/run/user/1000:rw,nosuid,nodev,noexec,mode=0700"&&
+                T3CodeRuntime.DockerBootstrap.Contains("os.chown(\"/run/user/1000\", 1000, 1000)"),
+                "T3 sets runtime directory ownership during startup without unsupported Podman mount options");
             check(arguments[Array.IndexOf(arguments,"--hostname")+1]==Environment.MachineName,
                 "T3 advertises the Xur host name instead of a generated container identity");
             check(command[2]==T3CodeRuntime.DockerBootstrap && command[6]==T3CodeWorkload.Launcher && command.Skip(8).SequenceEqual(workload.Recipe.Command.Skip(1)),
