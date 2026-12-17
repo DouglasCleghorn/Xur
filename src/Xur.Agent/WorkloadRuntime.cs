@@ -2,7 +2,7 @@ using System.Text.Json;
 using Xur.Domain;
 namespace Xur.Agent;
 
-public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,DisplayConsoles? consoles=null,DataStorage? dataStorage=null):IWorkloadRuntime
+public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catalog,DisplayConsoles? consoles=null,DataStorage? dataStorage=null):IWorkloadRuntime
 {
     readonly DataStorage storage=dataStorage??new DataStorage(Path.GetDirectoryName(directory)!);
     public NetworkShares NetworkShares=>storage.NetworkShares;
@@ -18,7 +18,8 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
         await using var allocation=await Stops.Resources(["t3-code"]);
         return T3Storage.Save(config);
     }
-    public Func<string> T3Mode {get;set;}=()=>"Container";
+    public T3RuntimeMode? T3Runtime {get;set;}
+    string T3Mode()=>T3Runtime?.Read().Mode??"Container";
     T3NativeRuntime? nativeT3;
     public T3NativeRuntime NativeT3=>LazyInitializer.EnsureInitialized(ref nativeT3,()=>new(Path.GetDirectoryName(directory)!,T3Storage,()=>T3Mode()));
     public async Task PrepareT3Runtime(Workload workload,string mode)
@@ -32,26 +33,29 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
             workload.Recipe.Image,"python3","-c",T3CodeRuntime.DockerBootstrap,"private","python3","-c",script],600);
         if(result.ExitCode!=0)throw new InvalidOperationException("DinD could not be prepared. "+Redaction.Logs(result.Output));
     }
-    public Func<string,bool> PersistedOwner {get;set;} = _=>false;
-    public Func<bool> PersistedEnabled {get;set;} = ()=>false;
-    public bool PersistedBusy=>PersistedEnabled()||Definitions().Any(Persisted);
+    public PersistedCompute? Compute {get;set;}
     public bool IndependentT3 {get;set;}
-    bool Persisted(Workload w)=>PersistedOwner(w.Id)||(IndependentT3&&T3CodeWorkload.Is(w.Recipe));
+    bool Persisted(Workload w)=>Compute?.Owns(w.Id)==true||(IndependentT3&&T3CodeWorkload.Is(w.Recipe));
     public Workload[] SavedWorkloads()=>Definitions();
     public async Task DeleteModel(ModelLibrary library,ModelDeleteRequest request)
     {
         // Exclusive with starts, stops and storage migration: a model cannot
         // become mounted or downloaded between the usage check and deletion.
         if(!await gate.WaitAsync(0))throw new InvalidOperationException("Wait for the current workload or storage change before deleting a model.");
-        try{await library.Delete(request,Definitions());}finally{gate.Release();}
+        try
+        {
+            if(StorageMoveBusy)throw new InvalidOperationException("A storage move is already running.");
+            await library.Delete(request,Definitions());
+        }finally{gate.Release();}
     }
-    Task? storageMove;
+    volatile Task? storageMove;
     public bool StorageMoveBusy=>storageMove is {IsCompleted:false};
     public async Task ImportModel(ModelLibrary library,ModelImportRequest request,Action? completed=null)
     {
         if(!await gate.WaitAsync(0))throw new InvalidOperationException("Wait for the current workload or storage change before moving a model.");
         try
         {
+            if(StorageMoveBusy)throw new InvalidOperationException("A storage move is already running.");
             if(File.Exists("/var/lib/xur/app/maintenance"))throw new InvalidOperationException("Wait for the application update before moving models.");
             var move=library.Import(request,Definitions());
             storageMove=Finish();
@@ -60,25 +64,6 @@ public sealed class WorkloadRuntime(string directory,RecipeCatalog catalog,Displ
                 try{await move;completed?.Invoke();}
                 finally{gate.Release();}
             }
-        }
-        catch{gate.Release();throw;}
-    }
-    public async Task<string> MoveStorage(DataStorageRequest request,Action? completed=null)
-    {
-        if(StorageMoveBusy)throw new InvalidOperationException("A storage move is already running.");
-        if(!await gate.WaitAsync(0))throw new InvalidOperationException("Wait for the current workload change before moving storage.");
-        try
-        {
-            if(PersistedBusy)throw new InvalidOperationException("Disable Persisted Compute services before moving storage.");
-            if(Definitions().Length>0)throw new InvalidOperationException("Unload all profiles before moving storage.");
-            if(File.Exists("/var/lib/xur/app/maintenance"))throw new InvalidOperationException("Wait for the application update before moving storage.");
-            var id=Guid.NewGuid();
-            storageMove=Task.Run(async()=>{
-                try{await storage.Move(request,id);completed?.Invoke();}
-                catch(Exception error){Console.Error.WriteLine("Storage move: "+Redaction.Logs(error.Message));}
-                finally{gate.Release();}
-            });
-            return id.ToString("N");
         }
         catch{gate.Release();throw;}
     }

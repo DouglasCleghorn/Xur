@@ -74,10 +74,16 @@ boot recovery passes through these checks before Podman starts it.
 The default remains legacy system storage until a move is requested. A drive
 change allocates a fresh generation under `xur/<installation>/<move>/<group>`.
 The control service binds approval to the profile revision, runtime generation,
-storage selections and request. It unloads the active profile, waits for the
+enabled service identities and revisions, storage selections and request.
+It unloads the active profile, waits for the
 matching agent job and reloads that profile after success or a reported failure.
-The agent holds the exclusive workload mutation gate throughout migration and
-rejects existing workload receipts.
+The agent rechecks the approved services under the Persisted Compute
+reconciliation lock and stops their instances. It takes the exclusive workload
+mutation gate for the copy and refuses to proceed with any remaining workload
+receipts. After releasing the gate it resumes reconciliation, including on
+failure. The service definitions, Auto-run settings and retry limits remain
+durable throughout the move. A service restart failure appears separately from
+the copy result in the agent job.
 Application updates observe the move's busy state. Copies preserve metadata and
 links; model blobs and snapshots are copied together to preserve hard links.
 Entry names, permissions, relative symlink targets, file lengths and every file's

@@ -10,11 +10,12 @@ static class PersistedComputeTests
         public DateTimeOffset Now=DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow()=>Now;
     }
-    sealed class Runtime:IWorkloadRuntime
+    internal sealed class Runtime:IWorkloadRuntime
     {
         public readonly Dictionary<string,RuntimeInstance> Instances=[];
         public int Starts,Stops;
         public bool Fail;
+        public string? FailStop;
         public Task<RuntimeObservation> Observe()=>Task.FromResult(new RuntimeObservation("g",[],Instances.Values.ToArray()));
         public Task<RuntimeInstance> Start(Workload workload)
         {
@@ -23,7 +24,11 @@ static class PersistedComputeTests
             var instance=new RuntimeInstance(workload.Id,workload.Fingerprint,"instance-"+workload.Id,123,"boot","http://localhost/","running",[]);
             Instances[workload.Id]=instance;return Task.FromResult(instance);
         }
-        public Task Stop(RuntimeStop request){Stops++;Instances.Remove(request.Id);return Task.CompletedTask;}
+        public Task Stop(RuntimeStop request)
+        {
+            if(request.Id==FailStop)throw new InvalidOperationException("Fixture stop failure");
+            Stops++;Instances.Remove(request.Id);return Task.CompletedTask;
+        }
     }
     sealed class Gateway:IWorkloadGateway
     {
@@ -81,6 +86,33 @@ static class PersistedComputeTests
             shared.Register("first",workload);shared.Register("second",workload with{Id="another-container",Recipe=workload.Recipe with{Engine="Podman"}});
             await shared.Reconcile();shared.SetEnabled("first",false);await shared.Reconcile();
             check(sharedRuntime.Instances.Keys.SequenceEqual(["another-container"]),"The common lifecycle manages independent container services");
+
+            var impact=shared.StorageServices();
+            check(impact is [{Id:"second",Failed:false}],"Storage review excludes disabled services");
+            shared.SetEnabled("first",true);await shared.Reconcile();
+            var copied=false;
+            async Task Copy(){copied=true;await Task.CompletedTask;}
+            try{await shared.WithServicesStopped(impact,Copy,()=>{});}catch(InvalidOperationException){}
+            check(!copied&&sharedRuntime.Instances.Count==2,"A newly enabled service invalidates approval before stopping anything");
+            sharedRuntime.FailStop="another-container";
+            try{await shared.WithServicesStopped(shared.StorageServices(),Copy,()=>{});}catch(InvalidOperationException){}
+            check(!copied&&sharedRuntime.Instances.Count==2,"A partial stop restores earlier services and never begins the move");
+            sharedRuntime.FailStop=null;
+            await shared.WithServicesStopped(shared.StorageServices(),()=>{
+                check(sharedRuntime.Instances.Count==0,"Both independent instances stop for a reviewed move");
+                shared.SetEnabled("second",false);
+                return Task.CompletedTask;
+            },()=>{});
+            check(sharedRuntime.Instances.Keys.SequenceEqual([workload.Id]),"A user disabling a service during a move wins over restart");
+
+            var brokenRuntime=new Runtime{Fail=true};
+            var broken=new PersistedCompute(root+"/broken",brokenRuntime,clock:clock);
+            broken.Register("t3-code",workload);
+            for(int attempt=0;attempt<5;attempt++){await broken.Reconcile();clock.Now+=TimeSpan.FromHours(1);}
+            check(broken.StorageServices() is [{Failed:true}],"Review distinguishes a failed service from services to restart");
+            await broken.WithServicesStopped(broken.StorageServices(),Copy,()=>{});
+            check(copied&&brokenRuntime.Starts==5&&broken.Services().Single() is {Enabled:true,Failures:5},
+                "Moving storage does not retry a previously failed service or change its enabled intent");
 
             Directory.CreateDirectory(root+"/catalog");Directory.CreateDirectory(root+"/receipts");
             await File.WriteAllTextAsync(root+"/catalog/t3.json",JsonSerializer.Serialize(workload.Recipe));

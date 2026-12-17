@@ -3,6 +3,10 @@
  const forms=[...panel.querySelectorAll('form')],status=panel.querySelector('#storage-move-status');
  const token=panel.querySelector('[name=__RequestVerificationToken]')?.value;
  const profileSave=document.querySelector('#profile-form .action-bar button');
+ const dialog=panel.querySelector('#move-review'),confirm=panel.querySelector('#move-confirm');
+ const interruption=window.xurStorageInterruption(confirm);
+ panel.querySelector('#move-cancel').onclick=()=>dialog.close();
+ confirm.onclick=()=>dialog.close('approve');
  const disable=value=>{panel.dataset.moving=String(value);forms.forEach(form=>form.querySelectorAll('select,button').forEach(input=>input.disabled=value));if(profileSave)profileSave.disabled=value;};
  function finish(storage,message){
   if(!profileSave){location.reload();return;}
@@ -50,11 +54,22 @@
   event.preventDefault();
   if(panel.dataset.moving==='true')return;
   disable(true);
-  status.textContent='Checking storage and profiles…';
+  const previous=status.textContent;
+  status.textContent='Checking storage, profiles and services…';
   try{
    const request={group:form.dataset.group,destination:form.elements.destination.value};
    const plan=await api('storage/moves/preview',request);
-   const move=await api('storage/moves',{request:plan.request,digest:plan.digest});
+   panel.querySelector('#review-destination').textContent='Xur will copy the library to '+form.elements.destination.selectedOptions[0].textContent+' and keep the originals.';
+   interruption.show(plan);
+   dialog.returnValue='';
+   const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+   dialog.showModal();
+   await closed;
+   const approval=dialog.returnValue==='approve'&&interruption.approval();
+   interruption.show(null);
+   if(!approval){status.textContent=previous;disable(false);return;}
+   status.textContent='Starting move…';
+   const move=await api('storage/moves',approval);
    follow(move.id);
   }catch(error){await failed(error);}
  }));

@@ -158,6 +158,12 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
         rows.Add(containers);
         return new(config.DefaultUuid??"system",DataDrives(mounts),rows.ToArray(),Busy,LastJob,network.Connections,Free(state),ShareUsage:shares);
     }
+    internal async Task RecordJob(DataStorageJob job)
+    {
+        Directory.CreateDirectory(Path.Combine(state,"storage-moves"));
+        await Save(Path.Combine(state,"storage-moves",job.Id+".json"),job);
+        await Save(JobPath,job);
+    }
     public async Task Move(DataStorageRequest request,Guid? jobId=null)
     {
         lock(sync){if(busy)throw new InvalidOperationException("A storage move is already running.");busy=true;}
@@ -167,8 +173,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
         {
             copyPath??=path;
             var job=new DataStorageJob(id,stage,message,DateTimeOffset.UtcNow,retained.ToArray(),request.Group=="items",copyPath);
-            Directory.CreateDirectory(Path.Combine(state,"storage-moves"));
-            await Save(Path.Combine(state,"storage-moves",id+".json"),job);await Save(JobPath,job);
+            await RecordJob(job);
         }
         try
         {

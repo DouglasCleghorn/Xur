@@ -17,7 +17,7 @@ public sealed partial class ProfileManager
         storageJournal=journal;
     }
 
-    static async Task<T> StoragePost<T>(HttpClient agent,string path,DataStorageRequest request)
+    static async Task<T> StoragePost<T>(HttpClient agent,string path,object request)
     {
         using var response=await agent.PostAsJsonAsync(path,request);
         if(!response.IsSuccessStatusCode)
@@ -31,15 +31,14 @@ public sealed partial class ProfileManager
     // Bind the confirmation to the observed profile revision and storage selections.
     // Free bytes can fluctuate between preview and approval. Recheck capacity instead
     // of including that volatile measurement in the confirmation digest.
-    async Task<StorageReview> CheckStorage(HttpClient agent,DataStorageRequest request,string? approval,ProfileSwitchOrigin? origin=null)
+    async Task<StorageReview> CheckStorage(HttpClient agent,DataStorageRequest request,StorageApproval? approval,ProfileSwitchOrigin? origin=null)
     {
         if(request==null||string.IsNullOrEmpty(request.Destination))throw new InvalidOperationException("Select a destination.");
         var locations=await agent.GetFromJsonAsync<DataStorageStatus>("/storage/locations")??throw new InvalidOperationException("Storage locations unavailable.");
         if(locations.Busy)throw new InvalidOperationException("A storage move is already running.");
-        var service=await agent.GetFromJsonAsync<T3CodeStatus>("/t3-code/status");
-        if(service==null||service.Enabled||service.State is "Running" or "Starting" or "Stopping")
-            throw new InvalidOperationException("Disable T3 Code before moving storage.");
-        if(locations.PersistedBusy)throw new InvalidOperationException("Disable Persisted Compute services before moving storage.");
+        var services=locations.Services??[];
+        if(locations.PersistedBusy&&services.Length==0)
+            throw new InvalidOperationException("A service is still stopping or unavailable for automatic restart. Check services and review the move again.");
         StorageEstimate? estimate=null;
         if(request.Group=="containers")
         {
@@ -74,14 +73,16 @@ public sealed partial class ProfileManager
             var observed=await runtime.Observe();
             if(active==null&&observed.Instances.Length>0)
                 throw new InvalidOperationException("Unload the remaining workloads in Profiles before moving data.");
-            var digest=Canonical.Hash(new{request,active,Epoch,observed.Generation,locations.DefaultSelection,Groups=locations.Groups.Select(g=>new{g.Id,g.Selection,g.Paths}),Job=locations.Job?.Id});
-            if(approval!=null&&approval!=digest)throw new InvalidOperationException("The profile or storage changed. Review the move again.");
+            var digest=Canonical.Hash(new{request,active,services,Epoch,observed.Generation,locations.DefaultSelection,Groups=locations.Groups.Select(g=>new{g.Id,g.Selection,g.Paths}),Job=locations.Job?.Id});
             if(approval!=null)
             {
+                if(approval.Digest!=digest)throw new InvalidOperationException("The profile, services or storage changed. Review the move again.");
+                if(!approval.StopAndRestart&&(active!=null||services.Length>0))
+                    throw new InvalidOperationException("Confirm that Xur can stop and restart the listed workloads before moving storage.");
                 var status=new StorageTransfer(Guid.NewGuid().ToString("N"),"Preparing","Preparing the storage move…",true);
                 SaveStorage(new(status,active?.Id,active?.Revision,origin!));
             }
-            return new(request,active?.Name,digest,estimate);
+            return new(request,active?.Name,digest,estimate,services,active?.Workloads.Select(w=>w.Name).ToArray()??[]);
         }
         finally{gate.Release();}
     }
@@ -90,9 +91,9 @@ public sealed partial class ProfileManager
     public async Task<StorageTransfer> StartStorage(HttpClient agent,StorageApproval approval,ProfileSwitchOrigin origin,CancellationToken stopping=default)
     {
         if(string.IsNullOrEmpty(approval?.Digest))throw new InvalidOperationException("Review the move before confirming it.");
-        await CheckStorage(agent,approval.Request,approval.Digest,origin);
+        var review=await CheckStorage(agent,approval.Request,approval,origin);
         var started=storageJournal!;
-        _=Task.Run(()=>RunStorage(agent,started,approval.Request,stopping));
+        _=Task.Run(()=>RunStorage(agent,started,new(review.Request,review.Services),stopping));
         return started.Status;
     }
 
@@ -109,7 +110,7 @@ public sealed partial class ProfileManager
             throw new InvalidOperationException(operation?.Error??"The profile change did not finish.");
     }
 
-    async Task RunStorage(HttpClient agent,StorageJournal journal,DataStorageRequest? request,CancellationToken stopping)
+    async Task RunStorage(HttpClient agent,StorageJournal journal,StorageExecution? request,CancellationToken stopping)
     {
         string? jobId=journal.Status.JobId;
         void Report(string stage,string message,bool busy=true)
@@ -139,7 +140,7 @@ public sealed partial class ProfileManager
                 Report("Preparing","Preparing storage…");
                 try
                 {
-                    var accepted=await StoragePost<JsonElement>(agent,"/storage/locations",request);
+                    var accepted=await StoragePost<JsonElement>(agent,"/storage/move",request);
                     jobId=accepted.GetProperty("id").GetString();
                     Report("Preparing","Waiting for the storage service…");
                     await Checkpoint();
@@ -167,7 +168,12 @@ public sealed partial class ProfileManager
                 }
                 if(move.Job is {} job&&job.Id==jobId)
                 {
-                    if(!move.Busy){success=job.Stage=="Complete";result=job.Message;break;}
+                    if(!move.Busy)
+                    {
+                        success=job.Stage=="Complete"&&job.RestartError==null;
+                        result=job.RestartError==null?job.Message:job.Message+" "+job.RestartError;
+                        break;
+                    }
                     Report(job.Stage,job.Message);
                 }
                 else if(!move.Busy)

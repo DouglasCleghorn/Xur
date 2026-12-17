@@ -1,6 +1,7 @@
 (()=>{
  const panel=document.querySelector('#data-storage'), find=id=>document.getElementById(id);
  const dialog=find('move-review'),picker=find('move-destination'),confirm=find('move-confirm');
+ const interruption=window.xurStorageInterruption(confirm);
  const reviewStatus=find('review-status'),notice=panel.querySelector('.transfer-notice');
  const rows=[...panel.querySelectorAll('.move-item')],forms=[...panel.querySelectorAll('.storage-default')];
  const selected=()=>rows.filter(row=>row.querySelector('input').checked);
@@ -16,7 +17,7 @@
  };
  const sum=items=>items.reduce((total,row)=>total+Number(row.dataset.bytes),0);
  const moving=()=>panel.dataset.moving==='true';
- let request,review,revision=0;
+ let request,revision=0;
  async function api(path,body){
   const response=await (window.xurFetch??window.fetch)('/api/storage/'+path,body===undefined?{}:{
    method:'POST',headers:{'Content-Type':'application/json',RequestVerificationToken:panel.querySelector('[name=__RequestVerificationToken]')?.value??''},
@@ -79,12 +80,10 @@
  }
  async function preview(){
   const current=++revision;
-  review=null;
-  confirm.disabled=true;
+  interruption.show(null);
   find('move-capacity').hidden=true;
-  find('review-profile').textContent='';
   reviewStatus.classList.remove('error');
-  reviewStatus.textContent='Checking storage and profiles…';
+  reviewStatus.textContent='Checking storage, profiles and services…';
   if(!picker.value){error('No other drive is available. Select items from one drive or connect another data drive.');return;}
   request.destination=picker.value;
   try{
@@ -102,10 +101,7 @@
     reviewStatus.textContent=size(required-bytes)+' reserved for working space.';
     if(request.group==='containers')confirm.textContent='Move '+size(bytes);
    }else reviewStatus.textContent='';
-   find('review-profile').textContent=plan.profile?
-    'Xur will unload “'+plan.profile+'” and reload it after the move. You can close this tab.':'No active profile needs to be unloaded.';
-   review=plan;
-   confirm.disabled=false;
+   interruption.show(plan);
   }catch(e){if(current===revision)error(e.message);}
  }
  function open(items,form){
@@ -158,16 +154,23 @@
   preview();
  }
  picker.addEventListener('change',preview);
- dialog.addEventListener('close',()=>{revision++;update();});
+ dialog.addEventListener('close',()=>{
+  if(dialog.open)return;
+  revision++;
+  interruption.show(null);
+  update();
+ });
  find('move-cancel').addEventListener('click',()=>dialog.close());
  dialog.addEventListener('cancel',event=>{if(moving())event.preventDefault();});
  confirm.addEventListener('click',async()=>{
-  if(!review||moving())return;
+  if(moving())return;
+  const approval=interruption.approval();
+  if(!approval)return;
   panel.dataset.moving='true';
   confirm.disabled=picker.disabled=find('move-cancel').disabled=true;
   reviewStatus.textContent='Starting move…';
   try{
-   const result=await api('moves',{request:review.request,digest:review.digest});
+   const result=await api('moves',approval);
    dialog.close();
    notice.querySelector('details')?.remove();
    notice.querySelector('[data-copy-path]')?.remove();

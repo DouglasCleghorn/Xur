@@ -115,8 +115,8 @@
             <span class="move-space" aria-hidden="true"><span id="move-use"></span></span>
             <div><span>Free after move</span><strong id="move-after"></strong></div>
         </div>
-        <p id="review-profile"></p>
         <p id="review-removal"></p>
+        <StorageInterruption />
         <p id="review-status" role="status"></p>
         <div class="actions">
             <button type="button" class="secondary" id="move-cancel" autofocus>Cancel</button>
@@ -184,7 +184,7 @@
             <summary>What happens when I change a location?</summary>
             <p>For the library and workspace, Xur copies and verifies the affected folders and keeps the originals. Items moved individually stay on their chosen drives. Use <a href="/storage?view=move">Move files</a> for individual items.</p>
             <p>Container storage stays offline during the move. Xur verifies the new store and removes the original. Keep the selected drive connected for containers to start. Separately mounted host folders stay in place.</p>
-            <p>Only the model library can use a writable <a href="/storage/network">network share</a>. Disable T3 Code and Persisted Compute services before moving storage.</p>
+            <p>Only the model library can use a writable <a href="/storage/network">network share</a>. Review the affected profile and services before confirming. Xur can stop and restart them without changing Auto-run settings.</p>
         </details>
     </section>
     <script src="/storage-mover.js" defer></script>

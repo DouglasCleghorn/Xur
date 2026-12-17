@@ -18,7 +18,8 @@
    enabled=data.enabled;
    if(!changing){toggle.checked=enabled;toggle.disabled=!data.installed||!data.workloadId;}
    retry.hidden=data.state!=='Failed';
-   find('stopped').textContent=data.state==='Failed'?'T3 Code needs attention.':enabled?'T3 Code is starting.':'T3 Code is disabled.';
+   find('stopped').textContent=data.state==='Paused for storage'?'T3 Code will restart after the storage move.':
+    data.state==='Failed'?'T3 Code needs attention.':enabled?'T3 Code is starting.':'T3 Code is disabled.';
    if(data.error){error.textContent=data.error;error.hidden=false;serviceError=true;}else if(serviceError){error.hidden=true;serviceError=false;}
    find('running').hidden=!running;find('stopped').hidden=running;pair.disabled=!running||pairing;
    // The stopped frame may beat the runtime-switch frame in a second tab.

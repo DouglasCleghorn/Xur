@@ -58,6 +58,11 @@ label.profile-name { display:block; max-width:36rem; margin-bottom:1.5rem; }
 .install-suggestion{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem;padding:.7rem max(1rem,env(safe-area-inset-right)) max(.7rem,env(safe-area-inset-bottom));background:#202a37;border-top:1px solid #456185;font-size:.9rem}.install-suggestion>span{flex:1;min-width:12rem}.install-suggestion button{padding:.4rem .7rem;min-height:36px}
 
 label.inline-option{display:flex;align-items:center;gap:.5rem}label.inline-option input[type=checkbox]{width:auto;display:inline-block;margin:0;flex:none}
+#move-interruption{margin-top:14px;padding:12px 14px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--canvas);font-size:14px;overflow-wrap:anywhere}
+#review-impact{margin-top:4px;color:var(--muted)}
+#review-failed{color:var(--amber)}
+#move-interruption label.inline-option{margin:10px 0 0;align-items:flex-start;color:var(--text);font-size:14px;cursor:pointer}
+#move-interruption input[type=checkbox]{width:16px;height:16px;margin:3px 0 0;accent-color:var(--accent)}
 
 .station-identity-choice{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px;min-width:0}.station-identity-choice small{grid-column:1/-1;color:var(--muted)}.station-identity-choice input{width:100%}
 
