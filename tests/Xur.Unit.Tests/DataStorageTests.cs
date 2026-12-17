@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Xur.Agent;
 using Xur.Domain;
-static class DataStorageTests
+static partial class DataStorageTests
 {
     public static async Task Run(Action<bool,string> check)
     {
@@ -23,7 +23,7 @@ static class DataStorageTests
                 "A restart after a whole-library commit reports the new locations and retained originals");
             f.Present=false;
             await Reject(()=>storage.Require("unsloth"),"A missing selected drive fails closed",check);
-            check((await storage.Status()).Groups.All(g=>g.Available==null&&g.Error!=null),"A missing data drive never reports system disk space as available");
+            check((await storage.Status()).Groups.All(g=>g.Id=="containers"?g.Selection=="system":g.Available==null&&g.Error!=null),"A missing data drive never reports system disk space as available and the default leaves containers on the system disk");
             f.Present=true;f.WrongIdentity=true;
             await Reject(()=>storage.Require("models"),"A different filesystem at the selected mount is rejected",check);
             f.WrongIdentity=false;f.ReadOnly=true;
@@ -92,6 +92,7 @@ static class DataStorageTests
             await Reject(()=>f.Storage.Move(new("default","../../wrong")),"Storage requests cannot supply arbitrary paths",check);
         }
         await Items(check);
+        await ContainerStorage(check);
         await WorkspaceRecovery(check);
         await StorageTransferTests.Run(check);
         await NetworkStorage(check);

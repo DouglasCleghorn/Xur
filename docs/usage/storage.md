@@ -13,7 +13,7 @@ browser’s Back and Forward buttons.
 | **Disks** | Inspect filesystems, mount points and drive wear. |
 | **SSD TRIM** | [Check the schedule](#ssd-trim) or run TRIM on an eligible SSD. |
 | **Shares** | Connect to a network share or share a local folder over SMB. |
-| **Defaults** | Choose the default drive and override it for models or Unsloth. |
+| **Defaults** | Choose the default drive, override it for models or Unsloth, or [move container storage](#move-container-storage) separately. |
 
 ## Storage usage
 
@@ -86,6 +86,40 @@ second copy. If the result is uncertain, check **Move files** and **Profiles**
 before retrying. Interrupted cleanup can leave original files
 behind. Check the selected locations before removing any leftovers.
 
+## Move container storage
+
+Use **Storage manager → Defaults → Container storage**. The **Move container
+storage** links on **Containers** and under **Overview → Categories → Persistent
+volumes** open the same setting. It is independent of the default data drive.
+
+The move includes the server's rootful Podman images, writable layers and named
+volumes. That includes T3 Code's home, engine caches and any Unsloth data still
+in those volumes. Host folders mounted into containers, the model library and
+separately placed workspaces stay where they are. The review measures the whole
+store, including caches counted under **Models** in Categories.
+
+1. Disable T3 Code and other Persisted Compute services. Finish image builds
+   and stop any containers running outside the active profile. Leave the server
+   on and avoid running Podman commands during the move.
+2. Select a mounted, writable local ext4 or XFS drive larger than 20 GiB.
+   The drive root and Xur folders must be protected against writes by other
+   users. You can also move back to the system disk. SMB shares cannot host
+   the Podman store.
+3. Select **Review change**. Check the destination, free space and active
+   profile. Xur reserves the larger of 10 GiB or 10% of the measured size for
+   working space. Confirm the move to take containers offline.
+4. Xur unloads the active profile, copies and verifies contents and metadata,
+   and checks that Podman can open the new store. It **removes the original
+   store** after those checks and reloads the profile. You can close the tab.
+   Re-enable the services you disabled when the move is complete.
+
+Xur uses `rsync` and keeps Podman's standard overlay store at
+`/var/lib/containers/storage` through a bind mount. Keep the drive connected
+at startup. If the drive is missing, Podman stays unavailable so an empty
+store cannot replace your data. Reconnect the drive and select **Refresh
+usage**. After an interruption, check the selected drive and the last move
+report before inspecting leftover copies.
+
 ## Drive and folder details
 
 On **Disks**, filter by **Mounted** or **Unmounted** and search for a disk,
@@ -114,6 +148,8 @@ Authenticated clients can read `GET /api/storage/usage` and request a scan with
 `POST /api/storage/usage/refresh`. To review an item move, send `group` set to
 `items`, the inventory IDs in `items`, the destination UUID or `system` in
 `destination`, and `removeSource` set to true to `POST /api/storage/moves/preview`.
+For the whole Podman store, use `group` set to `containers`, omit `items` and
+provide the same destination and removal fields.
 After approval, submit the returned `request` and `digest` to
 `POST /api/storage/moves`. Follow `GET /api/storage/moves` for profile and move
 progress and `GET /api/storage/locations` for the last recorded agent job.

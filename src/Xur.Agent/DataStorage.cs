@@ -35,7 +35,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
         // Present it once, as "system", and deduplicate other mounts by UUID.
         var system=mounts.Where(m=>m.Path=="/"||state==m.Path||state.StartsWith(m.Path+"/",StringComparison.Ordinal))
             .OrderByDescending(m=>m.Path.Length).FirstOrDefault()?.Uuid;
-        return mounts.Where(m=>Candidate(m)&&m.Uuid!=system).DistinctBy(m=>m.Uuid).ToArray();
+        return mounts.Where(m=>Candidate(m)&&m.Uuid!=system&&m.Path!=GraphRoot).DistinctBy(m=>m.Uuid).ToArray();
     }
     async Task Checked(string exe,string[] args,int timeout,string failure)
     {var result=await run(exe,args,timeout);if(result.ExitCode!=0)throw new InvalidOperationException(failure+" "+Redaction.Logs(result.Output));}
@@ -76,6 +76,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
         try
         {
             var config=Config();
+            await RestoreContainerMount();
             var selected=config.Locations.Values.Concat(config.Items.Values).Select(l=>l.Uuid).OfType<string>().Distinct().ToArray();
             if(selected.Length==0)return;
             var disks=await run("lsblk",["--json","--list","--output","UUID"],15);
@@ -125,6 +126,8 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
             var job=File.Exists(JobPath)?JsonSerializer.Deserialize<DataStorageJob>(File.ReadAllText(JobPath)):null;
             if(Busy||job is not {Stage:"Copying" or "Verifying" or "Cleaning"})return job;
             var config=Config();
+            if(job.CopyPath is {} copy&&config.Locations.GetValueOrDefault("containers")?.Path==copy)
+                return job with{Stage="Interrupted",Message="The verified container store was selected. Inspect the old location for remaining files."};
             if(!job.ItemMove&&config.Locations.Values.Any(l=>Path.GetFileName(Path.GetDirectoryName(l.Path))==job.Id))
                 return job with{Stage="Interrupted",Message="The new storage locations were verified and saved. The original folders were retained."};
             var committed=job.CopyPath is {} path&&config.Items.Values.Any(item=>item.Path.StartsWith(path+"/",StringComparison.Ordinal));
@@ -137,6 +140,7 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
     {
         var config=Config();var mounts=await StorageMounts.Read(execute,cancellation);var network=await NetworkShares.Status();var rows=new List<DataStorageGroup>();
         var shares=StorageShare.Build(network,mounts);
+        var containers=ContainerStatus(config,mounts);
         foreach(var group in groups)
         {
             var paths=Parts(group).Select(p=>PathFor(group,p,config)).ToArray();string? error=null;long? free=null;
@@ -147,8 +151,11 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
             else if(config.Locations.ContainsKey(group)&&paths.Any(p=>!Directory.Exists(p)))error="Selected storage folders are missing. Inspect the retained migration copy.";
             else if(remote?.ConnectionId is {} id)free=shares.FirstOrDefault(s=>s.Id==id)?.Space?.Available;
             else if(mount is {UsageAvailable:true})free=mount.Available;
-            rows.Add(new(group,group=="models"?"Xur model library":"Unsloth workspace and Studio",config.Overrides.GetValueOrDefault(group,"inherit"),paths,free,error));
+            var inVolume=group=="unsloth"&&!config.Locations.ContainsKey(group)&&config.Locations.ContainsKey("containers");
+            rows.Add(new(group,group=="models"?"Xur model library":"Unsloth workspace and Studio",config.Overrides.GetValueOrDefault(group,"inherit"),paths,
+                inVolume?containers.Available:free,inVolume?containers.Error:error,inVolume?containers.Selection:null));
         }
+        rows.Add(containers);
         return new(config.DefaultUuid??"system",DataDrives(mounts),rows.ToArray(),Busy,LastJob,network.Connections,Free(state),ShareUsage:shares);
     }
     public async Task Move(DataStorageRequest request,Guid? jobId=null)
@@ -165,6 +172,11 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
         }
         try
         {
+            if(request.Group=="containers")
+            {
+                await MoveContainers(request,id,retained,Report);
+                return;
+            }
             if(request.Group=="items")
             {
                 await MoveItems(request,id,retained,Report);
@@ -184,7 +196,8 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
             {
                 var selection=next.Overrides.GetValueOrDefault(group,next.DefaultUuid??"system");var connection=selection.StartsWith("smb-")?selection:null;var uuid=selection=="system"||connection!=null?null:selection;
                 var currentUuid=old.Locations.GetValueOrDefault(group)?.Uuid;
-                if(uuid==currentUuid&&connection==old.Locations.GetValueOrDefault(group)?.ConnectionId)continue;
+                var inVolume=group=="unsloth"&&!old.Locations.ContainsKey(group)&&old.Locations.GetValueOrDefault("containers")?.Uuid!=null;
+                if(!inVolume&&uuid==currentUuid&&connection==old.Locations.GetValueOrDefault(group)?.ConnectionId)continue;
                 await Require(group);
                 if(group=="unsloth"&&!old.Locations.ContainsKey(group))
                 {

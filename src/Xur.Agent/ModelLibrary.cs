@@ -145,6 +145,9 @@ public sealed partial class ModelLibrary(string directory="/var/lib/xur",DataSto
             if(++count>250000||DateTimeOffset.UtcNow>deadline){warnings.Add("Scan limit reached; some folders were not searched.");return;}
             if(!seen.Add(path))continue;
             if(path is "/proc" or "/sys" or "/dev" or "/run" or "/usr" or "/boot" || path.StartsWith("/var/lib/containers/storage/overlay"))continue;
+            // A managed Podman store can also be visible through a drive's
+            // ordinary mount. Its layers and private volumes aren't external models.
+            if(Path.GetFileName(path)=="containers"&&File.Exists(path+"/storage.lock"))continue;
             try
             {
                 var directoryInfo=new DirectoryInfo(path);if(directoryInfo.LinkTarget!=null)continue;

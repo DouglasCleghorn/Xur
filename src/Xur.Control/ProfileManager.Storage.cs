@@ -41,7 +41,16 @@ public sealed partial class ProfileManager
             throw new InvalidOperationException("Disable T3 Code before moving storage.");
         if(locations.PersistedBusy)throw new InvalidOperationException("Disable Persisted Compute services before moving storage.");
         StorageEstimate? estimate=null;
-        if(request.Group=="items")estimate=await StoragePost<StorageEstimate>(agent,"/storage/estimate",request);
+        if(request.Group=="containers")
+        {
+            var current=locations.Groups.SingleOrDefault(g=>g.Id=="containers");
+            if(current==null||current.Error!=null)throw new InvalidOperationException(current?.Error??"Container storage is unavailable.");
+            if(request.Items!=null||!request.RemoveSource||current.Selection==request.Destination||
+                request.Destination!="system"&&!locations.Drives.Any(d=>d.Uuid==request.Destination))
+                throw new InvalidOperationException("Choose another local drive and confirm removal of the verified original container store.");
+            estimate=await StoragePost<StorageEstimate>(agent,"/storage/estimate",request);
+        }
+        else if(request.Group=="items")estimate=await StoragePost<StorageEstimate>(agent,"/storage/estimate",request);
         else
         {
             var group=locations.Groups.FirstOrDefault(g=>g.Id==request.Group);

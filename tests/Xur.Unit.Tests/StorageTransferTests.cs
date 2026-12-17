@@ -33,6 +33,14 @@ static class StorageTransferTests
             handler.PersistedBusy=true;
             await Reject(()=>manager.ReviewStorage(client,request),"Another Persisted Compute service blocks review before profile unload");
             handler.PersistedBusy=false;
+            var containers=new DataStorageRequest("containers","a111-b222",RemoveSource:true);
+            await Reject(()=>manager.ReviewStorage(client,containers with{RemoveSource=false}),"Container review requires confirmation of original removal");
+            await Reject(()=>manager.ReviewStorage(client,containers with{Destination="inherit"}),"Container storage cannot inherit a default");
+            await Reject(()=>manager.ReviewStorage(client,containers with{Destination="smb-"+new string('a',32)}),"Container storage cannot use a network share");
+            var reviewed=await manager.ReviewStorage(client,containers);
+            check(reviewed.Profile==profile.Name&&reviewed.Estimate?.Bytes==123,"Container review includes the active profile and a capacity estimate");
+            handler.ContainerPath="/different/store";
+            await Reject(()=>manager.StartStorage(client,new(containers,reviewed.Digest),origin),"A changed container path invalidates confirmation before profile unload");
             var preview=await manager.ReviewStorage(client,request);
             check(preview.Profile==profile.Name&&preview.Estimate?.Bytes==123,"Review identifies the loaded profile and selection size");
             await Reject(()=>manager.StartStorage(client,new(request with{Destination="system"},preview.Digest),origin),"Changing the approved destination requires a fresh review");
@@ -102,6 +110,7 @@ static class StorageTransferTests
 
     sealed class Agent:HttpMessageHandler
     {
+        public string ContainerPath="/var/lib/containers/storage";
         public bool Enabled,FailCopy,PersistedBusy;
         public int Posts;
         public TaskCompletionSource Disconnected=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -111,7 +120,9 @@ static class StorageTransferTests
             static HttpResponseMessage Reply<T>(T value)=>new(){Content=JsonContent.Create(value)};
             switch(request.RequestUri!.AbsolutePath)
             {
-                case "/storage/locations" when request.Method==HttpMethod.Get:return Reply(new DataStorageStatus("system",[],[],false,null,PersistedBusy:PersistedBusy));
+                case "/storage/locations" when request.Method==HttpMethod.Get:return Reply(new DataStorageStatus("system",
+                    [new("data","/data","/dev/data","ext4",100L<<30,20L<<30,80L<<30,false,false,false,"a111-b222")],
+                    [new("containers","Container storage","system",[ContainerPath],80L<<30,null)],false,null,PersistedBusy:PersistedBusy));
                 case "/t3-code/status":return Reply(new T3CodeStatus(null,"Stopped",Enabled:Enabled));
                 case "/storage/estimate":return Reply(new StorageEstimate(123,80L<<30,10L<<30));
                 case "/storage/locations":

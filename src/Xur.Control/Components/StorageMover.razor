@@ -127,17 +127,20 @@
         <h2 id="storage-defaults">Storage defaults</h2>
         <p class="secondary-text">Choose a drive for new data. The library and workspace follow the default unless you choose a separate destination.</p>
         <div class="default-grid default-columns" aria-hidden="true"><span>Data</span><span>Current location</span><span>Destination</span></div>
-        @foreach(var id in new[]{"default","models","unsloth"})
+        @foreach(var id in new[]{"default","models","unsloth","containers"})
         {
             var group=Locations.Groups.FirstOrDefault(g=>g.Id==id);
+            var containers=id=="containers";
+            if(containers&&group==null)continue;
+            var unavailable=containers&&(group?.Error!=null||!canMove);
             var selected=group?.Selection??Locations.DefaultSelection;
-            var current=selected=="inherit"?Locations.DefaultSelection:selected;
+            var current=group?.CurrentDrive??(selected=="inherit"?Locations.DefaultSelection:selected);
             var available=group==null?Free(current):group.Available;
             var currentName=Locations.NetworkShares?.FirstOrDefault(s=>s.Connection.Id==current)?.Connection.Name??DriveName(current);
             <form method="post" class="default-grid storage-default" data-group="@id" data-current="@currentName">
                 <AntiforgeryToken />
                 <div class="default-data">
-                    <StorageIcon Name="@(id switch {"default"=>"drive","models"=>"model",_=>"folder"})" />
+                    <StorageIcon Name="@(id switch {"default"=>"drive","models"=>"model","containers"=>"containers",_=>"folder"})" />
                     <div>
                         <label for="@("storage-"+id)">@(group?.Name??(id=="default"?"Default data drive":id=="models"?"Model library":"Unsloth workspace"))</label>
                         @if(group!=null)
@@ -151,10 +154,11 @@
                 </div>
                 <div class="default-current">
                     <span class="item-source" style="@DriveStyle(current)">@currentName</span>
+                    @if(group?.CurrentDrive!=null){<small>In container storage</small>}
                     @if(available!=null) { <small>@Size(available.Value) free</small> }
                 </div>
-                <select id="@("storage-"+id)" name="destination" disabled="@busy">
-                    @if(id!="default"){<option value="inherit" selected="@(selected=="inherit")">Use default · @DriveName(Locations.DefaultSelection)</option>}
+                <select id="@("storage-"+id)" name="destination" disabled="@(busy||unavailable)" aria-describedby="@(containers?"container-move-help":null)">
+                    @if(id is "models" or "unsloth"){<option value="inherit" selected="@(selected=="inherit")">@(group?.CurrentDrive!=null&&selected=="inherit"?"Follow default changes":"Use default · "+DriveName(Locations.DefaultSelection))</option>}
                     <option value="system" selected="@(selected=="system")">@DriveName("system") @(Locations.SystemAvailable is {} free?"· "+Size(free)+" free":"")</option>
                     @foreach(var drive in Locations.Drives)
                     {<option value="@drive.Uuid" selected="@(selected==drive.Uuid)">@DriveName(drive.Uuid!) · @Size(drive.Available) free</option>}
@@ -166,14 +170,21 @@
                     @if(selected is not ("system" or "inherit") && !Locations.Drives.Any(d=>d.Uuid==selected) && !(Locations.NetworkShares??[]).Any(c=>c.Connection.Id==selected))
                     {<option value="@selected" selected>Unavailable drive · @selected</option>}
                 </select>
-                <button class="secondary" type="submit" disabled="@busy">Review change</button>
+                <button class="secondary" type="submit" disabled="@(busy||unavailable)">Review change</button>
+                @if(containers)
+                {
+                    <p class="secondary-text" id="container-move-help">Moves all Podman images, writable layers and named volumes, including T3 Code’s home. This location is independent of the default drive.
+                        @if(!canMove){<span>Mount a writable ext4 or XFS data drive larger than 20 GiB to move container storage.</span>}
+                    </p>
+                }
                 @if(group?.Error!=null){<p class="error" role="alert">@group.Error</p>}
             </form>
         }
         <details class="storage-help">
             <summary>What happens when I change a location?</summary>
-            <p>Xur copies and verifies the affected folders and keeps the originals. Items moved individually stay on their chosen drives. Use <a href="/storage?view=move">Move files</a> for individual items.</p>
-            <p>Only the model library can use a writable <a href="/storage/network">network share</a>. Disable T3 Code before changing storage if it is running.</p>
+            <p>For the library and workspace, Xur copies and verifies the affected folders and keeps the originals. Items moved individually stay on their chosen drives. Use <a href="/storage?view=move">Move files</a> for individual items.</p>
+            <p>Container storage stays offline during the move. Xur verifies the new store and removes the original. Keep the selected drive connected for containers to start. Separately mounted host folders stay in place.</p>
+            <p>Only the model library can use a writable <a href="/storage/network">network share</a>. Disable T3 Code and Persisted Compute services before moving storage.</p>
         </details>
     </section>
     <script src="/storage-mover.js" defer></script>

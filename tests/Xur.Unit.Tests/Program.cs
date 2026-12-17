@@ -41,6 +41,7 @@ if(args is ["--station-controllers"]){StationControllerTests.Run(Check);await St
 if(args is ["--profile-gpus"]){await RecipeGpuSelectionTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="ProfileGpus",passed=results}));return;}
 if(args is ["--network-shares"]){await NetworkSharesTests.Run(Check);await NetworkShareMcpTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="NetworkShares",passed=results}));return;}
 if(args is ["--data-storage"]){await DataStorageTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="DataStorage",passed=results}));return;}
+if(args is ["--container-storage-smoke"]){await DataStorageTests.ContainerSmoke(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="ContainerStorage",passed=results}));return;}
 if(args is ["--model-deletion"]){await ModelDeletionTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="ModelDeletion",passed=results}));return;}
 if(args is ["--model-avatars"]){await ModelAvatarTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="ModelAvatars",passed=results}));return;}
 if(args is ["--unsloth"]){await UnslothTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Unsloth",passed=results}));return;}

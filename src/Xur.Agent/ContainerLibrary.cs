@@ -10,6 +10,7 @@ public sealed class ContainerLibrary
     Task? worker;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     public bool Busy { get { lock(gate)return worker is {IsCompleted:false}; } }
+    public Func<bool> StorageBusy {get;init;}=()=>false;
     public ContainerLibrary(string state)
     {
         directory=Path.Combine(state,"container-jobs");selected=Path.Combine(state,"catalog-selected");Directory.CreateDirectory(directory);
@@ -25,6 +26,7 @@ public sealed class ContainerLibrary
     {
         lock(gate)
         {
+            if(StorageBusy())throw new InvalidOperationException("Wait for the storage move to finish before preparing a container.");
             if(Busy)throw new InvalidOperationException("A container is already being prepared.");
             bool build=!string.IsNullOrWhiteSpace(request.Dockerfile);
             if(build==!string.IsNullOrWhiteSpace(request.Image))throw new InvalidOperationException("Choose a container image or a Dockerfile.");

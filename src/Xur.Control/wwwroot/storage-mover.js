@@ -56,7 +56,7 @@
    const field=form.elements.destination;
    const unchanged=field.selectedOptions[0]?.defaultSelected;
    form.classList.toggle('changed',!unchanged);
-   form.querySelector('button').disabled=moving()||unchanged;
+   form.querySelector('button').disabled=moving()||field.disabled||unchanged;
   }
   panel.dataset.editing=String(dialog.open||scope!=='all'||selected().length>0||!!search?.value||!!filter?.value||
     forms.some(form=>!form.elements.destination.selectedOptions[0]?.defaultSelected));
@@ -100,6 +100,7 @@
     space.parentElement.title=size(bytes)+' of '+size(available)+' available space needed for this move';
     find('move-capacity').hidden=false;
     reviewStatus.textContent=size(required-bytes)+' reserved for working space.';
+    if(request.group==='containers')confirm.textContent='Move '+size(bytes);
    }else reviewStatus.textContent='';
    find('review-profile').textContent=plan.profile?
     'Xur will unload “'+plan.profile+'” and reload it after the move. You can close this tab.':'No active profile needs to be unloaded.';
@@ -110,8 +111,9 @@
  function open(items,form){
   if(moving())return;
   const group=form?.dataset.group??'items';
-  request=form?{group}:{group,items:items.map(row=>row.querySelector('input').value),removeSource:true};
-  const title=form?'Change storage location':items.length===1?'Move 1 item':'Move '+items.length+' items';
+  const containers=group==='containers';
+  request=containers?{group,removeSource:true}:form?{group}:{group,items:items.map(row=>row.querySelector('input').value),removeSource:true};
+  const title=containers?'Move container storage':form?'Change storage location':items.length===1?'Move 1 item':'Move '+items.length+' items';
   find('review-heading').textContent=title;
   const list=find('review-items');
   list.replaceChildren();
@@ -146,10 +148,11 @@
    if(picker.options.length)picker.selectedIndex=0;
   }
   picker.disabled=!!form||!picker.options.length;
-  find('review-removal').textContent=form?
+  find('review-removal').textContent=containers?
+   'All containers will be offline while Xur copies images, layers and volumes, including T3 Code’s home. Xur verifies the copy and opens it with Podman before removing the original. Keep the destination drive connected for containers to start.':form?
    'Xur verifies the copy and keeps the originals. Individually moved items stay on their current drives.' :
    'Xur verifies every file before switching locations. It then removes the originals from the source drive.';
-  confirm.textContent=form?'Change location':'Move '+size(sum(items));
+  confirm.textContent=containers?'Move container storage':form?'Change location':'Move '+size(sum(items));
   dialog.showModal();
   update();
   preview();

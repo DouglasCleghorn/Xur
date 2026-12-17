@@ -357,7 +357,8 @@ app.MapPost("/unsloth/password",async Task<IResult>()=>{
     if(installer)return Results.Conflict();
     try{return Results.Json(await workloads.UnslothPassword());}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
-var containers=new ContainerLibrary(stateDir);
+var containers=new ContainerLibrary(stateDir){StorageBusy=()=>dataStorage.Busy};
+dataStorage.ContainerJobsBusy=()=>containers.Busy;
 var t3Service=new T3PersistedService(persisted,recipeCatalog,workloads,containers);
 var t3Runtime=new T3RuntimeMode(stateDir,async mode=>{
     var service=persisted.Services().Single(s=>s.Id==T3PersistedService.Id);

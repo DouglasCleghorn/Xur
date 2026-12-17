@@ -7,7 +7,8 @@ namespace Xur.Agent;
 public sealed partial class DataStorage
 {
     sealed record ItemPlan(Bundle[] Bundles,StorageEstimate Estimate,string? Uuid);
-    public async Task<StorageEstimate> Estimate(DataStorageRequest request)=>(await PlanItems(request,Config())).Estimate;
+    public async Task<StorageEstimate> Estimate(DataStorageRequest request)=>request.Group=="containers"
+        ?await EstimateContainers(request,Config()):(await PlanItems(request,Config())).Estimate;
 
     async Task<ItemPlan> PlanItems(DataStorageRequest request,DataStorageConfig config)
     {
