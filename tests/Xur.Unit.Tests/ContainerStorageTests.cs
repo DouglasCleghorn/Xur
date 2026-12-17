@@ -4,6 +4,9 @@ using Xur.Domain;
 static partial class DataStorageTests
 {
     static readonly DataStorageRequest containers=new("containers",Fixture.Uuid,RemoveSource:true);
+    const UnixFileMode SharedDriveMode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute|
+        UnixFileMode.GroupRead|UnixFileMode.GroupWrite|UnixFileMode.GroupExecute|
+        UnixFileMode.OtherRead|UnixFileMode.OtherWrite|UnixFileMode.OtherExecute;
 
     static async Task ContainerStorage(Action<bool,string> check)
     {
@@ -14,10 +17,11 @@ static partial class DataStorageTests
         Directory.CreateDirectory(data);
         File.WriteAllText(graph+"/storage.lock","lock");
         File.WriteAllText(data+"/save","contents");
-        var running=false;var corrupt=false;var copy=false;
+        var running=false;var corrupt=false;var copy=false;var measurements=0;
         var serviceRuntime=new PersistedComputeTests.Runtime();
         async Task<ProcessResult> Run(string exe,string[] args,int seconds)
         {
+            if(exe=="du")measurements++;
             if(exe=="podman")return new(0,args[0]=="info"?graph+" overlay "+graph+"/volumes":running||serviceRuntime.Instances.Count>0?"busy":"");
             if(exe=="rsync")
             {
@@ -47,6 +51,42 @@ static partial class DataStorageTests
         f.Free=100L<<30;
         var estimate=await storage.Estimate(containers);
         check(estimate.Bytes>0&&estimate.Available==f.Free&&estimate.Required>estimate.Bytes,"Container preview measures allocated space and reserves headroom");
+        var xur=Path.Combine(drive.FullName,"xur");
+        check(!Path.Exists(xur),"Reviewing a fresh drive does not create storage folders");
+        async Task RejectUnsafeFolder(DataStorage agent,DirectoryInfo folder)
+        {
+            var before=measurements;
+            var mode=folder.UnixFileMode;
+            folder.UnixFileMode=mode|UnixFileMode.OtherWrite;
+            string? error=null;
+            try{await agent.Estimate(containers);}
+            catch(InvalidOperationException e){error=e.Message;}
+            finally{folder.UnixFileMode=mode;}
+            check(error!=null&&error.Contains(folder.FullName)&&error.Contains("writable by everyone")&&measurements==before,
+                "Container review identifies the writable folder before measuring the store: "+folder.Name);
+        }
+        var originalMode=drive.UnixFileMode;
+        drive.UnixFileMode=SharedDriveMode;
+        var protection=(await storage.Estimate(containers)).Protection!;
+        drive.Refresh();
+        check(protection is {CurrentMode:"0777",ProtectedMode:"1777"}&&protection.Path==drive.FullName&&
+            drive.UnixFileMode==SharedDriveMode&&!Path.Exists(xur),"Review proposes the sticky bit on a shared drive without changing permissions");
+        await Reject(()=>storage.ProtectContainerDrive(new("system",protection!.Digest)),"Drive protection cannot target the system drive",check);
+        await Reject(()=>storage.ProtectContainerDrive(new(Fixture.Uuid,protection!.Digest)),"A stale mount listing cannot change a folder on the system drive",check);
+        drive.UnixFileMode|=UnixFileMode.StickyBit;
+        check((await storage.Estimate(containers)).Protection==null,"A protected shared drive needs no new permission change");
+        var shared=Directory.CreateDirectory(xur);
+        await RejectUnsafeFolder(storage,shared);
+        var desktop=new DataStorage(f.Root+"/state",Run,f.Root+"/other-mounts",graph+"/volumes",_=>f.Free);
+        await RejectUnsafeFolder(desktop,shared);
+        check((await desktop.Estimate(containers)).Bytes==estimate.Bytes&&!Directory.Exists(f.Root+"/other-mounts"),
+            "A desktop mount alias can be reviewed without mounting the drive again");
+        check(!shared.EnumerateFileSystemInfos().Any(),"Review leaves the shared Xur directory untouched");
+        shared.Delete();
+        Directory.CreateSymbolicLink(xur,f.Root+"/state");
+        await Reject(()=>storage.Estimate(containers),"Container review rejects linked Xur directories",check);
+        Directory.Delete(xur);
+        drive.UnixFileMode=originalMode;
         storage.ContainerJobsBusy=()=>true;
         await Reject(()=>storage.Move(containers),"Image preparation excludes container moves",check);
         storage.ContainerJobsBusy=()=>false;
@@ -124,6 +164,28 @@ static partial class DataStorageTests
             await Command("setfattr","-n","user.test","-v","preserved",data+"/save");
             await Command("mkfifo",data+"/fifo");
             var storage=Agent();
+            File.SetUnixFileMode(drive,SharedDriveMode);
+            var xur=Directory.CreateDirectory(drive+"/xur",UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var previous=xur.UnixFileMode;
+            var protection=(await storage.Estimate(containers)).Protection!;
+            await Reject(()=>storage.Move(containers),"Direct moves cannot silently change shared drive permissions",check);
+            await Command("chown","65534",xur.FullName);
+            await Reject(()=>storage.ProtectContainerDrive(new(Fixture.Uuid,protection.Digest)),"A changed Xur folder owner blocks drive protection before chmod",check);
+            check(File.GetUnixFileMode(drive)==SharedDriveMode,"Unsafe child folders leave the drive root untouched");
+            await Command("chown","0",xur.FullName);
+            File.SetUnixFileMode(drive,SharedDriveMode&~UnixFileMode.OtherRead);
+            await Reject(()=>storage.ProtectContainerDrive(new(Fixture.Uuid,protection.Digest)),"A permission change invalidates drive protection approval",check);
+            File.SetUnixFileMode(drive,SharedDriveMode);
+            protection=(await storage.Estimate(containers)).Protection!;
+            await storage.ProtectContainerDrive(new(Fixture.Uuid,protection.Digest));
+            xur.Refresh();
+            check(File.GetUnixFileMode(drive)==(SharedDriveMode|UnixFileMode.StickyBit)&&xur.UnixFileMode==previous&&
+                (await storage.Estimate(containers)).Protection==null,"Only the sticky bit changes on a shared drive, preserving private Xur folders");
+            Task<ProcessResult> OtherUser(params string[] args)=>Run("env",["--chdir="+drive,"setpriv","--reuid=65534","--regid=65534","--clear-groups","--no-new-privs",..args],10);
+            check((await OtherUser("mkdir","user-data")).ExitCode==0&&(await OtherUser("rmdir","user-data")).ExitCode==0&&
+                (await OtherUser("mv","xur","replaced")).ExitCode!=0&&Directory.Exists(xur.FullName),
+                "Another user can manage their own files but cannot replace Xur's folder");
+            await Reject(()=>storage.ProtectContainerDrive(new(Fixture.Uuid,protection.Digest)),"Replaying drive protection approval is rejected",check);
             await storage.Move(containers);
             var external=storage.Config().Locations["containers"].Path;
             check(!Directory.Exists(graph+".xur-original")&&File.ReadAllText(external+"/volumes/t3/_data/save")=="contents","Podman switched to the managed drive and the old system copy was removed");

@@ -101,22 +101,38 @@
     </section>
     <dialog id="move-review" aria-labelledby="review-heading">
         <h2 id="review-heading">Review move</h2>
-        <div id="review-items"></div>
-        <label for="move-destination">Destination drive</label>
-        <select id="move-destination">
-            <option value="system" data-free="@Locations.SystemAvailable" style="@DriveStyle("system")">@DriveName("system")</option>
-            @foreach(var drive in Locations.Drives)
-            {
-                <option value="@drive.Uuid" data-free="@drive.Available" style="@DriveStyle(drive.Uuid!)">@DriveName(drive.Uuid!)</option>
-            }
-        </select>
-        <div id="move-capacity" hidden>
-            <div><span>Free now</span><strong id="move-free"></strong></div>
-            <span class="move-space" aria-hidden="true"><span id="move-use"></span></span>
-            <div><span>Free after move</span><strong id="move-after"></strong></div>
+        <div id="move-plan">
+            <div id="review-items"></div>
+            <label for="move-destination">Destination drive</label>
+            <select id="move-destination">
+                <option value="system" data-free="@Locations.SystemAvailable" style="@DriveStyle("system")">@DriveName("system")</option>
+                @foreach(var drive in Locations.Drives)
+                {
+                    <option value="@drive.Uuid" data-free="@drive.Available" style="@DriveStyle(drive.Uuid!)">@DriveName(drive.Uuid!)</option>
+                }
+            </select>
+            <div id="move-capacity" hidden>
+                <div><span>Free now</span><strong id="move-free"></strong></div>
+                <span class="move-space" aria-hidden="true"><span id="move-use"></span></span>
+                <div><span>Free after move</span><strong id="move-after"></strong></div>
+            </div>
+            <p id="review-removal"></p>
+            <div id="move-protection" hidden>
+                <strong>Protect the Xur folder</strong>
+                <div id="review-protection">
+                    Users can still create files on this shared drive.
+                    Only an item’s owner or root can rename or delete it at the top level.
+                    Protection stays on even if the move fails.
+                    <div><code id="protection-path"></code></div>
+                    <div id="protection-mode"></div>
+                </div>
+                <label class="inline-option">
+                    <input type="checkbox" id="move-protect" aria-describedby="review-protection" autocomplete="off" />
+                    <span>Protect this drive before moving</span>
+                </label>
+            </div>
+            <StorageInterruption />
         </div>
-        <p id="review-removal"></p>
-        <StorageInterruption />
         <p id="review-status" role="status"></p>
         <div class="actions">
             <button type="button" class="secondary" id="move-cancel" autofocus>Cancel</button>

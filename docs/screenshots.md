@@ -1,5 +1,11 @@
 # Screenshot and artwork register
 
+- 2026-12-17. The working tree based on `d7e5143` refreshed the private
+  `.build/evidence/storage-dashboard/*.png` family, including
+  `shared-drive-*.png` at five widths from 320 to 1440 pixels. These check
+  drive protection and workload approval in the move review. The paths,
+  identifiers, workloads and accounts are synthetic. Keep these captures local.
+
 - 2026-12-17. The working tree at `e342b7f` refreshed the private
   `.build/evidence/storage-dashboard/*.png` family at five widths from 320
   to 1440 pixels. The move review shows the restart checkbox, active profile

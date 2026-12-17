@@ -115,12 +115,12 @@ store, including caches counted under **Models** in Categories.
 1. Finish image builds and stop any containers running outside Xur. Leave the server
    on and avoid running Podman commands during the move.
 2. Select a mounted, writable local ext4 or XFS drive larger than 20 GiB.
-   The drive root and Xur folders must be protected against writes by other
-   users. You can also move back to the system disk. SMB shares cannot host
-   the Podman store.
-3. Select **Review change**. Check the destination and free space, then
-   [review downtime](#review-downtime). Xur reserves the larger of 10 GiB or
-   10% of the measured size for working space. Confirm the move.
+   You can also move back to the system disk. SMB shares cannot host the
+   Podman store.
+3. Select **Review change**. Check the destination, [shared drive
+   protection](#shared-drive-protection) if offered, and [downtime](#review-downtime).
+   Xur reserves the larger of 10 GiB or 10% of the measured size for working
+   space. Confirm the move.
 4. Xur unloads the active profile, copies and verifies contents and metadata,
    and checks that Podman can open the new store. It **removes the original
    store** after those checks and restores the services and profile. You can
@@ -132,6 +132,26 @@ at startup. If the drive is missing, Podman stays unavailable so an empty
 store cannot replace your data. Reconnect the drive and select **Refresh
 usage**. After an interruption, check the selected drive and the last move
 report before inspecting leftover copies.
+
+### Shared drive protection
+
+Xur checks the drive root and existing Xur folders during review and again
+at confirmation. Even a private `xur` folder could be renamed by other users
+if they can write to the drive root.
+
+On a shared drive owned by root, Xur can offer **Protect this drive before
+moving**. Check the path and permission change shown in the review. When you
+confirm, Xur adds the Linux sticky bit to the drive root, for example changing
+`0777` to `1777`. Users keep their access to create files. Only root and each
+item's owner can rename or delete that item at the top level. This applies to
+all top-level entries on the drive. Choose another drive if users need to
+remove each other's entries.
+
+Xur verifies this change before stopping workloads. Protection stays on even
+if the move fails or you later move the store elsewhere. Review alone makes
+no changes. Xur never changes ownership or permissions inside the drive to
+repair an unsafe folder. If review identifies an unsafe owner, nested mount,
+link or writable Xur folder, inspect that path or choose another drive.
 
 ## Drive and folder details
 
@@ -166,7 +186,11 @@ provide the same destination and removal fields.
 Review the returned `profile`, `workloads` and `services`. Submit the returned
 `request` and `digest` to `POST /api/storage/moves`. If a profile or service
 is listed, include `"stopAndRestart": true` alongside those fields only after
-approval. A change to the profile or service selection requires a fresh review.
+approval. If `estimate.protection` is present, review its `path`, `currentMode`
+and `protectedMode`. Include `"protectDrive": true` only with separate approval
+for that change. Drive protection and workload interruption require independent
+consent. A change to the shared drive, permissions, profile or service selection
+requires a fresh review.
 Follow `GET /api/storage/moves` for profile, service and move
 progress and `GET /api/storage/locations` for the last recorded agent job.
 Cookie mutations require CSRF protection. Bearer keys require a scope that
