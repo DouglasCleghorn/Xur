@@ -123,8 +123,10 @@ public sealed class StorageUsage(VictoriaMetrics? metrics=null,Func<Task<(Storag
             categories.Add(await Measure("System logs",["/var/log"]));
             var other=Directory.Exists("/var/lib/xur")?Directory.GetFileSystemEntries("/var/lib/xur").Where(p=>Path.GetFileName(p) is not ("models" or "model-sets" or "app")).ToArray():[];
             categories.Add(await Measure("Xur settings & state",other,[..localModels,..models,..workspace]));
-            var volumes=await ContainerLibrary.Volumes();
-            lock(gate)snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,Scanning=false,Categories=categories.ToArray(),Volumes=volumes,Inventory=inventory};
+            ContainerVolume[]? volumes=null;string? error=null;
+            try{volumes=await ContainerLibrary.Volumes();}
+            catch(IOException){error="Container volumes are unavailable. Check container storage in Defaults and refresh usage.";}
+            lock(gate)snapshot=snapshot with{CapturedAt=DateTimeOffset.UtcNow,Scanning=false,Categories=categories.ToArray(),Volumes=volumes,Inventory=inventory,Error=error};
         }
         catch {lock(gate)snapshot=snapshot with {CapturedAt=DateTimeOffset.UtcNow,Scanning=false,Error="Storage usage could not be read. Refresh to retry."};}
     }

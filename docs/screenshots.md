@@ -1,5 +1,11 @@
 # Screenshot and artwork register
 
+- 2026-12-17. The working tree based on `0fa1748` refreshed the private
+  `.build/evidence/storage-dashboard/*.png` captures at 320 through 1440 pixels
+  to check the container storage setting in Defaults and its link in Categories.
+  The fixtures use synthetic storage, accounts and paths. Keep these captures
+  local and refresh them when the controls change.
+
 - 2026-12-12. The working tree based on `a3e728a` refreshed the private
   `.build/evidence/storage-dashboard/*.png` family at five widths from 320 to
   1440 pixels. The Models tab includes external weights, a cache and an

@@ -1,0 +1,172 @@
+using Xur.Agent;
+using Xur.Domain;
+
+static partial class DataStorageTests
+{
+    static readonly DataStorageRequest containers=new("containers",Fixture.Uuid,RemoveSource:true);
+
+    static async Task ContainerStorage(Action<bool,string> check)
+    {
+        using var f=new Fixture{Mounted=true};
+        var graph=f.Root+"/containers/storage";
+        var data=graph+"/volumes/t3/_data";
+        var drive=Directory.CreateDirectory(f.Root+"/mounts/"+Fixture.Uuid);
+        Directory.CreateDirectory(data);
+        File.WriteAllText(graph+"/storage.lock","lock");
+        File.WriteAllText(data+"/save","contents");
+        var running=false;var corrupt=false;var copy=false;
+        async Task<ProcessResult> Run(string exe,string[] args,int seconds)
+        {
+            if(exe=="podman")return new(0,args[0]=="info"?graph+" overlay "+graph+"/volumes":running?"busy":"");
+            if(exe=="rsync")
+            {
+                if(args[0]=="--version")return new(0,"");
+                check(args.Contains("-aHAXSx")&&args.Contains("--numeric-ids"),"Container migration preserves links, ACLs, device nodes and extended attributes");
+                if(args.Contains("--dry-run"))
+                {
+                    check(args.Contains("--checksum")&&args.Contains("--delete")&&args.Contains("--itemize-changes"),"Verification checks file contents and detects extra entries");
+                    return new(0,corrupt?">fc........ volumes/t3/_data/save":"");
+                }
+                copy=true;
+                check(Directory.Exists(graph+"/storage.lock")&&File.Exists(graph+"/volumes"),"The Podman path rejects new writes while the old store is detached");
+                return await Processes.Run("cp",["-a",args[^2]+".",args[^1]]);
+            }
+            if(exe=="mount"&&args[0]=="--bind")return new(1,"Injected mount failure");
+            if(exe=="rm")throw new Exception("The source must survive a failed move");
+            return await f.Run(exe,args,seconds);
+        }
+        var storage=new DataStorage(f.Root+"/state",Run,f.Root+"/mounts",graph+"/volumes",_=>f.Free);
+        foreach(var invalid in new[]{"inherit","system","smb-"+new string('a',32),"../../data","bad0-1111"})
+            await Reject(()=>storage.Estimate(containers with{Destination=invalid}),"Container moves reject invalid or unavailable targets: "+invalid,check);
+        await Reject(()=>storage.Move(containers with{RemoveSource=false}),"Container moves require explicit removal consent",check);
+        f.ReadOnly=true;
+        await Reject(()=>storage.Move(containers),"Container moves reject read-only targets",check);
+        f.ReadOnly=false;f.Free=100;
+        await Reject(()=>storage.Move(containers),"Container moves reserve destination working space",check);
+        f.Free=100L<<30;
+        var estimate=await storage.Estimate(containers);
+        check(estimate.Bytes>0&&estimate.Available==f.Free&&estimate.Required>estimate.Bytes,"Container preview measures allocated space and reserves headroom");
+        storage.ContainerJobsBusy=()=>true;
+        await Reject(()=>storage.Move(containers),"Image preparation excludes container moves",check);
+        storage.ContainerJobsBusy=()=>false;
+        drive.UnixFileMode|=UnixFileMode.OtherWrite;
+        await Reject(()=>storage.Move(containers),"World-writable paths cannot take over root-owned Podman storage",check);
+        drive.UnixFileMode&=~UnixFileMode.OtherWrite;
+        running=true;
+        await Reject(()=>storage.Move(containers),"Unmanaged running containers block relocation",check);
+        check(!copy&&File.Exists(data+"/save"),"Preflight failures leave the live store in place");
+        running=false;
+        using(var writer=File.Open(data+"/save",FileMode.Open,FileAccess.Write,FileShare.ReadWrite))
+            await Reject(()=>storage.Move(containers),"An open writer survives a directory rename and prevents migration",check);
+        check(!copy&&File.Exists(data+"/save"),"A busy store is restored before copying starts");
+        corrupt=true;
+        await Reject(()=>storage.Move(containers),"A container checksum mismatch stops the switch",check);
+        check(copy&&!storage.Selected("containers")&&File.ReadAllText(data+"/save")=="contents","Verification failure restores the untouched system store");
+        corrupt=false;
+        await Reject(()=>storage.Move(containers),"An unsuccessful bind mount rolls back the committed selection",check);
+        check(!storage.Selected("containers")&&File.ReadAllText(data+"/save")=="contents"&&storage.LastJob?.Stage=="Failed","A failed switch restores the old store and records failure");
+        // Simulate a process exit after the atomic exchange but before commit.
+        Directory.Move(graph,graph+".temp");
+        Directory.Move(graph+".xur-original",graph);
+        Directory.Move(graph+".temp",graph+".xur-original");
+        await storage.RestoreLocalMounts();
+        check(File.ReadAllText(data+"/save")=="contents","Restart recovers the original Podman directory before a selection is committed");
+    }
+
+    // Opt-in Linux smoke test. Run as root in a private mount namespace.
+    // Only hardware discovery is simulated. Podman uses a disposable graph root.
+    public static async Task ContainerSmoke(Action<bool,string> check,string filesystem)
+    {
+        using var f=new Fixture{Mounted=true};
+        var graph=f.Root+"/containers/storage";
+        var drive=f.Root+"/mounts/"+Fixture.Uuid;
+        Directory.CreateDirectory(drive);
+        Directory.CreateDirectory(graph);
+        async Task<ProcessResult> Run(string exe,string[] args,int seconds)
+        {
+            if(exe=="podman")return await Processes.Run("podman",["--root",graph,"--runroot",f.Root+"/run","--storage-driver","overlay",..args],seconds);
+            if(exe is "findmnt" or "lsblk"||exe=="mount"&&args.Contains("--uuid"))return await f.Run(exe,args,seconds);
+            return await Processes.Run(exe,args,seconds);
+        }
+        async Task<string> Command(string exe,params string[] args)
+        {
+            var result=await Run(exe,args,60);
+            if(result.ExitCode!=0)throw new Exception(exe+" failed: "+result.Output);
+            return result.StandardOutput.Trim();
+        }
+        DataStorage Agent()=>new(f.Root+"/state",Run,f.Root+"/mounts",graph+"/volumes",_=>f.Free);
+        var disk=f.Root+"/drive.img";
+        using(var image=File.Create(disk))image.SetLength(512L<<20);
+        await Command(filesystem=="xfs"?"mkfs.xfs":"mkfs.ext4","-q",disk);
+        await Command("mount","-o","loop,nodev,nosuid",disk,drive);
+        try
+        {
+            File.WriteAllText(f.Root+"/witness","inside the image");
+            await Command("tar","-C",f.Root,"-cf",f.Root+"/layer.tar","witness");
+            await Command("podman","import",f.Root+"/layer.tar","localhost/xur-storage-smoke");
+            await Command("podman","volume","create","t3");
+            var data=graph+"/volumes/t3/_data";
+            File.WriteAllText(data+"/save","contents");
+            await Command("ln",data+"/save",data+"/link");
+            File.CreateSymbolicLink(data+"/symlink","save");
+            await Command("setfattr","-n","user.test","-v","preserved",data+"/save");
+            await Command("mkfifo",data+"/fifo");
+            var storage=Agent();
+            await storage.Move(containers);
+            var external=storage.Config().Locations["containers"].Path;
+            check(!Directory.Exists(graph+".xur-original")&&File.ReadAllText(external+"/volumes/t3/_data/save")=="contents","Podman switched to the managed drive and the old system copy was removed");
+            check((await storage.Status()).Groups.Single(g=>g.Id=="unsloth").CurrentDrive==Fixture.Uuid,"Unsloth data in Podman volumes reports the container drive");
+            var instance=await Command("podman",["create","--pull=never","--network=none",..T3CodeRuntime.ContainerArguments(),
+                "--volume","t3:/home/node","localhost/xur-storage-smoke","/bin/true"]);
+            check(instance.Length>0,"Podman accepts T3 runtime mounts and the relocated home volume");
+            await Command("podman","rm",instance);
+            var imagePath=await Command("podman","image","mount","localhost/xur-storage-smoke");
+            try
+            {
+                check(File.ReadAllText(imagePath+"/witness")=="inside the image","Podman can mount the relocated overlay image and read its contents");
+                await Reject(()=>storage.Move(containers with{Destination="system"}),"A mounted image prevents a second move",check);
+            }
+            finally{await Command("podman","image","unmount","localhost/xur-storage-smoke");}
+            await Command("umount",graph);
+            await Command("umount",drive);
+            f.Present=false;
+            storage=Agent();
+            await storage.RestoreLocalMounts();
+            var status=(await storage.Status()).Groups.Single(g=>g.Id=="containers");
+            check(status.Selection==Fixture.Uuid&&status.Available==null&&status.Error!=null&&(await Run("podman",["ps"],60)).ExitCode!=0,"A missing drive blocks Podman without creating a replacement store");
+            await Command("mount","-o","loop,nodev,nosuid",disk,drive);
+            f.Present=true;
+            await storage.RestoreLocalMounts();
+            check((await Command("podman","volume","inspect","--format","{{.Mountpoint}}","t3"))==data,"A reconnected drive restores the original named volume path");
+            var alias=Directory.CreateDirectory(f.Root+"/other mount").FullName;
+            await Command("mount","--bind",drive,alias);
+            try
+            {
+                var aliasFile=Path.Combine(alias,Path.GetRelativePath(drive,external),"volumes/t3/_data/save");
+                using var writer=File.Open(aliasFile,FileMode.Open,FileAccess.Write,FileShare.ReadWrite);
+                await Reject(()=>storage.Move(containers with{Destination="system"}),"A writer on another mount of the same drive blocks the move",check);
+                check(storage.Config().Locations["containers"].Path==external&&File.Exists(data+"/save"),"A blocked move keeps the current store attached");
+            }
+            finally{await Command("umount",alias);}
+            await Command("mount","--bind",external+"/volumes/t3/_data",alias);
+            try
+            {
+                await Reject(()=>storage.Move(containers with{Destination="system"}),"A volume still mounted outside Podman blocks the move",check);
+            }
+            finally{await Command("umount",alias);}
+            await storage.Move(containers with{Destination="system"});
+            check(!Directory.Exists(external)&&File.ReadAllText(data+"/symlink")=="contents"&&
+                (await Command("stat","-c","%i",data+"/save",data+"/link")).Split('\n').Distinct().Count()==1&&
+                (await Command("getfattr","--only-values","-n","user.test",data+"/save"))=="preserved"&&
+                (await Command("stat","-c","%F",data+"/fifo"))=="fifo","Moving back preserves links, special files and extended attributes");
+            await Command("umount",graph);
+            await Agent().RestoreLocalMounts();
+            check(await Command("podman","volume","inspect","--format","{{.Mountpoint}}","t3")==data,"A managed system store reattaches after restart");
+        }
+        finally
+        {
+            await Run("umount",[graph],30);
+            await Command("umount",drive);
+        }
+    }
+}

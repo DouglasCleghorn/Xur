@@ -72,5 +72,6 @@ public static class T3CodeRuntime
             command = ["setpriv", "--reuid=1000", "--regid=1000", "--keep-groups", "--inh-caps=" + caps, "--ambient-caps=" + caps, *command]
         os.execvp(command[0], command)
         """;
-    public static string[] ContainerArguments()=>["--tmpfs","/run/user/1000:rw,nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000","--privileged","--userns=host","--user","0:0","--env","XUR_T3_DOCKER=1","--env","XDG_RUNTIME_DIR=/run/user/1000","--env","DOCKER_HOST=unix:///run/user/1000/docker.sock","--hostname",Environment.MachineName,"--label",Label+"="+Policy,"--env","PATH="+ToolPath];
+    // Podman rejects uid/gid on --tmpfs. DockerBootstrap sets ownership before dropping privileges.
+    public static string[] ContainerArguments()=>["--tmpfs","/run/user/1000:rw,nosuid,nodev,noexec,mode=0700","--privileged","--userns=host","--user","0:0","--env","XUR_T3_DOCKER=1","--env","XDG_RUNTIME_DIR=/run/user/1000","--env","DOCKER_HOST=unix:///run/user/1000/docker.sock","--hostname",Environment.MachineName,"--label",Label+"="+Policy,"--env","PATH="+ToolPath];
 }

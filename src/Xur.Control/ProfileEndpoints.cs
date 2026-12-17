@@ -25,7 +25,7 @@ public static class ProfileEndpoints
         app.MapGet("/api/container-volumes",()=>Safe(()=>Relay("/container-volumes")));
         app.MapGet("/api/storage/locations",()=>Safe(()=>Relay("/storage/locations")));
         app.MapPost("/api/storage/locations",(DataStorageRequest request)=>Safe(()=>{
-            if(request.Group=="items"||manager.Transfer is {Busy:true})throw new InvalidOperationException("Review the move in Storage manager first.");
+            if(request.Group is "items" or "containers"||manager.Transfer is {Busy:true})throw new InvalidOperationException("Review the move in Storage manager first.");
             return Relay("/storage/locations",JsonContent.Create(request));
         }));
         app.MapPost("/api/storage/moves/preview",(DataStorageRequest request)=>Safe(async()=>Results.Json(await manager.ReviewStorage(appliance.Agent,request))));

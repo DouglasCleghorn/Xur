@@ -99,6 +99,8 @@ public sealed partial class DirectoryTree : IDisposable
     { SingleName(name); Check(Unlinkat(folder, name, directory ? 0x200 : 0), "Could not delete item"); }
     public static void Move(SafeFileHandle source, string name, SafeFileHandle destination, string target)
     { SingleName(name); SingleName(target); Check(Renameat2(source, name, destination, target, 1), "Could not move item without overwriting"); }
+    public static void Exchange(SafeFileHandle parent, string first, string second)
+    { SingleName(first); SingleName(second); Check(Renameat2(parent, first, parent, second, 2), "Could not exchange storage directories"); }
     public static void Verify(Metadata expected, SafeFileHandle actual)
     {
         if (!expected.SameFile(Inspect(actual))) throw new IOException("Item changed during operation.");

@@ -67,7 +67,8 @@ static class ControlPanelRender
                 :new DataStorageGroup("models","Xur model library","inherit",["/var/lib/xur/models","/var/lib/xur/model-sets"],24L<<30,null);
             return Results.Json(new DataStorageStatus("system",[new("data","/data","/dev/mapper/data","xfs",1L<<40,200L<<30,824L<<30,true,true,false,"a111-b222"),
                 new("projects","/projects","/dev/nvme2n1p1","ext4",1L<<40,890L<<30,128L<<30,true,true,false,"a222-c333")],
-                [models,new("unsloth","Unsloth workspace and Studio","inherit",["/var/lib/containers/storage/volumes/example/_data"],24L<<30,null)],
+                [models,new("unsloth","Unsloth workspace and Studio","inherit",["/var/lib/containers/storage/volumes/example/_data"],24L<<30,null),
+                 new("containers","Container storage","system",["/var/lib/containers/storage"],24L<<30,null)],
                 false,null,shares.Connections,modelsOnShare?100L<<30:24L<<30,ShareUsage:StorageShare.Build(shares,mounts)));
         });
         agent.MapGet("/models",()=>new ModelScanStatus(DateTimeOffset.UtcNow,false,[

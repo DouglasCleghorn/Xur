@@ -98,6 +98,7 @@ public sealed partial class DataStorage
         foreach(var prefix in new[]{"models/","model-sets/",HubPrefix,WorkspacePrefix})
         {
             var group=config.Locations.GetValueOrDefault(GroupFor(prefix));
+            if(prefix==WorkspacePrefix)group??=config.Locations.GetValueOrDefault("containers");
             if(group?.ConnectionId!=null||!Online(group?.Uuid))continue;
             var root=BasePath(prefix,config);
             if(!Directory.Exists(root))continue;

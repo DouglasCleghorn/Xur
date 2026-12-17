@@ -113,17 +113,26 @@ keys directly. Local weights retain shared SELinux labeling even when the
 default library is on SMB. The placement map takes precedence over whole-group
 choices and does not change profile revisions or recipes.
 
-Only the model blob/snapshot library and the two Unsloth data directories move.
-Xur credentials, profiles, logs, application files and container images stay on
-the system disk. Other engines' private cache volumes are not migrated by this
-setting. Container paths `/workspace`, `/opt/unsloth-studio`, `/models` and
+The library and workspace settings move only the model blob/snapshot library
+and the two Unsloth data directories. Xur credentials, profiles, logs and
+application files stay on the system disk. The separate [container storage
+setting](../usage/storage.md#move-container-storage) moves images and private
+cache volumes, including Unsloth volumes still in Podman. Container paths
+`/workspace`, `/opt/unsloth-studio`, `/models` and
 `/model-sets` remain stable. Preserve the selected Studio data and Xur's private
 recovery backup together, including its managed login credentials.
 
 Run `dotnet run --project tests/Xur.Unit.Tests -- --data-storage` for real-file
 copy/hash/link checks and injected mount identity, missing drive, read-only,
 capacity, concurrent move, interruption and partial-copy failures. No disk is
-mounted or formatted by the tests.
+mounted or formatted by that suite.
+
+For the optional Podman round trip, run the unit test executable with
+`--container-storage-smoke ext4` or `--container-storage-smoke xfs` as root
+in a private mount namespace on a disposable test host. The test formats and
+mounts its own sparse image, uses a temporary graph root and imports a local
+test image. It needs Podman, rsync, attr, loop device support and the matching
+filesystem tools.
 
 ## Shared model cache
 

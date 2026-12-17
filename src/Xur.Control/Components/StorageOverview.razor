@@ -146,13 +146,15 @@
                 <p>Models includes Xur downloads and persistent engine caches. Containers &amp; engines excludes those caches. Model folders elsewhere count toward their containing category.</p>
             </details>
         </section>
-        <section aria-labelledby="persistent-volumes"><h2 id="persistent-volumes">Persistent volumes</h2>
+        <section aria-labelledby="persistent-volumes">
+            <div class="section-heading"><h2 id="persistent-volumes">Persistent volumes</h2><a href="/storage?view=defaults#storage-containers">Move container storage</a></div>
             @foreach(var volume in Usage.Volumes??[])
             {
                 <article class="storage-usage-row"><div><strong>@volume.Name</strong><details><summary>Location</summary><a href="@StorageFiles.Url(volume.Path)"><code class="mount-path">@volume.Path</code></a></details></div>
                     <span>@VolumeUsers(volume.Id)</span><span>@(volume.Bytes is {} bytes?Size(bytes):"Measuring…")</span></article>
             }
-            @if(Usage.Volumes is not {Length:>0}) { <p>No persistent container volumes.</p> }
+            @if(Usage.Volumes==null&&Usage.Error!=null){<p>Volume inventory unavailable.</p>}
+            else if(Usage.Volumes is not {Length:>0}) { <p>No persistent container volumes.</p> }
         </section>
     </div>
 </section>
