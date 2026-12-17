@@ -73,7 +73,7 @@ jobs:
           XUR_RENDER_OUTPUT=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/models-ui.cjs
           XUR_RENDER_OUTPUT=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/model-storage-controls.cjs
           XUR_RENDER_OUTPUT=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/storage-dashboard.cjs
-          node tests/Xur.Integration.Tests/storage-move-refresh.cjs
+          XUR_RENDER_OUTPUT=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/storage-move-refresh.cjs
           XUR_RENDER_OUTPUT=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/network-shares-ui.cjs
           XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/station-identity-ui.cjs
           XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures XUR_BROWSER_TOUCH=1 node tests/Xur.Integration.Tests/station-identity-ui.cjs
