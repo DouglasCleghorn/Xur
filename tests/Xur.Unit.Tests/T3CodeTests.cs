@@ -102,6 +102,11 @@ static class T3CodeTests
             check(arguments[Array.IndexOf(arguments,"--tmpfs")+1]=="/run/user/1000:rw,nosuid,nodev,noexec,mode=0700"&&
                 T3CodeRuntime.DockerBootstrap.Contains("os.chown(\"/run/user/1000\", 1000, 1000)"),
                 "T3 sets runtime directory ownership during startup without unsupported Podman mount options");
+            check(T3CodeWorkload.Dockerfile.Contains(" iproute2 ")&&T3CodeRuntime.DockerBootstrap.Contains("\"ip\"")&&T3CodeRuntime.DockerBootstrap.Contains("\"iproute2\""),
+                "New and saved T3 images supply the ip command for rootless Docker networking");
+            check(T3CodeRuntime.StartupFailure("Updating tools…\nT3 service startup failed: Unsupported protocol token=private\n")=="T3 service startup failed: Unsupported protocol token=[REDACTED]"&&
+                !T3CodeRuntime.StartupFailure("unrelated private output").Contains("private"),
+                "T3 startup reports the redacted launcher error without copying unrelated output");
             check(arguments[Array.IndexOf(arguments,"--hostname")+1]==Environment.MachineName,
                 "T3 advertises the Xur host name instead of a generated container identity");
             check(command[2]==T3CodeRuntime.DockerBootstrap && command[6]==T3CodeWorkload.Launcher && command.Skip(8).SequenceEqual(workload.Recipe.Command.Skip(1)),

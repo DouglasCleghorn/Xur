@@ -412,7 +412,10 @@ app.MapPost("/persisted-compute/{id}",(string id,PersistedServiceSelection reque
 });
 app.MapPost("/t3-code/enabled",(T3CodeEnabled request)=>{
     if(installer)return Results.Conflict();
-    try{return Results.Json(t3Service.Enable(request.Enabled));}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
+    try{
+        if(request.Enabled)t3Runtime.AcknowledgeFailure();
+        return Results.Json(t3Service.Enable(request.Enabled));
+    }catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
 using var t3Setup=new T3Setup(workloads);
 app.MapPost("/t3-code/setup",async Task<IResult>(T3SetupRequest request)=>{

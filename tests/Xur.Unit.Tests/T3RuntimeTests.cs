@@ -20,6 +20,7 @@ static class T3RuntimeTests
             modes=new(root,async _=>{preparing.TrySetResult();await prepared.Task;},()=>{applied.Add(modes.Read().Mode);return Task.CompletedTask;});
             check(modes.Read() is {Mode:"Container",Stage:"Ready"},"Existing installations retain container mode until explicitly changed");
             modes.Change("Native");await preparing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            modes.AcknowledgeFailure();
             check(modes.Read() is {Mode:"Container",Target:"Native",Stage:"Preparing"}&&applied.Count==0,"Target prerequisites prepare before publishing a new runtime or stopping the current connection");
             var conflict=false;try{modes.Change("Container");}catch(InvalidOperationException){conflict=true;}
             check(conflict,"Concurrent runtime switches cannot race on the same T3 home");
@@ -43,6 +44,8 @@ static class T3RuntimeTests
             modes=new(failures,_=>throw new IOException("Offline fixture"),()=>{starts++;return Task.CompletedTask;});
             modes.Change("Native");await Done(modes);
             check(starts==0&&modes.Read() is {Mode:"Container",Stage:"Failed"},"Failed preflight leaves the current T3 server untouched");
+            modes.AcknowledgeFailure();
+            check(modes.Read() is {Mode:"Container",Stage:"Ready",Error:null}&&starts==0,"Explicit retry dismisses a previous switch error without changing runtime");
             applied.Clear();
             modes=new(root+"/rollback",_=>Task.CompletedTask,()=>{
                 applied.Add(modes.Read().Mode);
@@ -92,7 +95,7 @@ static class T3RuntimeTests
     }
     static async Task Native(Action<bool,string> check,string root)
     {
-        Directory.CreateDirectory(root);var home=root+"/existing-home";Directory.CreateDirectory(home);
+        Directory.CreateDirectory(root);var home=root+"/existing home";Directory.CreateDirectory(home);
         Directory.CreateDirectory(home+"/.t3");await File.WriteAllTextAsync(home+"/.t3/credentials","saved fixture pairing");
         var original=await File.ReadAllBytesAsync(home+"/.t3/credentials");
         var storage=new T3Storage(root,new DataStorage(root));storage.Save(new(false,false));
@@ -108,7 +111,18 @@ static class T3RuntimeTests
         check(await native.Home(workload)==home,"Native mode resolves the verified existing named volume and never creates a fresh home");
         var args=await native.Arguments(workload,home);description=args.Single(a=>a.StartsWith("--property=Description="))[23..];
         check(args.Contains("--property=User=1000")&&args.Contains("--property=Group=1000")&&args.Contains("--property=SupplementaryGroups=44"),"Native service retains home ownership and host GPU permission groups");
-        check(args.Single(a=>a.StartsWith("--property=BindPaths=")).Contains(home+":/home/node")&&args.Contains("--property=Environment=HOME=/home/node PATH="+T3NativeRuntime.ToolPath+" XUR_T3_DOCKER=0"),"Native service preserves the exact home path and disables the container daemon");
+        var homeBind=$"\"{home}\":\"/home/node\"";
+        check(args.Single(a=>a.StartsWith("--property=BindPaths=")).Contains(homeBind)&&args.Contains("--property=Environment=HOME=/home/node PATH="+T3NativeRuntime.ToolPath+" XUR_T3_DOCKER=0"),"Native service quotes both paths separately and disables the container daemon");
+        var prepare=await native.Arguments(workload,home,prepare:true);
+        check(prepare.Contains("--wait")&&!prepare.Contains("--pipe")&&prepare.Contains("xur-native-prepare")&&prepare.Single(a=>a.StartsWith("--property=BindPaths=")).Contains(homeBind),
+            "Host preparation waits for the installer without passing file descriptors over D-Bus");
+        check(prepare.Contains("--property=BindLogSockets=no")&&args.Contains("--property=BindLogSockets=no"),
+            "Host preparation and startup reuse the journal sockets in the mounted /run");
+        var folder=root+"/shared folder";Directory.CreateDirectory(folder);storage.Save(new(false,false,[folder]));
+        var shared=await native.Arguments(workload,home);
+        check(shared.Single(a=>a.StartsWith("--property=BindPaths=")).Contains($"\"{folder}\":\"/host{folder}\""),
+            "Native storage binds keep the separator outside paths containing spaces");
+        storage.Save(new(false,false));
         check(args.Contains("--property=RootDirectory="+root+"/t3-native-root")&&args.Contains(T3CodeWorkload.NativeLauncher)&&!args.Contains("--privileged")&&!args.Contains("podman"),"Native service uses host binaries and filesystem aliases without an OCI container");
         active=true;var current=(await native.Inspect(workload))!;
         check(current.Fingerprint==workload.Fingerprint&&current.Endpoint=="http://127.0.0.1:3773/","Native inspection preserves the workload identity and the paired client's connection address");
@@ -126,5 +140,17 @@ static class T3RuntimeTests
         check(refused&&stopCount==0,"A stale native instance identity cannot stop a replacement service");
         await native.Stop(workload,new(workload.Id,current.InstanceId,123,current.BootId));
         check(stopCount==1&&await native.Inspect(workload)==null&&(await File.ReadAllBytesAsync(home+"/.t3/credentials")).SequenceEqual(original),"Native stop verifies shutdown and retains pairing credentials byte for byte");
+        Task<ProcessResult> FailedPrepare(string exe,string[] args,int seconds)=>exe switch
+        {
+            "systemd-run"=>Task.FromResult(new ProcessResult(1,"Installer exited")),
+            "journalctl" when args.Contains("--unit=xur-t3-code-prepare-native.service")&&args.Any(a=>a.StartsWith("--since=@"))=>
+                Task.FromResult(new ProcessResult(0,"Download failed token=private")),
+            _=>Execute(exe,args,seconds)
+        };
+        var failed=new T3NativeRuntime(root,storage,()=>mode,FailedPrepare,()=>Task.FromResult(Array.Empty<string>()));
+        string? error=null;
+        try{await failed.Prepare(workload);}catch(InvalidOperationException e){error=e.Message;}
+        check(error!=null&&error.Contains("Installer exited")&&error.Contains("Download failed token=[REDACTED]")&&!error.Contains("private"),
+            "Host preparation failure includes redacted journal output from this attempt");
     }
 }

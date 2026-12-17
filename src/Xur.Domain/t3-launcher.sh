@@ -229,9 +229,10 @@ if starting:
 home = Path(os.environ['T3CODE_HOME'])
 state_path = home / 'runtime/service-state.json'
 binary = Path(os.environ['T3CODE_INSTALL_BIN_DIR']) / 't3'
-# This is the upstream service-state/IPC protocol, not a release version pin.
-# Fail visibly if upstream changes it; never guess or overwrite recovery state.
-protocol = 3
+# T3 accepts protocol 3 for initial adoption on both old and new installs.
+# Its own updater can then save protocol 4 with the same state and IPC format.
+adoption_protocol = 3
+supported_protocols = (adoption_protocol, 4)
 number = r'(?:0|[1-9][0-9]*)'
 prerelease = rf'(?:{number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
 version_pattern = rf'{number}\.{number}\.{number}(?:-{prerelease}(?:\.{prerelease})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?'
@@ -249,16 +250,16 @@ try:
         # Adopt the official installer's selection once, before any server runs.
         # Preflight checks the actual database and the upstream protocol contract.
         result = subprocess.run([str(binary), '__service-preflight', '--database-path',
-                                 str(home / 'userdata/statev2.sqlite'), '--launcher-protocol', str(protocol)],
+                                 str(home / 'userdata/statev2.sqlite'), '--launcher-protocol', str(adoption_protocol)],
                                 check=True, capture_output=True, text=True, timeout=30)
         preflight = json.loads(result.stdout)
         if not isinstance(preflight, dict):
             raise ValueError('Invalid T3 service preflight response.')
-        if preflight.get('status') != 'ready' or preflight.get('launcherProtocol') != protocol:
+        if preflight.get('status') != 'ready' or preflight.get('launcherProtocol') != adoption_protocol:
             raise ValueError(preflight.get('reason', 'T3 service preflight failed.'))
         version = preflight['version']
         runtime(version)
-        state = {'protocol': protocol, 'activeVersion': version}
+        state = {'protocol': adoption_protocol, 'activeVersion': version}
         state_path.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix='.xur-service-', dir=state_path.parent)
         try:
@@ -281,7 +282,7 @@ try:
 
     if state_path.exists():
         state = json.loads(state_path.read_text())
-        if not isinstance(state, dict) or state.get('protocol') != protocol:
+        if not isinstance(state, dict) or state.get('protocol') not in supported_protocols:
             raise ValueError('Unsupported T3 service protocol; saved state retained.')
         binary = runtime(state.get('activeVersion'))
         # Existing pending/committed/rollback records belong to upstream. Its

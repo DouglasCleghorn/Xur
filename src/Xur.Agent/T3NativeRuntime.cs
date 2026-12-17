@@ -8,6 +8,7 @@ public sealed class T3NativeRuntime(string directory,T3Storage storage,Func<stri
     Func<string,string[],int,Task<ProcessResult>>? execute=null,Func<Task<string[]>>? gpuArguments=null)
 {
     public const string Unit="xur-t3-code-native.service";
+    const string PrepareUnit="xur-t3-code-prepare-native.service";
     readonly Func<string,string[],int,Task<ProcessResult>> run=execute??((exe,args,seconds)=>Processes.Run(exe,args,seconds));
     public const string ToolPath=T3CodeWorkload.Home+"/.local/share/xur-native/bin:"+T3CodeRuntime.ToolPath;
     string Root=>Path.Combine(directory,"t3-native-root");
@@ -70,17 +71,21 @@ public sealed class T3NativeRuntime(string directory,T3Storage storage,Func<stri
         return binds.ToArray();
     }
     static string Quote(string value)=>"\""+value.Replace("\\","\\\\").Replace("\"","\\\"").Replace("%","%%")+"\"";
+    // systemd-run parses the colon only outside quotes, including for paths with spaces.
+    static string Bind(string source,string destination)=>Quote(source)+":"+Quote(destination);
     public async Task<string[]> Arguments(Workload w,string home,bool prepare=false)
     {
         var config=storage.Read();
-        var args=new List<string>{"--unit="+(prepare?"xur-t3-code-prepare-native.service":Unit),"--collect","--service-type=exec","--expand-environment=no",
+        var args=new List<string>{"--unit="+(prepare?PrepareUnit:Unit),"--collect","--service-type=exec","--expand-environment=no",
             "--property=Description="+Description(w)+Policy(w),"--property=User=1000","--property=Group=1000",
-            "--property=RootDirectory="+Root,"--property=WorkingDirectory="+T3CodeWorkload.Home,"--property=UMask=0077","--property=KillMode=control-group",
+            // /run already includes the journal sockets. SELinux blocks mounting them a second time.
+            "--property=BindLogSockets=no","--property=RootDirectory="+Root,"--property=WorkingDirectory="+T3CodeWorkload.Home,"--property=UMask=0077","--property=KillMode=control-group",
             "--property=TimeoutStopSec=30","--property=TimeoutStartSec=30","--property=RuntimeMaxSec="+(prepare?"900":"infinity"),
             "--property=NoNewPrivileges="+(config.FullHostAccess&&!prepare?"no":"yes"),
             "--property=Environment=HOME="+T3CodeWorkload.Home+" PATH="+ToolPath+" XUR_T3_DOCKER=0"};
-        var binds=new List<string>(HostPaths()){Quote(home+":"+T3CodeWorkload.Home)};
-        if(prepare)args.AddRange(["--wait","--pipe"]);
+        var binds=new List<string>(HostPaths()){Bind(home,T3CodeWorkload.Home)};
+        // Keep the exit status without passing the agent's file descriptors over D-Bus.
+        if(prepare)args.Add("--wait");
         else
         {
             // Keep path aliases while using host processes and libraries. The
@@ -92,7 +97,7 @@ public sealed class T3NativeRuntime(string directory,T3Storage storage,Func<stri
                 args.AddRange(["--property=Requires="+mountsNeeded,"--property=After="+mountsNeeded,"--property=BindsTo="+mountsNeeded]);
             }
             var mounts=access.Select((value,index)=>(value,index)).Where(p=>p.value=="--volume").Select(p=>access[p.index+1].Split(':')).ToArray();
-            binds.AddRange(mounts.Select(m=>Quote(m[0]+":"+m[1])));
+            binds.AddRange(mounts.Select(m=>Bind(m[0],m[1])));
             if(config.AllDrives||config.Models||config.Folders is {Length:>0})
                 args.AddRange(["--property=AmbientCapabilities=CAP_DAC_OVERRIDE","--property=CapabilityBoundingSet=CAP_DAC_OVERRIDE"]);
             var gpu=gpuArguments!=null?await gpuArguments():await T3CodeGpuAccess.Arguments(await GpuInventory.Observe());
@@ -108,7 +113,7 @@ public sealed class T3NativeRuntime(string directory,T3Storage storage,Func<stri
                 // This helper is root-owned outside the user-writable T3 home.
                 File.WriteAllText(Path.Combine(helper,"xur-host"),"#!/bin/sh\nexec /run/xur-t3-host/chroot /host /usr/bin/nsenter --target 1 --mount --uts --ipc --net --pid --cgroup --root --wd=/ --setuid 0 --setgid 0 -- /usr/bin/env HOME=/root USER=root LOGNAME=root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \"$@\"\n");
                 File.SetUnixFileMode(Path.Combine(helper,"xur-host"),UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute|UnixFileMode.GroupRead|UnixFileMode.GroupExecute|UnixFileMode.OtherRead|UnixFileMode.OtherExecute);
-                args.Add("--property=BindReadOnlyPaths="+Quote(helper+":/run/xur-t3-host"));
+                args.Add("--property=BindReadOnlyPaths="+Bind(helper,"/run/xur-t3-host"));
                 args.RemoveAll(a=>a.StartsWith("--property=Environment=",StringComparison.Ordinal));
                 args.Add("--property=Environment=HOME="+T3CodeWorkload.Home+" PATH=/run/xur-t3-host:"+ToolPath+" XUR_T3_DOCKER=0");
                 // A root host helper needs its host capabilities after setuid.
@@ -123,10 +128,16 @@ public sealed class T3NativeRuntime(string directory,T3Storage storage,Func<stri
     {
         var home=await Home(w);
         await Arguments(w,home); // Validate GPU groups and selected aliases before stopping the live server.
-        await run("systemctl",["stop","xur-t3-code-prepare-native.service"],30);
-        await run("systemctl",["reset-failed","xur-t3-code-prepare-native.service"],10);
+        await run("systemctl",["stop",PrepareUnit],30);
+        await run("systemctl",["reset-failed",PrepareUnit],10);
+        var since=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var result=await run("systemd-run",await Arguments(w,home,prepare:true),930);
-        if(result.ExitCode!=0)throw new InvalidOperationException("Native T3 prerequisites could not be prepared. "+Redaction.Logs(result.Output));
+        if(result.ExitCode!=0)
+        {
+            var log=await run("journalctl",["--unit="+PrepareUnit,"--since=@"+since,"--no-pager","--lines=20","--output=cat"],10);
+            var details=Redaction.Logs(result.Output+"\n"+log.Output).Trim();
+            throw new InvalidOperationException("Native T3 prerequisites could not be prepared. "+(details.Length>4096?details[^4096..]:details));
+        }
     }
     public async Task<RuntimeInstance> Start(Workload w,CancellationToken cancellationToken=default)
     {

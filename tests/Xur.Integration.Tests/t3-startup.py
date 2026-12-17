@@ -164,11 +164,12 @@ class StartupTests(unittest.TestCase):
         self.wait(lambda:all((self.home/'.local/share/xur-tools/bin'/t).exists() for t in ('rg','fd','jq','git-lfs','rsync','zip','unzip','sqlite3')))
         self.wait(lambda:(self.home/'.local/bin/uv').exists())
         self.assertEqual((self.home/'projects/keep').read_text(),'saved project')
-        # A remote update's committed selection wins over a stale CLI symlink.
+        # T3 can upgrade a protocol-3 installation to 4 while the CLI still points at the old version.
+        state=self.home/'.t3/runtime/service-state.json'
+        self.assertEqual(json.loads(state.read_text())['protocol'],3)
         subprocess.run([sys.executable,str(self.root/'fake.py'),'install','t3','0.0.2'],env=self.env,check=True)
         self.install('t3')
-        state=self.home/'.t3/runtime/service-state.json'
-        state.write_text(json.dumps(dict(protocol=3,activeVersion='0.0.2',update=dict(
+        state.write_text(json.dumps(dict(protocol=4,activeVersion='0.0.2',update=dict(
             id='test-update',fromVersion='0.0.1',targetVersion='0.0.2',status='committed'))))
         before=state.read_bytes()
         os.killpg(self.processes[0].pid,signal.SIGTERM);self.processes[0].wait(timeout=5)
@@ -245,7 +246,9 @@ class StartupTests(unittest.TestCase):
     def test_invalid_state_and_missing_runtime_fail_without_reset(self):
         self.install('t3')
         state=self.home/'.t3/runtime/service-state.json'
-        for value in ('broken', '[]', '{"protocol":4,"activeVersion":"0.0.1"}',
+        for value in ('broken', '[]', '{"protocol":2,"activeVersion":"0.0.1"}',
+                      '{"protocol":5,"activeVersion":"0.0.1"}', '{"protocol":"4","activeVersion":"0.0.1"}',
+                      '{"protocol":4,"activeVersion":"../../outside"}',
                       '{"protocol":3,"activeVersion":"../../outside"}',
                       '{"protocol":3,"activeVersion":"0.0.9"}'):
             with self.subTest(value=value):
