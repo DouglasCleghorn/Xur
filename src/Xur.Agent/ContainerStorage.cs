@@ -67,14 +67,16 @@ public sealed partial class DataStorage
         var owner=Identity(state);
         using var tree=new DirectoryTree(path);
         DriveProtection? protection=null;
-        void Trusted(DirectoryTree.Metadata entry,bool driveRoot=false)
+        void Trusted(DirectoryTree folder,bool driveRoot=false)
         {
+            var entry=folder.Identity;
             if(!tree.Within(entry))throw new InvalidOperationException($"Container storage cannot cross another mount at {path}.");
             var mode=(UnixFileMode)entry.Mode;
             if(entry.Uid!=owner.Uid)
                 throw new InvalidOperationException($"Container storage requires {path} to be owned by UID {owner.Uid}. It belongs to UID {entry.Uid}. Choose another drive or correct this folder's owner.");
             var problem=mode.HasFlag(UnixFileMode.OtherWrite)?"is writable by everyone":
-                mode.HasFlag(UnixFileMode.GroupWrite)&&entry.Gid!=owner.Gid?$"is writable by group {entry.Gid}":null;
+                mode.HasFlag(UnixFileMode.GroupWrite)&&entry.Gid!=owner.Gid?$"is writable by group {entry.Gid}":
+                folder.HasNamedWriter()?"grants write access through its access control list":null;
             if(problem==null)return;
             // Only the drive root may be shared. With the sticky bit, other
             // users cannot replace the root-owned Xur directory beneath it.
@@ -89,7 +91,7 @@ public sealed partial class DataStorage
             }
             throw new InvalidOperationException($"Container storage cannot use {path} because it {problem}. Restrict write access to root on this folder or choose another drive.");
         }
-        Trusted(tree.Identity,driveRoot:true);
+        Trusted(tree,driveRoot:true);
         foreach(var part in parts)
         {
             path=Path.Combine(path,part);
@@ -104,7 +106,8 @@ public sealed partial class DataStorage
                     throw new InvalidOperationException($"Container storage requires a local folder at {path}. Check for a file or symbolic link there.");
             }
             if(check==StoreCheck.Create&&!Path.Exists(path))Directory.CreateDirectory(path,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
-            Trusted(Identity(path));
+            using var child=new DirectoryTree(path);
+            Trusted(child);
         }
         return protection;
     }

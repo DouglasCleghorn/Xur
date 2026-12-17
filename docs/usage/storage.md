@@ -136,7 +136,8 @@ report before inspecting leftover copies.
 ### Shared drive protection
 
 Xur checks the drive root and existing Xur folders during review and again
-at confirmation. Even a private `xur` folder could be renamed by other users
+at confirmation. This includes write access granted by a Linux access control
+list (ACL). Even a private `xur` folder could be renamed by other users
 if they can write to the drive root.
 
 On a shared drive owned by root, Xur can offer **Protect this drive before

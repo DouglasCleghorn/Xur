@@ -167,6 +167,19 @@ static partial class DataStorageTests
             File.SetUnixFileMode(drive,SharedDriveMode);
             var xur=Directory.CreateDirectory(drive+"/xur",UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
             var previous=xur.UnixFileMode;
+            await Command("setfacl","-m","u:65534:rwx",xur.FullName);
+            await Reject(()=>storage.Estimate(containers),"A named ACL writer blocks review even on a root-owned Xur folder",check);
+            await Command("setfacl","-m","m::r-x",xur.FullName);
+            check((await storage.Estimate(containers)).Protection!=null,"An ACL mask that denies writes keeps the Xur folder eligible");
+            await Command("setfacl","-b",xur.FullName);
+            File.SetUnixFileMode(drive,SharedDriveMode&~UnixFileMode.OtherWrite);
+            await Command("setfacl","-m","g:65534:r-x",drive);
+            check((await storage.Estimate(containers)).Protection==null,"A read-only ACL entry does not trigger protection on a root-group writable drive");
+            await Command("setfacl","-m","g:65534:rwx",drive);
+            check((await storage.Estimate(containers)).Protection is {CurrentMode:"0775",ProtectedMode:"1775"},
+                "A drive shared through a named group offers the same sticky-bit protection");
+            await Command("setfacl","-b",drive);
+            File.SetUnixFileMode(drive,SharedDriveMode);
             var protection=(await storage.Estimate(containers)).Protection!;
             await Reject(()=>storage.Move(containers),"Direct moves cannot silently change shared drive permissions",check);
             await Command("chown","65534",xur.FullName);
