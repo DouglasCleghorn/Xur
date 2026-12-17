@@ -65,5 +65,9 @@ async function publish(){
  context.expire();
  assert.equal(find('link').value,'');
  assert.match(find('message').textContent,/expired/);
+ state='Paused for storage';await publish();
+ assert.match(find('stopped').textContent,/restart after the storage move/);
+ assert.equal(find('enabled').checked,true);
+ assert.equal(find('pair').disabled,true);
  console.log('T3 runtime UI: mode selection, authenticated request, progress, pairing retention and recovery passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

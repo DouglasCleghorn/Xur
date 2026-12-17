@@ -318,8 +318,7 @@ var workloads=new WorkloadRuntime(Path.Combine(stateDir,"workloads"),recipeCatal
 if(!installer)workloads.NetworkShares.CleanInterruptedPassword();
 app.MapNetworkShares(workloads,installer);
 var persisted=new PersistedCompute(stateDir,new PersistedRuntime(workloads),workloads.StartPersisted);
-workloads.PersistedOwner=persisted.Owns;
-workloads.PersistedEnabled=()=>persisted.Services().Any(s=>s.Enabled||persisted.Starting(s.Id));
+workloads.Compute=persisted;
 if(!installer)
 {
     try{await workloads.InitializeRoboticsSetup();}
@@ -332,7 +331,7 @@ if(!installer)
 var storageUsage=new StorageUsage(metrics,storage:dataStorage);
 var modelAvatars=new ModelAvatarCache(stateDir);
 var modelLibrary=new ModelLibrary(stateDir,dataStorage,avatars:modelAvatars);
-app.MapGet("/storage/move",()=>installer?Results.Conflict():Results.Json(new StorageMoveState(workloads.StorageMoveBusy,dataStorage.LastJob)));
+app.MapGet("/storage/move",()=>installer?Results.Conflict():Results.Json(workloads.StorageMove()));
 app.MapPost("/storage/estimate",async Task<IResult>(DataStorageRequest request)=>{
     if(installer)return Results.Conflict();
     try{return Results.Json(await dataStorage.Estimate(request));}
@@ -340,24 +339,28 @@ app.MapPost("/storage/estimate",async Task<IResult>(DataStorageRequest request)=
 });
 app.MapGet("/storage/locations",async Task<IResult>(CancellationToken cancellation)=>{
     if(installer)return Results.Conflict();
-    try{return Results.Json((await dataStorage.Status(cancellation)) with{Busy=workloads.StorageMoveBusy,PersistedBusy=workloads.PersistedBusy});}
+    try{return Results.Json(workloads.StorageStatus(await dataStorage.Status(cancellation)));}
     catch(Exception e)when(e is InvalidOperationException or IOException){return Results.Conflict(new{error=e.Message});}
 });
-app.MapPost("/storage/locations",async Task<IResult>(DataStorageRequest request)=>{
+// Only the control service's reviewed path can carry permission to stop services.
+app.MapPost("/storage/locations",(DataStorageRequest request)=>StartStorageMove(request,[]));
+app.MapPost("/storage/move",(StorageExecution move)=>StartStorageMove(move.Request,move.Services));
+async Task<IResult> StartStorageMove(DataStorageRequest request,StorageService[] services)
+{
     if(installer)return Results.Conflict();
     try
     {
-        var id=await workloads.MoveStorage(request,()=>{StationFiles.InvalidateSizes();storageUsage.Invalidate();modelLibrary.Invalidate();});
+        var id=await workloads.MoveStorage(request,()=>{StationFiles.InvalidateSizes();storageUsage.Invalidate();modelLibrary.Invalidate();},services);
         return Results.Accepted(value:new {id});
     }
     catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
-});
+}
 app.MapGet("/unsloth/status",async()=>installer?Results.Conflict():Results.Json(await workloads.UnslothStatus()));
 app.MapPost("/unsloth/password",async Task<IResult>()=>{
     if(installer)return Results.Conflict();
     try{return Results.Json(await workloads.UnslothPassword());}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
-var containers=new ContainerLibrary(stateDir){StorageBusy=()=>dataStorage.Busy};
+var containers=new ContainerLibrary(stateDir){StorageBusy=()=>workloads.StorageMoveBusy||dataStorage.Busy};
 dataStorage.ContainerJobsBusy=()=>containers.Busy;
 var t3Service=new T3PersistedService(persisted,recipeCatalog,workloads,containers);
 var t3Runtime=new T3RuntimeMode(stateDir,async mode=>{
@@ -370,7 +373,7 @@ var t3Runtime=new T3RuntimeMode(stateDir,async mode=>{
     var service=persisted.Services().Single(s=>s.Id==T3PersistedService.Id);
     if(service.Error!=null)throw new InvalidOperationException(service.Error);
 });
-workloads.T3Mode=()=>t3Runtime.Read().Mode;
+workloads.T3Runtime=t3Runtime;
 if(!installer)
 {
     t3Service.Discover();

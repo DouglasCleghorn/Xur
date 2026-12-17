@@ -27,12 +27,15 @@ static class StorageTransferTests
                 try{await action();}catch(InvalidOperationException){rejected=true;}
                 check(rejected,name);
             }
-            handler.Enabled=true;
-            await Reject(()=>manager.ReviewStorage(client,request),"An enabled T3 service blocks review before any profile unload");
-            handler.Enabled=false;
             handler.PersistedBusy=true;
-            await Reject(()=>manager.ReviewStorage(client,request),"Another Persisted Compute service blocks review before profile unload");
-            handler.PersistedBusy=false;
+            await Reject(()=>manager.ReviewStorage(client,request),"An unrecognized service still blocks the move");
+            handler.Services=[new("t3-code","T3 Code",1,false),new("other","Tools",4,false)];
+            var initial=await manager.ReviewStorage(client,request);
+            check(initial.Services.SequenceEqual(handler.Services)&&initial.Workloads.SequenceEqual(["Test"]),"Review names the profile workloads and independent services");
+            await Reject(()=>manager.StartStorage(client,new(request,initial.Digest),origin),"Stopping services requires explicit permission");
+            handler.Services[0]=handler.Services[0] with{Revision=2};
+            await Reject(()=>manager.StartStorage(client,new(request,initial.Digest,true),origin),"A changed service invalidates approval before unloading the profile");
+            check(runtime.Stops==0&&handler.Posts==0,"Review and stale approvals never interrupt workloads");
             var containers=new DataStorageRequest("containers","a111-b222",RemoveSource:true);
             await Reject(()=>manager.ReviewStorage(client,containers with{RemoveSource=false}),"Container review requires confirmation of original removal");
             await Reject(()=>manager.ReviewStorage(client,containers with{Destination="inherit"}),"Container storage cannot inherit a default");
@@ -40,25 +43,26 @@ static class StorageTransferTests
             var reviewed=await manager.ReviewStorage(client,containers);
             check(reviewed.Profile==profile.Name&&reviewed.Estimate?.Bytes==123,"Container review includes the active profile and a capacity estimate");
             handler.ContainerPath="/different/store";
-            await Reject(()=>manager.StartStorage(client,new(containers,reviewed.Digest),origin),"A changed container path invalidates confirmation before profile unload");
+            await Reject(()=>manager.StartStorage(client,new(containers,reviewed.Digest,true),origin),"A changed container path invalidates confirmation before profile unload");
             var preview=await manager.ReviewStorage(client,request);
             check(preview.Profile==profile.Name&&preview.Estimate?.Bytes==123,"Review identifies the loaded profile and selection size");
-            await Reject(()=>manager.StartStorage(client,new(request with{Destination="system"},preview.Digest),origin),"Changing the approved destination requires a fresh review");
+            await Reject(()=>manager.StartStorage(client,new(request with{Destination="system"},preview.Digest,true),origin),"Changing the approved destination requires a fresh review");
             profile=await manager.Save(profile);
-            await Reject(()=>manager.StartStorage(client,new(request,preview.Digest),origin),"Newer saved changes block the original approval until that revision is loaded");
+            await Reject(()=>manager.StartStorage(client,new(request,preview.Digest,true),origin),"Newer saved changes block the original approval until that revision is loaded");
             check(runtime.Stops==0&&runtime.Instance!=null,"A stale confirmation cannot stop the active workload");
             plan=await manager.Preview(profile.Id);
             await manager.Apply(new(plan.Id,plan.Digest));
             await manager.Wait();
 
-            foreach(var scenario in new[]{"Complete","Failed","Restart","Reload failed"})
+            foreach(var scenario in new[]{"Complete","Failed","Restart","Service failed","Reload failed"})
             {
                 handler.FailCopy=scenario=="Failed";
+                handler.RestartError=scenario=="Service failed"?"Could not restart T3 Code.":null;
                 handler.Reached=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 handler.Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 var review=await manager.ReviewStorage(client,request);
                 using var stopping=new CancellationTokenSource();
-                var accepted=await manager.StartStorage(client,new(request,review.Digest),origin,stopping.Token);
+                var accepted=await manager.StartStorage(client,new(request,review.Digest,true),origin,stopping.Token);
                 await handler.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 check(accepted.Busy&&runtime.Instance==null&&(await manager.State()).Active==null,"Storage receives the move only after the active workload stops");
                 await Reject(()=>manager.Preview(profile.Id),"Competing profile operations wait for the storage move");
@@ -99,6 +103,9 @@ static class StorageTransferTests
                 var state=await manager.State();
                 if(runtime.Fail)
                     check(result.Stage=="Failed"&&result.Message.Contains("Could not reload Research")&&state.Operation?.Stage=="Failed","A failed restart directs the operator to profile recovery");
+                else if(handler.RestartError!=null)
+                    check(result.Stage=="Failed"&&result.Message.Contains("Verified. Could not restart T3 Code. Reloaded Research.")&&state.Active!=null,
+                        "A failed service restart does not hide a verified copy or prevent profile restoration");
                 else
                     check(result.Stage==scenario&&result.Message.Contains("Reloaded Research")&&state.Active?.Revision==profile.Revision&&
                         state.Active.Id==profile.Id&&runtime.Instance?.Fingerprint==profile.Workloads[0].Fingerprint,
@@ -111,7 +118,9 @@ static class StorageTransferTests
     sealed class Agent:HttpMessageHandler
     {
         public string ContainerPath="/var/lib/containers/storage";
-        public bool Enabled,FailCopy,PersistedBusy;
+        public bool FailCopy,PersistedBusy;
+        public StorageService[] Services=[];
+        public string? RestartError;
         public int Posts;
         public TaskCompletionSource Disconnected=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Reached=null!,Release=null!;
@@ -122,17 +131,18 @@ static class StorageTransferTests
             {
                 case "/storage/locations" when request.Method==HttpMethod.Get:return Reply(new DataStorageStatus("system",
                     [new("data","/data","/dev/data","ext4",100L<<30,20L<<30,80L<<30,false,false,false,"a111-b222")],
-                    [new("containers","Container storage","system",[ContainerPath],80L<<30,null)],false,null,PersistedBusy:PersistedBusy));
-                case "/t3-code/status":return Reply(new T3CodeStatus(null,"Stopped",Enabled:Enabled));
+                    [new("containers","Container storage","system",[ContainerPath],80L<<30,null)],false,null,PersistedBusy:PersistedBusy,Services:Services));
                 case "/storage/estimate":return Reply(new StorageEstimate(123,80L<<30,10L<<30));
-                case "/storage/locations":
+                case "/storage/move" when request.Method==HttpMethod.Post:
+                    var execution=await request.Content!.ReadFromJsonAsync<StorageExecution>(token);
+                    if(!execution!.Services.SequenceEqual(Services))throw new Exception("Wrong services submitted.");
                     Posts++;
                     return Reply(new{id="move"});
                 case "/storage/move":
                     Reached.TrySetResult();
                     try{await Release.Task.WaitAsync(token);}
                     catch(OperationCanceledException){Disconnected.TrySetResult();throw;}
-                    return Reply(new StorageMoveState(false,new("move",FailCopy?"Failed":"Complete",FailCopy?"Copy failed.":"Verified.",DateTimeOffset.UtcNow,[],true)));
+                    return Reply(new StorageMoveState(false,new("move",FailCopy?"Failed":"Complete",FailCopy?"Copy failed.":"Verified.",DateTimeOffset.UtcNow,[],true,RestartError:RestartError)));
                 default:throw new Exception(request.RequestUri.AbsolutePath);
             }
         }

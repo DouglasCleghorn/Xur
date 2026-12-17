@@ -93,10 +93,47 @@ static partial class DataStorageTests
         }
         await Items(check);
         await ContainerStorage(check);
+        await MoveWithServices(check);
         await WorkspaceRecovery(check);
         await StorageTransferTests.Run(check);
         await NetworkStorage(check);
         await Reject(()=>{DataStorage.CheckAvailable(20L<<30,19L<<30);return Task.CompletedTask;},"Download capacity reserves working space",check);
+    }
+    static async Task MoveWithServices(Action<bool,string> check)
+    {
+        foreach(var scenario in new[]{"Success","Copy failure","Restart failure"})
+        {
+            using var f=new Fixture{Block=new(TaskCreationOptions.RunContinuationsAsynchronously),Reached=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+            var serviceRuntime=new PersistedComputeTests.Runtime();
+            var compute=new PersistedCompute(f.Root+"/state",serviceRuntime);
+            compute.Register("t3-code",new("saved-t3","T3 Code",T3CodeTests.Recipe(),[],"coding"));
+            await compute.Reconcile();
+            var runtime=new WorkloadRuntime(f.Root+"/state/workloads",new RecipeCatalog("catalog"),dataStorage:f.Storage){Compute=compute};
+            var review=runtime.StorageStatus(await f.Storage.Status());
+            var request=new DataStorageRequest("default",Fixture.Uuid);
+            await Reject(()=>runtime.MoveStorage(request),"An unreviewed move cannot stop a service",check);
+            compute.Retry("t3-code");
+            await Reject(()=>runtime.MoveStorage(request,approved:review.Services),"The agent rejects a changed service revision under the workload lock",check);
+            f.FailCopy=scenario=="Copy failure";
+            var id=await runtime.MoveStorage(request,approved:compute.StorageServices());
+            await f.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var concurrent=compute.Reconcile();
+            check(!concurrent.IsCompleted&&runtime.StorageMoveBusy&&serviceRuntime.Instances.Count==0&&serviceRuntime.Stops==1,
+                "Background reconciliation cannot restart services while data is moving");
+            var t3=new T3PersistedService(compute,new RecipeCatalog("catalog"),runtime,new ContainerLibrary(f.Root+"/state"));
+            check(await t3.Status() is {State:"Paused for storage",Enabled:true},"T3 shows the temporary pause without switching off Auto-run");
+            check(new PersistedCompute(f.Root+"/state",serviceRuntime).Services().Single() is {Enabled:true,Revision:2},
+                "The saved Auto-run setting stays enabled across agent recovery");
+            serviceRuntime.Fail=scenario=="Restart failure";
+            f.Block.SetResult();
+            await concurrent.WaitAsync(TimeSpan.FromSeconds(5));
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while(runtime.StorageMoveBusy)await Task.Delay(10,timeout.Token);
+            var job=runtime.StorageMove().Job!;
+            check(job.Id==id&&job.Stage==(f.FailCopy?"Failed":"Complete")&&serviceRuntime.Starts==2&&!compute.PausedForStorage&&
+                (serviceRuntime.Fail?job.RestartError?.Contains("T3 Code")==true:job.RestartError==null&&serviceRuntime.Instances.Count==1&&job.Message.Contains("Restarted T3 Code.")),
+                "Storage reports the copy and service restart outcomes separately after "+scenario);
+        }
     }
     static async Task WorkspaceRecovery(Action<bool,string> check)
     {
@@ -104,8 +141,6 @@ static partial class DataStorageTests
         var storage=f.Storage;
         var dataset=(await storage.Inventory()).Items.Single(i=>i.Name=="dataset.txt");
         var request=new DataStorageRequest("items",Fixture.Uuid,[dataset.Id],true);
-        var runtime=new WorkloadRuntime(f.Root+"/state/workloads",new RecipeCatalog("catalog"),dataStorage:storage){PersistedEnabled=()=>true};
-        await Reject(()=>runtime.MoveStorage(request),"The agent checks Persisted Compute again under the workload lock",check);
         await storage.Move(request);
         var path=f.Root+"/mounts/"+Fixture.Uuid;
         Directory.Move(path,f.Root+"/detached");

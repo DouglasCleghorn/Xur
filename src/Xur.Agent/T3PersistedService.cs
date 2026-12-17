@@ -26,6 +26,8 @@ public sealed class T3PersistedService(PersistedCompute compute,RecipeCatalog ca
     public async Task<T3CodeStatus> Status()
     {
         var service=compute.Services().SingleOrDefault(s=>s.Id==Id);
+        if(compute.PausedForStorage&&service is {Enabled:true,Failures:<5})
+            return new(service.Workload.Id,"Paused for storage",true,true);
         var actual=await runtime.T3CodeStatus();
         if(service==null)return actual with{Installed=catalog.Recipes.Any(T3CodeWorkload.Is),Error=Error};
         var state=service.Failures>=5?"Failed":service.Error!=null?"Retrying":compute.Starting(Id)?service.Enabled?"Starting":"Stopping":!service.Enabled?actual.State=="Running"?"Stopping":"Disabled":actual.State=="Running"?"Running":"Starting";

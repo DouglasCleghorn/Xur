@@ -26,10 +26,13 @@ public record StorageItem(string Id,string Name,string Kind,string Drive,string[
 }
 public record StorageInventory(StorageItem[] Items,string[] Warnings,bool CanMove=true);
 public record StorageEstimate(long Bytes,long Available,long Required);
-public record StorageReview(DataStorageRequest Request,string? Profile,string Digest,StorageEstimate? Estimate);
-public record StorageApproval(DataStorageRequest Request,string Digest);
+// Only the identities and run intent needed for a move leave the agent.
+public record StorageService(string Id,string Name,long Revision,bool Failed);
+public record StorageReview(DataStorageRequest Request,string? Profile,string Digest,StorageEstimate? Estimate,StorageService[] Services,string[] Workloads);
+public record StorageApproval(DataStorageRequest Request,string Digest,bool StopAndRestart=false);
+public record StorageExecution(DataStorageRequest Request,StorageService[] Services);
 public record StorageTransfer(string Id,string Stage,string Message,bool Busy,string? JobId=null);
-public record DataStorageJob(string Id,string Stage,string Message,DateTimeOffset Updated,string[] RetainedPaths,bool ItemMove=false,string? CopyPath=null);
+public record DataStorageJob(string Id,string Stage,string Message,DateTimeOffset Updated,string[] RetainedPaths,bool ItemMove=false,string? CopyPath=null,string? RestartError=null);
 public record DataStorageGroup(string Id,string Name,string Selection,string[] Paths,long? Available,string? Error,string? CurrentDrive=null);
-public record DataStorageStatus(string DefaultSelection,StorageMount[] Drives,DataStorageGroup[] Groups,bool Busy,DataStorageJob? Job,SmbConnectionStatus[]? NetworkShares=null,long? SystemAvailable=null,bool PersistedBusy=false,StorageShare[]? ShareUsage=null);
+public record DataStorageStatus(string DefaultSelection,StorageMount[] Drives,DataStorageGroup[] Groups,bool Busy,DataStorageJob? Job,SmbConnectionStatus[]? NetworkShares=null,long? SystemAvailable=null,bool PersistedBusy=false,StorageShare[]? ShareUsage=null,StorageService[]? Services=null);
 public record StorageMoveState(bool Busy,DataStorageJob? Job);

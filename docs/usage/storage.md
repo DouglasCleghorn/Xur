@@ -37,6 +37,21 @@ beside the items and in the move preview.
 **Categories** shows the full folder breakdown and persistent volumes.
 Expand **Locations** to open a folder in **Files**.
 
+## Review downtime
+
+Storage moves take the active profile and enabled Persisted Compute services
+offline. The review lists the profile, its workloads and services such as
+T3 Code. Save your work first. A restart can interrupt terminals, training
+jobs and active requests. Select **Stop these workloads and restart them
+after the move** to let Xur handle downtime, or cancel to leave everything
+running. Changing the destination clears your choice.
+
+Xur tries to restore the services and the same saved profile even if copying
+fails. Auto-run settings stay in effect. Services you switch off stay off,
+and services that already exhausted their retries stay stopped. If a restart
+fails, check the named service or profile and the selected drive before
+retrying. The copy may already have succeeded.
+
 ## Move selected items
 
 1. On **Move files**, choose **All items**, **Library** or **Workspace**.
@@ -50,11 +65,10 @@ Expand **Locations** to open a folder in **Files**.
    items, use **Show all** to review them or **Clear selection** to start over.
    Choose the system disk or another mounted, writable ext4 or XFS data drive
    larger than 20 GiB. A batch needs a destination different from all its sources.
-3. Check the source, destination, estimated free space after the move and the
-   profile that will stop. Xur requires an additional 10 GiB or 10% of the
-   selection size, whichever is greater. Save work in running workloads and
-   disable T3 Code and other Persisted Compute services before confirming.
-   If an active profile has newer saved edits,
+3. Check the source, destination and estimated free space, then
+   [review downtime](#review-downtime). Xur requires an additional 10 GiB
+   or 10% of the selection size, whichever is greater.
+   If the active profile has newer saved edits,
    load the saved version or unload it first.
 4. Confirm the move. Xur unloads the active profile, copies the selection and
    verifies every file before switching the entire batch. **Only then does Xur
@@ -98,20 +112,19 @@ in those volumes. Host folders mounted into containers, the model library and
 separately placed workspaces stay where they are. The review measures the whole
 store, including caches counted under **Models** in Categories.
 
-1. Disable T3 Code and other Persisted Compute services. Finish image builds
-   and stop any containers running outside the active profile. Leave the server
+1. Finish image builds and stop any containers running outside Xur. Leave the server
    on and avoid running Podman commands during the move.
 2. Select a mounted, writable local ext4 or XFS drive larger than 20 GiB.
    The drive root and Xur folders must be protected against writes by other
    users. You can also move back to the system disk. SMB shares cannot host
    the Podman store.
-3. Select **Review change**. Check the destination, free space and active
-   profile. Xur reserves the larger of 10 GiB or 10% of the measured size for
-   working space. Confirm the move to take containers offline.
+3. Select **Review change**. Check the destination and free space, then
+   [review downtime](#review-downtime). Xur reserves the larger of 10 GiB or
+   10% of the measured size for working space. Confirm the move.
 4. Xur unloads the active profile, copies and verifies contents and metadata,
    and checks that Podman can open the new store. It **removes the original
-   store** after those checks and reloads the profile. You can close the tab.
-   Re-enable the services you disabled when the move is complete.
+   store** after those checks and restores the services and profile. You can
+   close the tab.
 
 Xur uses `rsync` and keeps Podman's standard overlay store at
 `/var/lib/containers/storage` through a bind mount. Keep the drive connected
@@ -150,8 +163,11 @@ Authenticated clients can read `GET /api/storage/usage` and request a scan with
 `destination`, and `removeSource` set to true to `POST /api/storage/moves/preview`.
 For the whole Podman store, use `group` set to `containers`, omit `items` and
 provide the same destination and removal fields.
-After approval, submit the returned `request` and `digest` to
-`POST /api/storage/moves`. Follow `GET /api/storage/moves` for profile and move
+Review the returned `profile`, `workloads` and `services`. Submit the returned
+`request` and `digest` to `POST /api/storage/moves`. If a profile or service
+is listed, include `"stopAndRestart": true` alongside those fields only after
+approval. A change to the profile or service selection requires a fresh review.
+Follow `GET /api/storage/moves` for profile, service and move
 progress and `GET /api/storage/locations` for the last recorded agent job.
 Cookie mutations require CSRF protection. Bearer keys require a scope that
 allows the operation. Installer mode disables these endpoints.
@@ -175,8 +191,8 @@ Separate destinations stay in effect. These changes copy and verify whole
 groups, **keep the originals** and reload the active profile. Individually
 moved items stay on their chosen drives until you move them again.
 The profile editor opens the download location picker above the workloads and
-preserves your edits when a move finishes. Disable T3 Code before moving storage
-if it is running.
+preserves your edits when a move finishes. The same
+[downtime review](#review-downtime) applies here.
 
 Studio and vLLM share a Hugging Face cache inside the selected library. Studio's
 container path is `/shared-models/huggingface`; vLLM uses

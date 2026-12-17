@@ -1,5 +1,11 @@
 # Screenshot and artwork register
 
+- 2026-12-17. The working tree at `e342b7f` refreshed the private
+  `.build/evidence/storage-dashboard/*.png` family at five widths from 320
+  to 1440 pixels. The move review shows the restart checkbox, active profile
+  and service status. All workload names, paths, drives and accounts are
+  synthetic. Keep the captures local and refresh them with the controls.
+
 - 2026-12-17. The working tree based on `0fa1748` refreshed the private
   `.build/evidence/storage-dashboard/*.png` captures at 320 through 1440 pixels
   to check the container storage setting in Defaults and its link in Categories.

@@ -15,9 +15,10 @@ static partial class DataStorageTests
         File.WriteAllText(graph+"/storage.lock","lock");
         File.WriteAllText(data+"/save","contents");
         var running=false;var corrupt=false;var copy=false;
+        var serviceRuntime=new PersistedComputeTests.Runtime();
         async Task<ProcessResult> Run(string exe,string[] args,int seconds)
         {
-            if(exe=="podman")return new(0,args[0]=="info"?graph+" overlay "+graph+"/volumes":running?"busy":"");
+            if(exe=="podman")return new(0,args[0]=="info"?graph+" overlay "+graph+"/volumes":running||serviceRuntime.Instances.Count>0?"busy":"");
             if(exe=="rsync")
             {
                 if(args[0]=="--version")return new(0,"");
@@ -60,8 +61,19 @@ static partial class DataStorageTests
             await Reject(()=>storage.Move(containers),"An open writer survives a directory rename and prevents migration",check);
         check(!copy&&File.Exists(data+"/save"),"A busy store is restored before copying starts");
         corrupt=true;
-        await Reject(()=>storage.Move(containers),"A container checksum mismatch stops the switch",check);
+        var compute=new PersistedCompute(f.Root+"/state",serviceRuntime);
+        compute.Register("t3-code",new("saved-t3","T3 Code",T3CodeTests.Recipe(),[],"coding"));
+        await compute.Reconcile();
+        var runtime=new WorkloadRuntime(f.Root+"/state/workloads",new RecipeCatalog("catalog"),dataStorage:storage){Compute=compute};
+        var id=await runtime.MoveStorage(containers,approved:compute.StorageServices());
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while(runtime.StorageMoveBusy)await Task.Delay(10,timeout.Token);
+        check(storage.LastJob is {Stage:"Failed",RestartError:null} job&&job.Id==id&&job.Message.Contains("did not match")&&
+            serviceRuntime.Stops==1&&serviceRuntime.Starts==2&&serviceRuntime.Instances.Count==1,
+            "A container checksum mismatch restores T3 after the original store is reattached");
         check(copy&&!storage.Selected("containers")&&File.ReadAllText(data+"/save")=="contents","Verification failure restores the untouched system store");
+        compute.SetEnabled("t3-code",false);
+        await compute.Reconcile();
         corrupt=false;
         await Reject(()=>storage.Move(containers),"An unsuccessful bind mount rolls back the committed selection",check);
         check(!storage.Selected("containers")&&File.ReadAllText(data+"/save")=="contents"&&storage.LastJob?.Stage=="Failed","A failed switch restores the old store and records failure");

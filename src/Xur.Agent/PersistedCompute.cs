@@ -18,6 +18,8 @@ public sealed class PersistedCompute
     readonly Dictionary<string,CancellationTokenSource> starting=[];
     readonly Dictionary<string,string> verified=[];
     readonly HashSet<string> changing=[];
+    volatile bool pausedForStorage;
+    public bool PausedForStorage=>pausedForStorage;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     public PersistedCompute(string directory,IWorkloadRuntime runtime,Func<Workload,CancellationToken,Task<RuntimeInstance>>? start=null,TimeProvider? clock=null)
     {
@@ -38,7 +40,18 @@ public sealed class PersistedCompute
         ProfilePolicy.Validate(new("persistent","Persisted Compute",1,[service.Workload]),new("",[],[]));
     }
     public PersistedService[] Services(){lock(sync)return services.ToArray();}
-    public bool Owns(string id){lock(sync)return services.Any(s=>s.Workload.Id==id);}
+    public StorageService[] StorageServices()=>Services().Where(s=>s.Enabled).OrderBy(s=>s.Id,StringComparer.Ordinal)
+        .Select(s=>new StorageService(s.Id,s.Workload.Name,s.Revision,s.Failures>=5)).ToArray();
+    public (string[] Running,string[] Failed) StorageRestartStatus(StorageService[] approved)
+    {
+        lock(sync)
+        {
+            var expected=services.Where(s=>s.Enabled&&approved.Any(a=>a.Id==s.Id&&a.Revision==s.Revision&&!a.Failed)).ToArray();
+            var running=expected.Where(s=>s.Error==null&&verified.ContainsKey(s.Id)).ToArray();
+            return (running.Select(s=>s.Workload.Name).ToArray(),expected.Except(running).Select(s=>s.Workload.Name).ToArray());
+        }
+    }
+    public bool Owns(string id,bool enabledOnly=false){lock(sync)return services.Any(s=>s.Workload.Id==id&&(!enabledOnly||s.Enabled));}
     public bool Starting(string id){lock(sync)return changing.Contains(id);}
     void Save(PersistedService[] next)
     {
@@ -77,6 +90,49 @@ public sealed class PersistedCompute
     public PersistedService Retry(string id)
     {
         lock(sync)return SetEnabled(id,services.Single(s=>s.Id==id).Enabled);
+    }
+    // Hold the supervisor while the storage job takes the runtime gate for
+    // each stop and the copy. Keep run intent durable across agent restarts.
+    public async Task WithServicesStopped(StorageService[] approved,Func<Task> move,Action restarting)
+    {
+        await reconcile.WaitAsync();
+        var resume=false;
+        try
+        {
+            var observed=approved.Length==0?null:await runtime.Observe();
+            PersistedService[] selected;
+            lock(sync)
+            {
+                if(!StorageServices().SequenceEqual(approved))
+                    throw new InvalidOperationException("Services changed. Review the storage move again.");
+                selected=services.Where(s=>s.Enabled).ToArray();
+            }
+            if(observed!=null)
+            {
+                resume=approved.Any(s=>!s.Failed);
+                pausedForStorage=true;
+                foreach(var service in selected)
+                {
+                    var instance=observed.Instances.SingleOrDefault(i=>i.Id==service.Workload.Id);
+                    if(instance==null)continue;
+                    lock(sync)verified.Remove(service.Id);
+                    await runtime.Stop(new(instance.Id,instance.InstanceId,instance.Pid,instance.BootId));
+                }
+            }
+            await move();
+        }
+        finally
+        {
+            pausedForStorage=false;
+            reconcile.Release();
+            // This also covers partial stops and failed copies. Re-read intent:
+            // a later Off wins and exhausted retries stay exhausted.
+            if(resume)
+            {
+                restarting();
+                await Reconcile();
+            }
+        }
     }
     void Result(PersistedService expected,string? error)
     {

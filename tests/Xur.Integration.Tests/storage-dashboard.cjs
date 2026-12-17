@@ -30,7 +30,9 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
     if(fail)return route.fulfill({status:409,json:{error:'Insufficient storage for this move.'}});
     const bytes=request.group==='containers'?93*2**30:request.items?.reduce((n,id)=>n+[0,62,25,15,6][Number(id[0])]*2**30,0);
     const available=(request.destination==='a111-b222'?824:128)*2**30;
-    return route.fulfill({json:{request,digest:'review',profile:'Local assistant',estimate:bytes?{bytes,available,required:bytes+10*2**30}:null}});
+    return route.fulfill({json:{request,digest:'review',profile:'Local assistant',workloads:['Unsloth'],
+     services:[{id:'t3-code',name:'T3 Code',revision:3,failed:false},{id:'tools',name:'Build tools',revision:1,failed:true}],
+     estimate:bytes?{bytes,available,required:bytes+10*2**30}:null}});
    }
    if(path==='/api/storage/moves'){
     if(req.method()==='POST'){
@@ -290,10 +292,18 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    await page.getByText('756 GiB',{exact:true}).waitFor();
    assert.deepEqual(await page.locator('#move-destination option').allTextContents(),['Data SSD','Project NVMe']);
    assert.match(await page.locator('#review-profile').innerText(),/reload/);
+   assert.match(await page.locator('#review-profile').innerText(),/Unsloth/);
+   assert.match(await page.locator('#review-services').innerText(),/T3 Code/);
+   assert.match(await page.locator('#review-failed').innerText(),/Build tools stopped after an earlier failure/);
+   assert(await page.locator('#move-confirm').isDisabled());
    await checkWidth();
    await page.screenshot({path:out+'/review-'+width+'.png'});
+   await page.getByRole('checkbox',{name:/Stop these workloads/}).check();
+   assert(await page.locator('#move-confirm').isEnabled());
    await page.locator('#move-destination').selectOption('a222-c333');
    await page.getByText('60 GiB',{exact:true}).waitFor();
+   assert(!await page.locator('#move-restart').isChecked());
+   assert(await page.locator('#move-confirm').isDisabled());
    assert.equal(await page.locator('#move-use').evaluate(el=>el.style.width),'53.125%');
    await page.keyboard.press('Escape');
    assert.equal(starts.length,0);
@@ -323,18 +333,22 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   assert.equal(await page.locator('#move-destination').inputValue(),'a111-b222');
   await page.locator('#move-destination').selectOption('a222-c333');
   await page.getByText('60 GiB',{exact:true}).waitFor();
+  await page.locator('#move-restart').check();
   const before=visits;
   await Promise.all([page.waitForNavigation(),page.locator('#move-confirm').click()]);
   assert.equal(visits,before+1);
-  assert.deepEqual(starts,[{request:{group:'items',items:['1'.repeat(64),'4'.repeat(64)],destination:'a222-c333',removeSource:true},digest:'review'}]);
+  assert.deepEqual(starts,[{request:{group:'items',items:['1'.repeat(64),'4'.repeat(64)],destination:'a222-c333',removeSource:true},digest:'review',stopAndRestart:true}]);
   assert.equal(await tab('Move files').getAttribute('aria-current'),'page');
   assert.equal(await page.locator('.move-item input:checked').count(),0);
   await page.goto('https://storage.test/storage#persistent-volumes');
   await page.getByRole('link',{name:'Move container storage'}).click();
   await page.locator('#storage-containers').selectOption('a111-b222');
   await page.locator('form[data-group=containers] button').click();
+  await page.getByRole('button',{name:'Move 93 GiB'}).waitFor();
+  assert(await page.locator('#move-confirm').isDisabled());
+  await page.locator('#move-restart').check();
   await Promise.all([page.waitForNavigation(),page.getByRole('button',{name:'Move 93 GiB'}).click()]);
-  assert.deepEqual(starts.pop(),{request:{group:'containers',destination:'a111-b222',removeSource:true},digest:'review'});
+  assert.deepEqual(starts.pop(),{request:{group:'containers',destination:'a111-b222',removeSource:true},digest:'review',stopAndRestart:true});
   for(const [suffix,heading] of [['#data-storage','move-heading'],['#storage-defaults','storage-defaults'],['#storage-devices','storage-devices'],['#persistent-volumes','persistent-volumes'],['?trimStarted=true','trim-heading'],['?trimError=true','trim-heading'],['?view=trim','trim-heading'],['?view=unknown','drive-heading']]){
    await page.goto('https://storage.test/storage'+suffix);
    await page.locator('#'+heading).waitFor();

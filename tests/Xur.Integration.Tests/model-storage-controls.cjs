@@ -18,10 +18,11 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
     const selection=route.request().postDataJSON();resolutions.push(selection);
     return route.fulfill({json:{id:'model-'+selection.ngramPlacement,name:'N-gram fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:1024}});
    }
-   if(url.pathname==='/api/storage/moves/preview')return route.fulfill({json:{request:route.request().postDataJSON(),digest:'review'}});
+   if(url.pathname==='/api/storage/moves/preview')return route.fulfill({json:{request:route.request().postDataJSON(),digest:'review',services:[{name:'T3 Code'}]}});
    if(url.pathname==='/api/storage/moves'){
     if(route.request().method()==='POST'){
-     const {request,digest}=route.request().postDataJSON();
+     const {request,digest,stopAndRestart}=route.request().postDataJSON();
+     assert.equal(stopAndRestart,true);
      assert.equal(request.group,'models');assert.equal(digest,'review');
      if(failCopy)job={id:'failed-move',stage:'Failed',message:'The destination is full.'};
      else{destination=request.destination;job={id:'move',stage:'Complete',message:'Storage verified.'};}
@@ -49,7 +50,19 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
     const row=page.locator('.workload-editor').first();
     await row.locator('.catalog-engine').selectOption('llama.cpp',{force:true});
     await row.locator('[name=contextTokens]').fill('32768');
-    await page.getByRole('button',{name:'Unload profile and change storage'}).click();
+    const review=page.locator('#data-storage').getByRole('button',{name:'Review change'});
+    const confirm=page.getByRole('button',{name:'Change location'});
+    await review.click();
+    await page.locator('#review-services').getByText(/T3 Code/).waitFor();
+    assert(await confirm.isDisabled());
+    await page.locator('#move-restart').check();
+    await page.keyboard.press('Escape');
+    assert.equal(job,null);
+    await review.click();
+    await confirm.waitFor();
+    assert(await confirm.isDisabled());
+    await page.locator('#move-restart').check();
+    await confirm.click();
     await page.getByText('Storage verified.',{exact:true}).waitFor();
     assert.equal(destination,share);
     assert.equal(await picker.inputValue(),share);
@@ -57,7 +70,12 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
     assert.equal(await page.locator('#profile-form').evaluate(f=>new FormData(f).get('contextTokens')),'32768');
 
     failCopy=true;await picker.selectOption('system');
-    await page.getByRole('button',{name:'Unload profile and change storage'}).click();
+    assert(!await page.locator('#move-restart').isChecked());
+    await review.click();
+    await confirm.waitFor();
+    assert(await confirm.isDisabled());
+    await page.locator('#move-restart').check();
+    await confirm.click();
     await page.getByText(/The destination is full\. Original files/).waitFor();
     assert.equal(await picker.inputValue(),share,'A failed move restores the appliance’s current location');
     assert(await page.getByRole('link',{name:'/mnt/library/models',exact:true}).isVisible());
