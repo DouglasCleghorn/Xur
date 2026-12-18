@@ -1,15 +1,18 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Xur.Domain;
+using Xur.IO;
 namespace Xur.Agent;
 
 public static class StationFiles
 {
     static readonly FolderSizeCache Sizes=new();
     internal static void InvalidateSizes()=>Sizes.Invalidate();
-    public record Change(string? Destination=null,bool Confirm=false);
+    public record Change(string? Destination=null,bool Confirm=false,string? DestinationId=null);
     record Root(string User,string Home,bool ReadOnly,string Scope);
-    public static void Map(WebApplication app,bool installer)
+    public static void Map(WebApplication app,bool installer,WorkloadRuntime workloads)
     {
+        app.MapGet("/storage/files/transfer",()=>installer?Results.Conflict():Results.Json(new{transfer=workloads.FileTransfer}));
         app.MapGet("/files/size-revision",()=>installer?Results.Conflict():Results.Json(Sizes.Revision));
         app.MapGet("/files/roots",()=>installer?Results.Conflict():Results.Json(StationAccounts.Read(includeTemporary:true)));
         foreach(var storage in new[]{false,true})
@@ -50,11 +53,26 @@ public static class StationFiles
                     if(installer)return Results.Conflict();
                     try
                     {
-                        var root=await Resolve(storage,user,id);
+                        var mounts=storage?await StorageMounts.Read():null;
+                        var root=await Resolve(storage,user,id,mounts);
                         if(root.ReadOnly)return Results.BadRequest(new{error="This mount is read only."});
+                        if(workloads.FileTransfer is {Busy:true})throw new InvalidOperationException("Wait for the current file move to finish.");
                         if(action=="delete"&&!change.Confirm)return Results.BadRequest(new{error="Delete confirmation is required."});
-                        if(action=="move")Validate(change.Destination??throw new InvalidOperationException("Enter a destination."));
-                        using var data=await Json(root,path,action=="delete"?"confirm":change.Destination!,action,ctx.RequestAborted);
+                        var argument="confirm";
+                        if(action=="move")
+                        {
+                            if(change.DestinationId!=null&&(!storage||change.DestinationId!=id))
+                            {
+                                if(mounts==null)throw new InvalidOperationException("Choose a folder in this workstation home.");
+                                var source=FindMount(mounts,id);
+                                var destination=FindMount(mounts,change.DestinationId);
+                                var target=MoveDestination(destination.Path,change.Destination);
+                                var transfer=await workloads.MoveFile(source,path,destination,target,app.Lifetime.ApplicationStopping);
+                                return Results.Json(new{ok=true,transfer},statusCode:202);
+                            }
+                            argument=MoveDestination(root.Home,change.Destination);
+                        }
+                        using var data=await Json(root,path,argument,action,ctx.RequestAborted);
                         Sizes.Invalidate(); // Also invalidate after a partial recursive delete.
                         return Results.Json(data.RootElement.Clone(),statusCode:data.RootElement.GetProperty("ok").GetBoolean()?200:400);
                     }
@@ -85,15 +103,32 @@ public static class StationFiles
         }
     }
     static bool Expected(Exception e)=>e is InvalidOperationException or IOException or OperationCanceledException or JsonException or System.ComponentModel.Win32Exception;
-    static async Task<Root> Resolve(bool storage,string? user,string? id)
+    static StorageMount FindMount(StorageMount[] mounts,string? id)=>mounts.SingleOrDefault(m=>m.Id==id)??throw new InvalidOperationException("Mount no longer available.");
+    static async Task<Root> Resolve(bool storage,string? user,string? id,StorageMount[]? mounts=null)
     {
         if(storage)
         {
-            var mount=(await StorageMounts.Read()).SingleOrDefault(m=>m.Id==id)??throw new InvalidOperationException("Mount no longer available.");
+            var mount=FindMount(mounts??await StorageMounts.Read(),id);
             return new("root",mount.Path,mount.ReadOnly,"mount:"+mount.Id);
         }
         var account=StationAccounts.Read(includeTemporary:true).SingleOrDefault(a=>a.Username==user)??throw new InvalidOperationException("Unknown workstation user.");
         return new(account.Username,account.Home,false,"home:"+account.Uid+":"+account.Home);
+    }
+    internal static string MoveDestination(string root,string? path)
+    {
+        if(string.IsNullOrEmpty(path)||path.Length>4096)throw new InvalidOperationException("Enter a destination with a file or folder name.");
+        if(path.StartsWith('/'))
+        {
+            var prefix=root.TrimEnd('/')+"/";
+            if(!path.StartsWith(prefix,StringComparison.Ordinal))throw new InvalidOperationException("Choose a folder inside the selected location.");
+            path=path[prefix.Length..];
+        }
+        try
+        {
+            if(DirectoryTree.Parts(path).Length>0)return path;
+        }
+        catch(ArgumentException){ /* Report a user-facing path error below. */ }
+        throw new InvalidOperationException("Choose a destination folder and a valid name.");
     }
     static void Validate(string path)
     {

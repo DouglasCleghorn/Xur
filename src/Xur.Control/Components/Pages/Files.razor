@@ -31,6 +31,11 @@ else
                 </div>
             }
         </div>
+        <div class="file-move-progress" id="file-move-progress" hidden>
+            <span role="status"></span>
+            <a hidden>Open destination</a>
+            <button type="button" class="quiet" hidden>Dismiss</button>
+        </div>
         @foreach(var storage in new[]{true,false})
         {
             var prefix=storage?"usage":"file";
@@ -56,9 +61,52 @@ else
             <p>Use Enter or the right arrow to open a folder and the left arrow to go up. For models and training data, use <a href="/storage?view=move">Move files</a> to change drives without editing profiles.</p>
         </details>
     </div>
+    <dialog id="file-move" class="file-dialog file-move" aria-labelledby="file-move-title">
+        <form autocomplete="off">
+            <h2 id="file-move-title">Move or rename</h2>
+            <div class="file-move-source">
+                <span id="file-move-icon"></span>
+                <div><strong id="file-move-item"></strong><span id="file-move-from"></span></div>
+            </div>
+            <fieldset>
+                <div id="file-move-location">
+                    <label for="file-move-drive">Drive or share</label>
+                    <span id="file-move-free"></span>
+                    <select id="file-move-drive" aria-describedby="file-move-free"></select>
+                </div>
+                <div class="file-move-browser">
+                    <label id="file-move-label" for="file-move-path">Destination folder</label>
+                    <div class="file-move-address">
+                        <button type="button" id="file-move-up" class="secondary" aria-label="Up one folder" title="Up one folder">
+                            <svg class="file-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l7-7 7 7M12 4v16" /></svg>
+                        </button>
+                        <nav id="file-move-crumbs" aria-label="Folder path"></nav>
+                        <button type="button" id="file-move-edit" class="secondary" title="Enter a folder path" aria-label="Edit path">
+                            <svg class="file-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17v3h3L20 7l-3-3z M14 7l3 3" /></svg>
+                        </button>
+                        <input id="file-move-path" type="text" maxlength="4096" spellcheck="false" autocapitalize="off" enterkeyhint="go" hidden />
+                        <button type="button" id="file-move-go" class="secondary" title="Open folder" hidden>Go</button>
+                    </div>
+                    <div class="file-move-list">
+                        <input type="search" id="file-move-search" placeholder="Find a folder" aria-label="Find a folder" maxlength="200" hidden />
+                        <div id="file-move-folders" role="group" aria-label="Folders"></div>
+                        <p id="file-move-status" role="status"></p>
+                    </div>
+                </div>
+                <label>Name<input id="file-move-name" required maxlength="255" spellcheck="false" autocapitalize="off" /></label>
+            </fieldset>
+            <p id="file-move-warning" hidden></p>
+            <p id="file-move-error" role="alert"></p>
+            <div class="actions">
+                <button type="button" class="secondary" id="file-move-cancel">Cancel</button>
+                <button type="submit" id="file-move-submit" disabled>Move here</button>
+            </div>
+        </form>
+    </dialog>
     <script src="/vendor/ag-grid/ag-grid-community.min.js" defer></script>
     <script src="/file-navigation.js" defer></script>
     <script src="/storage-inventory.js" defer></script>
+    <script src="/file-move.js" defer></script>
     <script src="/file-grid.js" defer></script>
     <script src="/storage-explorer.js" defer></script>
     <script src="/files.js" defer></script>

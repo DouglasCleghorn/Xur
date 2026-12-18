@@ -12,6 +12,8 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   page.setDefaultTimeout(5000);
   let fail=false,visits=0,coldScan=false,canMove=true;
   let storageFixture='storage';
+  let fileJob=null;
+  const fileMoves=[];
   const inventory=()=>({scanning:false,
     filesystems:['/dev/nvme0n1p2','/dev/nvme2n1p1','/dev/sdb1','/dev/sdc1','/dev/mapper/data'].map(source=>({source,bytes:2**40})),
     inventory:{canMove,items:[{id:'1'.repeat(64),name:'Qwen/Qwen4-32B',paths:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B'],folders:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B']},{id:'2'.repeat(64),paths:['/data/training/Studio training set']}]}
@@ -51,11 +53,29 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    }
    if(path==='/api/storage/usage')return route.fulfill({json:inventory()});
    if(path==='/api/files/roots')return route.fulfill({json:[]});
+   if(path==='/api/storage/files/transfer')return route.fulfill({json:{transfer:fileJob}});
+   if(path==='/api/storage/files/move'){
+    const body=req.postDataJSON();
+    fileMoves.push({source:new URL(req.url()).searchParams.get('path'),...body});
+    fileJob={id:'transfer1',name:'Spring experiments.zip',destination:body.destination,stage:'Complete',busy:false};
+    return route.fulfill({status:202,json:{ok:true,transfer:{...fileJob,stage:'Copying',busy:true}}});
+   }
    if(path==='/api/storage/mounts')return route.fulfill({json:[
     ['system','/var','/dev/nvme0n1p2',500,24],['projects','/projects','/dev/nvme2n1p1',1024,128],
     ['data','/data','/dev/mapper/data',1024,824],['scratch','/scratch','/dev/sdc1',500,208],['archive','/archive','/dev/sdb1',2048,468],
     ['remote',sharePath,'//nas.example/models',8192,3072,'cifs']
-   ].map(([id,path,source,bytes,available,type])=>({id,path,source,type,bytes:bytes*2**30,available:available*2**30,readOnly:false}))});
+   ].map(([id,path,source,bytes,available,type])=>({id,path,source,type,bytes:bytes*2**30,available:available*2**30,readOnly:id==='scratch'}))});
+   if(path==='/api/storage/files/list'&&new URL(req.url()).searchParams.get('id')==='remote'){
+    const params=new URL(req.url()).searchParams,folder=params.get('path');
+    if(folder==='missing')return route.fulfill({status:400,json:{error:'Folder unavailable.'}});
+    if(folder==='snapshots'){
+     const query=params.get('q');
+     const entries=query==='recent'?[{kind:'folder',name:'Recent runs'}]:[];
+     return route.fulfill({json:{ok:true,truncated:!query,entries}});
+    }
+    const folders=folder==='archive'?['Experiments','Fine-tunes','Training data']:folder?[]:['archive','snapshots'];
+    return route.fulfill({json:{ok:true,truncated:false,entries:folders.map(name=>({kind:'folder',name}))}});
+   }
    if(path==='/api/storage/files/list')return route.fulfill({json:{ok:true,truncated:false,entries:[
     {kind:'folder',name:'Studio training set'},{kind:'folder',name:'Validation images'},
     {kind:'file',name:'Spring experiments.zip',allocated:8*2**30},{kind:'file',name:'README.md',allocated:8192}
@@ -381,7 +401,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    await page.goto('https://storage.test/storage'+suffix);
    await page.locator('#'+heading).waitFor();
   }
-  for(const width of [1440,390,320]){
+  for(const width of [1440,1024,820,768,390,320]){
    await page.setViewportSize({width,height:900});
    coldScan=width===320;
    await page.goto('https://storage.test/files?tab=storage&location=%2Fdata%2Ftraining');
@@ -398,12 +418,58 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert(await page.locator('#usage-path').evaluate(nav=>nav.clientHeight<=44&&nav.scrollWidth<=nav.clientWidth),'Folder navigation fits on one line at '+width);
    await page.screenshot({path:out+'/folder-'+width+'.png'});
    const menuFor=name=>page.getByRole('button',{name:'Actions for '+name,exact:true});
+   await menuFor('Spring experiments.zip').click();
+   await page.getByRole('menuitem',{name:'Rename / move…'}).click();
+   const picker=page.getByRole('dialog',{name:'Move or rename'});
+   const pickerPath=picker.getByLabel('Destination folder',{exact:true}),drives=picker.getByRole('combobox');
+   const moveHere=picker.getByRole('button',{name:'Move here'});
+   await picker.getByRole('button',{name:'Validation images'}).waitFor();
+   assert.equal(await pickerPath.inputValue(),'/data/training');
+   assert(await moveHere.isDisabled());
+   assert(await drives.locator('[value="scratch"]').evaluate(option=>option.disabled),'Read-only drives remain visible but cannot be selected');
+   assert.equal(await picker.getByRole('button',{name:'README.md'}).count(),0);
+   await drives.selectOption('remote');
+   await picker.getByRole('button',{name:'archive',exact:true}).click();
+   await picker.getByRole('button',{name:'Experiments'}).waitFor();
+   assert.equal(await pickerPath.inputValue(),sharePath+'/archive');
+   assert.equal(await picker.getByLabel('Name',{exact:true}).inputValue(),'Spring experiments.zip');
+   assert(await moveHere.isEnabled());
+   assert(await picker.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth),'Picker fits at '+width);
+   await page.screenshot({path:out+'/file-picker-'+width+'.png'});
+   if(width===1440){
+    await picker.getByRole('navigation',{name:'Folder path'}).getByRole('button',{name:'models',exact:true}).click();
+    await picker.getByRole('button',{name:'archive',exact:true}).waitFor();
+    await picker.getByRole('button',{name:'snapshots',exact:true}).click();
+    await picker.getByRole('searchbox',{name:'Find a folder'}).fill('recent');
+    await picker.getByRole('button',{name:'Recent runs'}).waitFor();
+    await picker.getByRole('button',{name:'Up one folder'}).click();
+    await picker.getByRole('button',{name:'archive',exact:true}).waitFor();
+    await picker.getByRole('button',{name:'Edit path'}).click();
+    await pickerPath.fill('/var/mnt/xur-smb/absent/folder');await pickerPath.press('Enter');
+    await picker.getByText(/not mounted/).waitFor();assert(await moveHere.isDisabled());
+    await pickerPath.fill('/data/training');await pickerPath.press('Enter');
+    await picker.getByRole('button',{name:'Validation images'}).waitFor();
+    assert.equal(await drives.inputValue(),'data');
+    await picker.getByRole('button',{name:'Edit path'}).click();
+    await pickerPath.fill(sharePath+'/missing');await pickerPath.press('Enter');
+    await picker.getByText('Folder unavailable.').waitFor();assert(await moveHere.isDisabled());
+    await pickerPath.fill(sharePath+'/archive/');await pickerPath.press('Enter');
+    const first=picker.getByRole('button',{name:'Experiments'});await first.waitFor();
+    await first.press('ArrowDown');await page.keyboard.press('Enter');
+    await picker.getByText('No subfolders here.').waitFor();
+    await moveHere.click();
+    await page.locator('#file-move-progress').getByText(/Moved to/).waitFor();
+    assert.deepEqual(fileMoves,[{source:'training/Spring experiments.zip',destinationId:'remote',destination:sharePath+'/archive/Fine-tunes/Spring experiments.zip'}]);
+    await page.getByRole('button',{name:'Dismiss',exact:true}).click();
+   }else await picker.getByRole('button',{name:'Cancel'}).click();
+   assert(fileMoves.length<=1,'Cancelling a move sends no mutation');
    await menuFor('Validation images').click();
    assert.equal(await page.getByRole('menuitem',{name:'Show in Move files'}).count(),0);
    await page.keyboard.press('Escape');
    await menuFor('Studio training set').click();
    await page.getByRole('menuitem',{name:'Rename / move…'}).click();
    await page.getByText(/Changing this path can break saved profiles/).waitFor();
+   assert(await picker.getByRole('button',{name:'Studio training set',exact:true}).isDisabled());
    await page.keyboard.press('Escape');
    if(width===1440){
     await menuFor('Studio training set').click();

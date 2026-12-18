@@ -12,8 +12,10 @@ namespace Xur.IO;
 public sealed partial class DirectoryTree : IDisposable
 {
     const int DirectoryFlag = 0x10000, NoFollow = 0x20000, CloseOnExec = 0x80000, NonBlock = 0x800;
-    const int AtNoFollow = 0x100, AtEmptyPath = 0x1000;
-    const uint BasicStats = 0x7ff, MountId = 0x1000;
+    const int AtNoFollow = 0x100, AtEmptyPath = 0x1000, AtStatxForceSync = 0x2000;
+    // CIFS can omit STATX_ATIME. Nothing in Metadata consumes access time.
+    // Keep every other basic field and the mount identity mandatory.
+    const uint RequiredStats = (0x7ff & ~0x20u) | 0x1000;
     public SafeFileHandle Root { get; }
     public Metadata Identity { get; }
     public DirectoryTree(string root)
@@ -81,11 +83,13 @@ public sealed partial class DirectoryTree : IDisposable
         }
         return false;
     }
-    public static Metadata Inspect(SafeFileHandle parent, string name = "")
+    public static Metadata Inspect(SafeFileHandle parent, string name = "", bool forceSync = false)
     {
         if (name.Length != 0) SingleName(name);
-        Check(Statx(parent, name, name.Length == 0 ? AtEmptyPath : AtNoFollow, BasicStats | MountId, out var metadata), "Item unavailable or changed");
-        if ((metadata.Mask & (BasicStats | MountId)) != (BasicStats | MountId)) throw new IOException("Required Linux file metadata is unavailable.");
+        int flags = name.Length == 0 ? AtEmptyPath : AtNoFollow;
+        if (forceSync) flags |= AtStatxForceSync;
+        Check(Statx(parent, name, flags, RequiredStats, out var metadata), "Item unavailable or changed");
+        if ((metadata.Mask & RequiredStats) != RequiredStats) throw new IOException("Required Linux file metadata is unavailable.");
         return metadata;
     }
     public static IEnumerable<string> Names(SafeFileHandle folder)

@@ -131,3 +131,57 @@
 .file-details dt{color:var(--muted)}
 .file-details dd{margin:0;white-space:pre-wrap}
 .file-details .actions a{margin-right:auto}
+.file-move{width:550px;max-height:calc(100dvh - 32px);box-shadow:0 18px 80px #0006}
+.file-move form,.file-move fieldset,.file-move label{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.file-move h2{margin:0;font-size:21px;line-height:1.25}
+.file-move-source{display:flex;align-items:center;gap:12px;min-width:0}
+#file-move-icon{display:flex;color:var(--accent)}
+#file-move-icon svg{width:26px;height:26px;stroke-width:1.5}
+.file-move-source div{min-width:0}
+.file-move-source strong,.file-move-source div span{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.file-move-source strong{font-weight:560}
+.file-move-source div span,.file-move p{color:var(--muted);font-size:14px;line-height:1.4}
+.file-move fieldset{border:none;padding:0;margin:0;min-width:0;gap:14px}
+.file-move label{gap:5px}
+#file-move-location{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px}
+#file-move-free{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+#file-move-drive{grid-column:1/-1}
+.file-move input,.file-move select{width:100%;font-size:15px;min-height:42px;margin:0}
+.file-move-address{display:grid;grid-template-columns:42px minmax(0,1fr) 44px;gap:7px;margin:5px 0 8px}
+.file-move-address button{padding-inline:10px}
+#file-move-crumbs{display:flex;align-items:center;margin:0;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:thin}
+#file-move-crumbs button{min-height:42px;padding-inline:6px;white-space:pre;flex:none;max-width:100%;display:block;overflow:hidden;text-overflow:ellipsis}
+#file-move-crumbs button[aria-current]{color:var(--text)!important;font-size:15px}
+#file-move-crumbs button+button::before{content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;border-right:1.5px solid var(--muted);border-top:1.5px solid var(--muted);transform:rotate(45deg);margin-right:14px}
+#file-move-crumbs button:focus-visible{outline-offset:-2px}
+.file-move input[aria-invalid=true]{border-color:var(--red)}
+.file-move-list{display:flex;flex-direction:column;background:var(--canvas);border:1px solid var(--rule);border-radius:var(--radius);overflow:hidden}
+#file-move-search{background:transparent;border:0;border-bottom:1px solid var(--rule);border-radius:0;flex:none}
+#file-move-folders{min-height:0;max-height:clamp(92px,24dvh,220px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#file-move-folders[inert]{opacity:.5}
+#file-move-folders button{display:flex;width:100%;justify-content:flex-start;min-height:44px;padding:7px 14px;gap:12px;border-radius:0;font:inherit;color:var(--text)!important;text-align:left}
+#file-move-folders .folder-icon{color:var(--accent)}
+#file-move-folders span{white-space:pre-wrap;overflow-wrap:anywhere}
+#file-move-folders button::after{content:"";width:7px;height:7px;flex:none;transform:rotate(45deg);border-top:1.5px solid var(--muted);border-right:1.5px solid var(--muted);margin-left:auto}
+#file-move-folders button:focus-visible,#file-move-search:focus-visible{outline-offset:-3px}
+.file-move p{margin:0}
+.file-move p:empty{display:none}
+#file-move-status{padding:16px 12px;text-align:center}
+#file-move-warning{color:var(--amber)}
+.file-move .actions{margin:0;gap:10px}
+.file-move .actions button{min-height:42px;padding-inline:18px}
+.file-move-progress{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--rule)}
+.file-move-progress span{flex:1 1 260px;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:no-preference){
+ .file-move button{transition:background-color .12s,filter .12s}
+ .file-move button:enabled:active{filter:brightness(.9)}
+}
+@media(max-width:600px),(max-height:680px){
+ .file-move{padding:16px;max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px)}
+ .file-move form,.file-move fieldset{gap:12px}
+ .file-move input,.file-move select{font-size:16px;min-height:44px}
+ .file-move-address{grid-template-columns:44px minmax(0,1fr) 44px;gap:6px}
+ #file-move-crumbs button{min-height:44px;min-width:44px}
+ .file-move .actions button{flex:1;min-height:44px;padding-inline:6px}
+ .file-move-source{gap:8px}
+}

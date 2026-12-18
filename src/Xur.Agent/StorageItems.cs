@@ -137,17 +137,27 @@ public sealed partial class DataStorage
     internal static Tree ReadTree(string key,string path,string drive,ref int budget)
     {
         using var parent=new DirectoryTree(Path.GetDirectoryName(path)!);
+        var nodes=ReadNodes(parent,parent.Root,Path.GetFileName(path),ref budget,path);
+        if((key.StartsWith(HubPrefix,StringComparison.Ordinal)||key.StartsWith("model-sets/",StringComparison.Ordinal))&&nodes[0].Stat.Kind!="folder")
+            throw new InvalidOperationException("The model location has an unexpected type.");
+        return new(key,path,drive,nodes);
+    }
+    // Ordinary cross-mount moves reject all links. Only a managed library
+    // item can nominate a root for its self-contained cache links.
+    internal static List<Node> ReadNodes(DirectoryTree root,SafeFileHandle parent,string item,ref int budget,string? linkRoot=null,bool forceSync=false)
+    {
         var nodes=new List<Node>();
         void Walk(SafeFileHandle folder,string name,string relative,int depth,ref int remaining)
         {
             if(--remaining<0||depth>128)throw new InvalidOperationException("Folder scan limit reached.");
-            var stat=DirectoryTree.Inspect(folder,name);
-            if(!parent.Within(stat)||stat.Kind=="special")throw new InvalidOperationException("This item contains a nested mount or special file.");
+            var stat=DirectoryTree.Inspect(folder,name,forceSync);
+            if(!root.Within(stat)||stat.Kind=="special")throw new InvalidOperationException("This item contains a nested mount or special file.");
             string? link=null;
             if(stat.Kind=="link")
             {
+                if(linkRoot==null)throw new InvalidOperationException("Folders containing symbolic links cannot move between drives.");
                 link=new FileInfo($"/proc/self/fd/{folder.DangerousGetHandle()}/{name}").LinkTarget;
-                if(depth==0||link==null||Path.IsPathRooted(link)||!Path.GetFullPath(link,Path.GetDirectoryName(Path.Combine(path,relative))!).StartsWith(path+"/",StringComparison.Ordinal))
+                if(depth==0||link==null||Path.IsPathRooted(link)||!Path.GetFullPath(link,Path.GetDirectoryName(Path.Combine(linkRoot,relative))!).StartsWith(linkRoot+"/",StringComparison.Ordinal))
                     throw new InvalidOperationException("A symbolic link leaves this item.");
             }
             nodes.Add(new(relative,stat,link));
@@ -157,10 +167,8 @@ public sealed partial class DataStorage
             foreach(var entry in DirectoryTree.Names(child).Take(remaining+1).Order(StringComparer.Ordinal))
                 Walk(child,entry,Path.Combine(relative,entry),depth+1,ref remaining);
         }
-        Walk(parent.Root,Path.GetFileName(path),"",0,ref budget);
-        if((key.StartsWith(HubPrefix,StringComparison.Ordinal)||key.StartsWith("model-sets/",StringComparison.Ordinal))&&nodes[0].Stat.Kind!="folder")
-            throw new InvalidOperationException("The model location has an unexpected type.");
-        return new(key,path,drive,nodes);
+        Walk(parent,item,"",0,ref budget);
+        return nodes;
     }
     static Bundle Describe(Tree[] trees)
     {
@@ -196,13 +204,17 @@ public sealed partial class DataStorage
     internal static void RemoveTree(Tree tree,Action? removed=null)
     {
         using var rootFolder=new DirectoryTree(Path.GetDirectoryName(tree.Path)!);
-        foreach(var node in tree.Nodes.AsEnumerable().Reverse())
+        RemoveNodes(rootFolder,rootFolder.Root,Path.GetFileName(tree.Path),tree.Nodes,removed);
+    }
+    internal static void RemoveNodes(DirectoryTree root,SafeFileHandle folder,string item,List<Node> nodes,Action? removed=null)
+    {
+        foreach(var node in nodes.AsEnumerable().Reverse())
         {
-            var (parent,name)=rootFolder.Parent(Path.Combine(Path.GetFileName(tree.Path),node.Relative));
+            var (parent,name)=DirectoryTree.Parent(folder,Path.Combine(item,node.Relative));
             using(parent)
             {
                 var now=DirectoryTree.Inspect(parent,name);
-                if(!rootFolder.Within(now)||!node.Stat.SameFile(now)||node.Stat.Kind!=now.Kind||
+                if(!root.Within(now)||!node.Stat.SameFile(now)||node.Stat.Kind!=now.Kind||
                     now.Kind!="folder"&&!node.Stat.Unchanged(now))
                     throw new IOException("The source changed.");
                 DirectoryTree.Delete(parent,name,now.Kind=="folder");

@@ -502,7 +502,7 @@ app.MapGet("/profile-switcher/session/{uid:int}",async Task<IResult>(int uid)=> 
     return Results.Json(session);
 });
 app.MapGet("/station-devices",async Task<IResult>()=>installer?Results.Conflict():Results.Json(StationDeviceInventoryReader.Read(await GpuInventory.Observe())));
-StationFiles.Map(app,installer);
+StationFiles.Map(app,installer,workloads);
 var steamStorage=new SteamStorage(Path.Combine(stateDir,"steam-storage"));
 app.MapGet("/steam-storage",()=>installer?Results.Conflict():Results.Json(steamStorage.Status()));
 if(!installer)_=Task.Run(()=>steamStorage.Run(app.Lifetime.ApplicationStopping));

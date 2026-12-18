@@ -16,6 +16,11 @@ public static class FileEndpointTests
         var builder=WebApplication.CreateBuilder();builder.Logging.ClearProviders();builder.WebHost.ConfigureKestrel(k=>k.ListenUnixSocket(directory+"/agent.sock"));
         await using var agent=builder.Build();string? received=null;var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         agent.MapGet("/files/list",()=>Results.Json(new{ok=true,entries=Array.Empty<object>()}));
+        agent.MapPost("/storage/files/move",async(HttpContext ctx)=>{
+            received=await new StreamReader(ctx.Request.Body).ReadToEndAsync();
+            return Results.Json(new{ok=true,transfer=new{id="job",busy=true}},statusCode:202);
+        });
+        agent.MapGet("/storage/files/transfer",()=>Results.Json(new{transfer=new{id="job",busy=false,stage="Complete"}}));
         agent.MapPost("/storage/files/delete",async(HttpContext ctx)=>{received=await new StreamReader(ctx.Request.Body).ReadToEndAsync();return Results.BadRequest(new{error="Delete confirmation is required."});});
         agent.MapGet("/storage/files/download",async(HttpContext ctx)=>
         {
@@ -28,9 +33,14 @@ public static class FileEndpointTests
         control.MapStationFiles(device);
         try
         {
+            await StorageFileMoveTests.Run(directory,check);
             await agent.StartAsync();await control.StartAsync();using var client=new HttpClient{BaseAddress=new Uri(control.Urls.Single()),Timeout=TimeSpan.FromSeconds(10)};
             using var listing=await client.GetAsync("/api/files/list?user=station&path=");
             check(listing.IsSuccessStatusCode&&listing.Headers.CacheControl?.NoStore==true,"File listing proxy is available and explicitly uncached");
+            using var moved=await client.PostAsJsonAsync("/api/storage/files/move?id=mount&path=folder",new{destinationId="share",destination="/share/new"});
+            check(moved.StatusCode==HttpStatusCode.Accepted&&received?.Contains("destinationId")==true&&received.Contains("/share/new"),"The file proxy forwards the chosen destination mount and absolute path");
+            using var progress=await client.GetAsync("/api/storage/files/transfer");
+            check(progress.IsSuccessStatusCode&&progress.Headers.CacheControl?.NoStore==true&&(await progress.Content.ReadAsStringAsync()).Contains("Complete"),"Files can observe an uncached agent transfer without resubmitting it");
             using var deleted=await client.PostAsJsonAsync("/api/storage/files/delete?id=mount&path=folder",new{confirm=false});
             check(deleted.StatusCode==HttpStatusCode.BadRequest&&received?.Contains("false")==true&&(await deleted.Content.ReadAsStringAsync()).Contains("confirmation"),"File mutations forward confirmation and preserve agent errors");
             using var response=await client.GetAsync("/api/storage/files/download?id=mount&path=folder",HttpCompletionOption.ResponseHeadersRead);

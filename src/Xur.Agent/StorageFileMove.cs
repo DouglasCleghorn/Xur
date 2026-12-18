@@ -1,0 +1,233 @@
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+using Xur.Domain;
+using Xur.IO;
+using Xur.Util;
+
+namespace Xur.Agent;
+
+public record FileMoveStatus(string Id,string Name,string Destination,bool Busy,string Stage,int Completed=0,int Total=0,string? Error=null);
+
+public sealed partial class WorkloadRuntime
+{
+    volatile FileMoveStatus? fileTransfer;
+    public FileMoveStatus? FileTransfer=>fileTransfer;
+
+    // Large copies outlive the HTTP request. Share the storage mutation slot
+    // with managed moves and application updates, without unloading a profile.
+    internal async Task<FileMoveStatus> MoveFile(StorageMount source,string path,StorageMount destination,string target,CancellationToken stopping)
+    {
+        StorageFileMove.Validate(source,path,destination,target);
+        if(!await gate.WaitAsync(0))throw new InvalidOperationException("Wait for the current workload change before moving files.");
+        try
+        {
+            if(StorageMoveBusy||File.Exists("/var/lib/xur/app/maintenance"))
+                throw new InvalidOperationException("Wait for the current storage move or update to finish.");
+            var job=new FileMoveStatus(Guid.NewGuid().ToString("N"),Path.GetFileName(path),Path.Combine(destination.Path,target),true,"Checking");
+            fileTransfer=job;
+            storageMove=Task.Run(async()=>
+            {
+                try
+                {
+                    await StorageFileMove.Run(source,path,destination,target,storage.FlushCopy,
+                        (stage,completed,total)=>fileTransfer=job with{Stage=stage,Completed=completed,Total=total},stopping);
+                    fileTransfer=job with{Busy=false,Stage="Complete"};
+                }
+                catch(Exception e)
+                {
+                    fileTransfer=job with{Busy=false,Stage="Failed",Error=Redaction.Logs(e.Message)};
+                }
+                finally{StationFiles.InvalidateSizes();}
+            });
+            return job;
+        }
+        finally{gate.Release();}
+    }
+}
+
+// Only storage-to-storage moves use this path. Same-mount renames and all
+// workstation mutations still run as the selected user in the file utility.
+internal static class StorageFileMove
+{
+    static bool Network(StorageMount mount)=>mount.Type is "cifs" or "nfs" or "nfs4";
+
+    internal static void Validate(StorageMount from,string path,StorageMount to,string target)
+    {
+        if(from.ReadOnly||to.ReadOnly)throw new InvalidOperationException("Both locations must be writable.");
+        if(from.Id==to.Id||from.MountId==0||to.MountId==0||Network(from)&&from.Type!="cifs"||Network(to)&&to.Type!="cifs")
+            throw new InvalidOperationException("Choose a mounted local drive or SMB share.");
+        try
+        {
+            if(DirectoryTree.Parts(path).Length>0&&DirectoryTree.Parts(target).Length>0)return;
+        }
+        catch(ArgumentException){ }
+        throw new InvalidOperationException("Choose an item and a destination inside the selected locations.");
+    }
+
+    static void CheckParent(StorageMount mount,string path,SafeFileHandle pinned)
+    {
+        using var current=new DirectoryTree(mount.Path);
+        using var parent=current.Open(Path.GetDirectoryName(path)??"",true);
+        DirectoryTree.Verify(DirectoryTree.Inspect(pinned),parent);
+    }
+
+    static bool SameChangeTime(DirectoryTree.Metadata a,DirectoryTree.Metadata b)=>
+        a.ChangedSeconds==b.ChangedSeconds&&a.ChangedNanoseconds==b.ChangedNanoseconds;
+
+    static void CheckTree(DirectoryTree root,SafeFileHandle parent,string name,List<DataStorage.Node> expected,bool original)
+    {
+        var remaining=expected.Count;
+        var actual=DataStorage.ReadNodes(root,parent,name,ref remaining,forceSync:true);
+        if(remaining!=0||actual.Zip(expected).Any(p=>p.First.Relative!=p.Second.Relative||
+            !p.First.Stat.SameFile(p.Second.Stat)||p.First.Stat.Kind!=p.Second.Stat.Kind||
+            p.First.Stat.Kind=="file"&&!p.First.Stat.Unchanged(p.Second.Stat)||
+            (original||p.First.Stat.Kind=="file")&&!SameChangeTime(p.First.Stat,p.Second.Stat)))
+            throw new IOException("The source or destination changed during the move.");
+    }
+
+    internal static async Task Run(StorageMount from,string path,StorageMount to,string target,Func<string,Task> flush,
+        Action<string,int,int> report,CancellationToken token)
+    {
+        Validate(from,path,to,target);
+        using var source=new DirectoryTree(from.Path);
+        using var destination=new DirectoryTree(to.Path);
+        if(source.Identity.Mount!=from.MountId||destination.Identity.Mount!=to.MountId)
+            throw new IOException("A drive or share changed. Refresh Files and select the folder again.");
+        var (src,item)=source.Parent(path);
+        using var sourceParent=src;
+        var (dst,name)=destination.Parent(target);
+        using var destinationParent=dst;
+        if(Linux.Inspect(DirectoryTree.ChildPath(dst,name))!=null)
+            throw new IOException("That name is already in use. Choose another name or folder.");
+        var budget=250000;
+        // A recently renamed SMB file can still have the old ctime in the
+        // client's attribute cache. Take every snapshot from the server.
+        var nodes=DataStorage.ReadNodes(source,src,item,ref budget,forceSync:true);
+        var files=nodes.Where(n=>n.Stat.Kind=="file").ToArray();
+        if(to.UsageAvailable&&files.Sum(n=>checked((long)n.Stat.Size))>to.Available)
+            throw new IOException("There is not enough space in the destination folder.");
+        // A bind alias can point back inside the source through a different mount.
+        var parentIdentity=DirectoryTree.Inspect(dst);
+        if(nodes.Any(n=>n.Stat.DeviceMajor==parentIdentity.DeviceMajor&&n.Stat.DeviceMinor==parentIdentity.DeviceMinor&&n.Stat.Inode==parentIdentity.Inode))
+            throw new IOException("Choose a folder outside the item being moved.");
+        token.ThrowIfCancellationRequested();
+        var staging=".xur-move-"+Guid.NewGuid().ToString("N")+".partial";
+        DirectoryTree.CreateDirectory(dst,staging,0x1c0);
+        using var stage=DirectoryTree.Child(dst,staging,true);
+        var created=new List<DataStorage.Node>();
+        var published=false;
+        var completed=0;
+        try
+        {
+            foreach(var node in nodes)
+            {
+                token.ThrowIfCancellationRequested();
+                var (parent,leaf)=DirectoryTree.Parent(stage,Path.Combine("data",node.Relative));
+                using(parent)
+                {
+                    if(node.Stat.Kind=="folder")
+                    {
+                        DirectoryTree.CreateDirectory(parent,leaf,0x1c0);
+                        created.Add(new(node.Relative,DirectoryTree.Inspect(parent,leaf),null));
+                        continue;
+                    }
+                    report("Copying",completed,files.Length);
+                    var (inputParent,inputName)=DirectoryTree.Parent(src,Path.Combine(item,node.Relative));
+                    using var handle=inputParent;
+                    using var input=DirectoryTree.Child(handle,inputName);
+                    if(!node.Stat.Unchanged(DirectoryTree.Inspect(input)))throw new IOException("A source file changed.");
+                    DirectoryTree.PrepareForSeeking(input);
+                    await using var original=new FileStream(input,FileAccess.Read);
+                    TransferReceipt receipt;
+                    await using(var output=new FileStream(DirectoryTree.ChildPath(parent,leaf),new FileStreamOptions{
+                        Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite}))
+                    {
+                        created.Add(new(node.Relative,DirectoryTree.Inspect(output.SafeFileHandle),null));
+                        receipt=await StreamTransfer.Copy(original,output,checked((long)node.Stat.Size),cancellationToken:token);
+                        output.Flush(true);
+                    }
+                    // SMB can finalize write timestamps on close. Reopen the exact
+                    // inode and verify the bytes and metadata that readers see.
+                    report("Verifying",completed,files.Length);
+                    using var reopened=DirectoryTree.Child(parent,leaf);
+                    DirectoryTree.Verify(created[^1].Stat,reopened);
+                    DirectoryTree.PrepareForSeeking(reopened);
+                    await using var copy=new FileStream(reopened,FileAccess.Read);
+                    var before=DirectoryTree.Inspect(copy.SafeFileHandle,forceSync:true);
+                    var hash=await SHA256.HashDataAsync(copy,token);
+                    var verified=DirectoryTree.Inspect(copy.SafeFileHandle,forceSync:true);
+                    if((ulong)receipt.Bytes!=node.Stat.Size||Convert.ToHexStringLower(hash)!=receipt.Sha256||!SameChangeTime(before,verified))
+                        throw new IOException("The copied file failed verification.");
+                    if(!Network(to))
+                    {
+                        SetMetadata(copy.SafeFileHandle,node.Stat);
+                        verified=DirectoryTree.Inspect(copy.SafeFileHandle);
+                    }
+                    created[^1]=new(node.Relative,verified,null);
+                    completed++;
+                }
+            }
+            // Set folder timestamps and permissions only after their children exist.
+            foreach(var node in nodes.AsEnumerable().Reverse().Where(n=>n.Stat.Kind=="folder"))
+            {
+                var (parent,leaf)=DirectoryTree.Parent(stage,Path.Combine("data",node.Relative));
+                using(parent)
+                using(var folder=DirectoryTree.Child(parent,leaf,true))SetMetadata(folder,node.Stat);
+            }
+            report("Finishing",completed,files.Length);
+            CheckParent(from,path,src);
+            CheckParent(to,target,dst);
+            CheckTree(source,src,item,nodes,true);
+            CheckTree(destination,stage,"data",created,false);
+            token.ThrowIfCancellationRequested();
+            DirectoryTree.Move(stage,"data",dst,name);
+            published=true;
+            // A rename changes the top-level inode's ctime. Capture that change
+            // before flushing so a subsequent same-size rewrite with a restored
+            // mtime cannot authorize deleting the original.
+            if(created[0].Stat.Kind=="file")
+            {
+                var renamed=DirectoryTree.Inspect(dst,name,forceSync:true);
+                if(!created[0].Stat.Unchanged(renamed))throw new IOException("The destination changed during the move.");
+                created[0]=new("",renamed,null);
+            }
+            await flush(to.Path);
+            CheckParent(from,path,src);
+            CheckParent(to,target,dst);
+            CheckTree(source,src,item,nodes,true);
+            CheckTree(destination,dst,name,created,false);
+            token.ThrowIfCancellationRequested();
+            DataStorage.RemoveNodes(source,src,item,nodes);
+        }
+        catch(Exception e) when(published)
+        {
+            throw new IOException("The destination was created. Check both locations before removing any originals. "+e.Message,e);
+        }
+        finally
+        {
+            // Do not recursively delete a staging path another process may own.
+            try
+            {
+                if(!published)foreach(var entry in created.AsEnumerable().Reverse())
+                {
+                    var (parent,leaf)=DirectoryTree.Parent(stage,Path.Combine("data",entry.Relative));
+                    using(parent)
+                        if(entry.Stat.SameFile(DirectoryTree.Inspect(parent,leaf)))
+                            DirectoryTree.Delete(parent,leaf,entry.Stat.Kind=="folder");
+                }
+                DirectoryTree.Verify(DirectoryTree.Inspect(dst,staging),stage);
+                DirectoryTree.Delete(dst,staging,true);
+            }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){ /* Leave unexpected entries alone. */ }
+        }
+
+        void SetMetadata(SafeFileHandle entry,DirectoryTree.Metadata original)
+        {
+            // CIFS uses the share's mapped permissions. Do not import synthetic
+            // identities or privileged mode bits from a different filesystem.
+            if(Network(to))return;
+            if(!Network(from))Linux.SetMetadata(entry,(uint)(original.Mode&0x1ff),original.Uid,original.Gid);
+            File.SetLastWriteTimeUtc(entry,DateTimeOffset.FromUnixTimeSeconds(original.ModifiedSeconds).UtcDateTime.AddTicks(original.ModifiedNanoseconds/100));
+        }
+    }
+}
