@@ -5,9 +5,9 @@ public static class FileEndpoints
     {
         foreach(var prefix in new[]{"/files","/storage/files"})
         {
-            foreach(var action in new[]{"roots","list","size","download","move","delete"})
+            foreach(var action in new[]{"roots","list","size","download","move","delete","transfer"})
             {
-                if(prefix=="/storage/files"&&action=="roots")continue;
+                if(prefix=="/storage/files"&&action=="roots"||prefix=="/files"&&action=="transfer")continue;
                 app.MapMethods("/api"+prefix+"/"+action,[action is "move" or "delete"?"POST":"GET"],async(HttpContext ctx)=>
                 {
                     using var request=new HttpRequestMessage(new HttpMethod(ctx.Request.Method),prefix+"/"+action+ctx.Request.QueryString);

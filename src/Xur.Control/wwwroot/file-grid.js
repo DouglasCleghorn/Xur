@@ -233,24 +233,28 @@
    }
    if(row.kind==='folder'||row.kind==='root')add('Refresh folder size','refresh',()=>refreshSize(row));
    if(!selected?.readOnly&&['file','folder','link','special'].includes(row.kind)){
-    add('Rename / move…','move',()=>change(row,'move'));
-    add('Delete…','delete',()=>change(row,'delete')).classList.add('destructive');
+    add('Rename / move…','move',()=>move(row));
+    add('Delete…','delete',()=>remove(row)).classList.add('destructive');
    }
    document.body.append(menu);menu.showPopover?.();const rect=anchor.getBoundingClientRect();menu.style.left=Math.max(12,Math.min(rect.right-280,innerWidth-292))+'px';menu.style.top=Math.max(12,Math.min(rect.bottom+4,innerHeight-menu.offsetHeight-12))+'px';
    const items=[...menu.querySelectorAll('[role=menuitem]')];items[0].focus();menu.onkeydown=e=>{if(e.key==='Escape'){closeMenu();anchor.focus();}else if(e.key==='Tab'){closeMenu();anchor.focus();}else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const i=items.indexOf(document.activeElement);items[e.key==='Home'?0:e.key==='End'?items.length-1:(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();}};
   }
-  function change(row,action){
-   const relative=target(row),destinationUrl=url(action,relative),generation=version,dialog=element('dialog',null,'file-dialog'),title=element('h2',action==='delete'?'Delete '+row.name+'?':'Rename / move '+row.name);title.id='file-operation-title';dialog.setAttribute('aria-labelledby',title.id);dialog.append(title);
-   const form=element('form'),error=element('p');error.setAttribute('role','alert');let input;
-   if(action==='delete')form.append(element('p','Permanently delete '+absolute(relative)+(row.kind==='folder'?' and all its contents':'')+'? This cannot be undone.'));
-   else{const label=element('label','Destination path');input=element('input');input.value=relative;input.required=true;input.maxLength=4096;label.append(input);form.append(label,element('p','Relative to '+absolute('')+'. Use a new name or an existing destination folder plus the name. Existing items are never overwritten.','secondary-text'));}
-   if(action==='move'&&managed.has(fullPath(row))){
-    const warning=element('p','Changing this path can break saved profiles.','warning');
-    if(moveUrl(row))warning.append(' To change drives, use ',window.xurFileLink('Move files',moveUrl(row)),'.');
-    form.append(warning);
-   }
-   const actions=element('div',null,'actions'),cancel=button('Cancel',()=>dialog.close(),'secondary'),submit=element('button',action==='delete'?'Delete':'Move');submit.type='submit';submit.prepend(icon(action==='delete'?'delete':'move'));actions.append(cancel,submit);form.append(error,actions);dialog.append(form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();if(input){input.focus();input.select();}else cancel.focus();
-   form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;cancel.disabled=true;error.textContent='';try{await get(destinationUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:action==='delete',destination:input?.value})});dialog.close();if(generation===version)await open(selected,path,false);}catch(e){error.textContent=e.message;submit.disabled=false;cancel.disabled=false;}};
+  const reload=()=>open(selected,path,false);
+  const transfers=storage?window.xurFileTransfers(get,reload):null;
+  function move(row){
+   const generation=version;
+   window.xurFileMove({
+    row,storage,source:selected,folder:path,moveUrl:moveUrl(row),managed:managed.has(fullPath(row)),
+    icon,get,size,url,postUrl:url('move',target(row)),
+    done:job=>{if(job)transfers.watch(job);else if(generation===version)reload();}
+   });
+  }
+  function remove(row){
+   const relative=target(row),destinationUrl=url('delete',relative),generation=version,dialog=element('dialog',null,'file-dialog'),title=element('h2','Delete '+row.name+'?');title.id='file-operation-title';dialog.setAttribute('aria-labelledby',title.id);dialog.append(title);
+   const form=element('form'),error=element('p');error.setAttribute('role','alert');
+   form.append(element('p','Permanently delete '+absolute(relative)+(row.kind==='folder'?' and all its contents':'')+'? This cannot be undone.'));
+   const actions=element('div',null,'actions'),cancel=button('Cancel',()=>dialog.close(),'secondary'),submit=element('button','Delete');submit.type='submit';submit.prepend(icon('delete'));actions.append(cancel,submit);form.append(error,actions);dialog.append(form);document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();cancel.focus();
+   form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;cancel.disabled=true;error.textContent='';try{await get(destinationUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})});dialog.close();if(generation===version)await reload();}catch(e){error.textContent=e.message;submit.disabled=false;cancel.disabled=false;}};
   }
   function breadcrumb(){
    const segments=[];
@@ -343,10 +347,7 @@
    const q=new URLSearchParams(location.search),requested=storage?q.get('location'):null;
    let folder=q.get(storage?'folder':'path')||'';
    if(requested){
-    const managed=requested.match(/^\/var\/mnt\/(?:xur|xur-smb)\/[^/]+/)?.[0];
-    const devicePath=/^\/dev\/[^:]+:(?:\/|$)/.test(requested);
-    selected=devicePath?null:roots.filter(r=>(!managed||r.path===managed||r.path.startsWith(managed+'/'))&&
-     (requested===r.path||requested.startsWith(r.path.replace(/\/$/,'')+'/'))).sort((a,b)=>b.path.length-a.path.length)[0];
+    selected=window.xurFileLocation(roots,requested);
     if(!selected){rows=[];grid.setGridOption('rowData',[]);nav.replaceChildren();folderSize=null;reportTotal();status.textContent='This storage location is not mounted. Connect its drive or network share, then refresh.';return;}
     folder=requested.slice(selected.path.replace(/\/$/,'').length).replace(/^\//,'');
    }else selected=roots.find(r=>r[storage?'id':'username']===q.get(storage?'mount':'user'))||(storage?null:roots[0]);

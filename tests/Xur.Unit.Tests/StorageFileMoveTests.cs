@@ -1,0 +1,110 @@
+using Xur.Agent;
+using Xur.Domain;
+using Xur.IO;
+
+static class StorageFileMoveTests
+{
+    public static async Task Run(string root,Action<bool,string> check)
+    {
+        var home=Directory.CreateDirectory(root+"/home").FullName;
+        var share=Directory.CreateDirectory(root+"/share").FullName;
+        var local=Mount(home,"ext4");
+        var remote=Mount(share,"cifs");
+        static StorageMount Mount(string path,string type)
+        {
+            using var tree=new DirectoryTree(path);
+            return new(path,path,path,type,1000000,0,1000000,false,false,false){MountId=tree.Identity.Mount};
+        }
+        static async Task<bool> Reject(Func<Task> action)
+        {
+            try{await action();return false;}
+            catch(Exception e) when(e is InvalidOperationException or IOException or OperationCanceledException){return true;}
+        }
+        check(StationFiles.MoveDestination(home,home+"/folder/名字.log")=="folder/名字.log"&&
+            StationFiles.MoveDestination("/","/folder/file")=="folder/file"&&
+            StationFiles.MoveDestination(home,"folder/file")=="folder/file","Move accepts absolute paths within the selected root and existing relative destinations");
+        foreach(var path in new[]{home,home+"/",home+"2/file","/escape",home+"/a/../file",home+"//file","/","./file","../other","file\0"})
+            check(await Reject(()=>Task.FromResult(StationFiles.MoveDestination(home,path))),"Invalid destination stays outside the file utility");
+
+        Task Move(string path,string target,Action<string>? step=null,Func<string,Task>? flush=null,StorageMount? to=null,CancellationToken token=default)=>
+            StorageFileMove.Run(local,path,to??remote,target,flush??(_=>Task.CompletedTask),(stage,_,_)=>step?.Invoke(stage),token);
+        var folder=Directory.CreateDirectory(home+"/Folder/Space & folders").FullName;
+        Directory.CreateDirectory(home+"/Folder/empty");
+        Directory.CreateDirectory(share+"/archive");
+        var data=new byte[128*1024+5];Random.Shared.NextBytes(data);
+        File.WriteAllBytes(folder+"/测试",data);
+        File.WriteAllText(home+"/Folder/.hidden","contents");
+        var verified=false;
+        await Move("Folder","archive/renamed",stage=>{
+            if(stage=="Verifying")verified=true;
+            check(Directory.Exists(home+"/Folder")&&!Directory.Exists(share+"/archive/renamed"),"A partial copy is never published under the final name");
+        },_=>{
+            check(verified&&Directory.Exists(home+"/Folder")&&Directory.Exists(share+"/archive/renamed"),"Published copy is flushed before source removal");
+            return Task.CompletedTask;
+        });
+        check(!Directory.Exists(home+"/Folder")&&Directory.Exists(share+"/archive/renamed/empty")&&
+            File.ReadAllText(share+"/archive/renamed/.hidden")=="contents"&&
+            File.ReadAllBytes(share+"/archive/renamed/Space & folders/测试").SequenceEqual(data),"Moving a folder preserves empty directories, hidden files and all bytes");
+        await StorageFileMove.Run(remote,"archive/renamed",local,"back",_=>Task.CompletedTask,(_,_,_)=>{},default);
+        check(Directory.Exists(home+"/back/empty")&&!Directory.Exists(share+"/archive/renamed"),"An SMB folder can move back to a local drive");
+
+        File.WriteAllText(home+"/source","original");
+        File.WriteAllText(share+"/taken","existing");
+        Directory.CreateSymbolicLink(share+"/link",home);
+        Directory.CreateSymbolicLink(home+"/back/link",share);
+        check(await Reject(()=>Move("source","taken"))&&File.ReadAllText(share+"/taken")=="existing","A transfer never overwrites a destination");
+        check(await Reject(()=>Move("source","link/escape"))&&!File.Exists(home+"/escape")&&
+            await Reject(()=>Move("back","with-link"))&&!Directory.Exists(share+"/with-link"),"Cross-drive transfers reject directory links on either side");
+        check(await Reject(()=>Move("source","target",to:remote with{ReadOnly=true}))&&
+            await Reject(()=>Move("source","target",to:remote with{MountId=remote.MountId+1}))&&
+            await Reject(()=>Move("source","target",to:remote with{Available=1})),"Read-only, replaced and full destinations cannot receive a move");
+        check(await Reject(()=>Move("../escape","target"))&&await Reject(()=>Move("source","../escape"))&&
+            await Reject(()=>Move("source","/outside"))&&await Reject(()=>Move("","target")),"Transfer paths cannot escape a drive or change its root");
+        check(await Reject(()=>Move("source","target",stage=>{if(stage=="Finishing")File.AppendAllText(home+"/source"," changed");}))&&
+            !File.Exists(share+"/target")&&File.ReadAllText(home+"/source")=="original changed","A changed source prevents publication and cleanup");
+        check(await Reject(()=>Move("source","target",stage=>{if(stage=="Finishing")File.WriteAllText(share+"/target","race");}))&&
+            File.ReadAllText(share+"/target")=="race"&&File.Exists(home+"/source"),"A late destination collision cannot be overwritten");
+        check(await Reject(()=>Move("source","corrupt",stage=>{
+            if(stage=="Verifying")File.WriteAllText(Directory.GetDirectories(share,".xur-move-*").Single()+"/data","different bytes!");
+        }))&&!File.Exists(share+"/corrupt")&&File.Exists(home+"/source"),"Verification reads the closed copy again and rejects corrupt data");
+        using var stop=new CancellationTokenSource();
+        check(await Reject(()=>Move("source","cancelled",stage=>{if(stage=="Verifying")stop.Cancel();},token:stop.Token))&&
+            !File.Exists(share+"/cancelled")&&!Directory.EnumerateDirectories(share,".xur-move-*").Any(),"Cancellation leaves the source and clears known staging data");
+        check(await Reject(()=>Move("source","unsynced",flush:_=>throw new IOException("flush failed")))&&
+            File.Exists(home+"/source")&&File.Exists(share+"/unsynced"),"A failed flush retains the original and the published copy");
+        check(await Reject(()=>Move("source","replaced",flush:_=>{File.AppendAllText(share+"/replaced","!");return Task.CompletedTask;}))&&
+            File.Exists(home+"/source"),"A changed destination blocks source removal");
+        check(await Reject(()=>Move("source","rewritten",to:remote with{Type="xfs"},flush:async _=>{
+            var path=share+"/rewritten";
+            var modified=File.GetLastWriteTimeUtc(path);
+            await Task.Delay(25);
+            File.WriteAllText(path,new string('!',"original changed".Length));
+            File.SetLastWriteTimeUtc(path,modified);
+        }))&&File.ReadAllText(home+"/source")=="original changed",
+            "Rewriting the published file with the same size and restored timestamp keeps the original");
+        await Move("source","copied",to:remote with{Type="xfs"});
+        check(!File.Exists(home+"/source")&&File.ReadAllText(share+"/copied")=="original changed","Local-to-local moves use verified bytes");
+
+        var reached=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var storage=new DataStorage(root,async(exe,args,seconds)=>{
+            if(exe!="sync")throw new InvalidOperationException("Unexpected file move command");
+            reached.SetResult();
+            await finish.Task.WaitAsync(timeout.Token);
+            return new(0,"");
+        });
+        var runtime=new WorkloadRuntime(root+"/runtime",new RecipeCatalog("catalog"),dataStorage:storage);
+        File.WriteAllText(home+"/busy","ready");
+        var job=await runtime.MoveFile(local,"busy",remote,"result",timeout.Token);
+        await reached.Task.WaitAsync(timeout.Token);
+        try
+        {
+            check(job.Busy&&runtime.StorageMoveBusy&&runtime.FileTransfer?.Id==job.Id&&File.Exists(home+"/busy"),"The transfer stays visible and holds the storage slot until the flush finishes");
+            check(await Reject(()=>runtime.MoveFile(local,"busy",remote,"duplicate",timeout.Token)),"A second move cannot start while the first is still copying");
+        }
+        finally{finish.TrySetResult();}
+        while(runtime.StorageMoveBusy)await Task.Delay(10,timeout.Token);
+        check(runtime.FileTransfer is {Busy:false,Stage:"Complete"}&&!File.Exists(home+"/busy")&&File.ReadAllText(share+"/result")=="ready","The completed background job reports success after cleanup");
+    }
+}

@@ -40,6 +40,14 @@
  window.xurFileTabs=select;
  window.addEventListener('popstate',select);
  select();
+ // An offline managed drive must never resolve to its empty parent on the
+ // system disk. Nested mounts belong to their own Files location.
+ window.xurFileLocation=(roots,path)=>{
+  const managed=path.match(/^\/var\/mnt\/(?:xur|xur-smb)\/[^/]+/)?.[0];
+  if(/^\/dev\/[^:]+:(?:\/|$)/.test(path))return null;
+  return roots.filter(r=>(!managed||r.path===managed||r.path.startsWith(managed+'/'))&&
+   (path===r.path||path.startsWith(r.path.replace(/\/$/,'')+'/'))).sort((a,b)=>b.path.length-a.path.length)[0];
+ };
  window.xurFileNavigation=(nav,segments,up)=>{
   nav.replaceChildren();
   if(up){

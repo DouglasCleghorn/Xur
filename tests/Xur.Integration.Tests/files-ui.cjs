@@ -10,6 +10,7 @@ const fs=require('fs'),assert=require('assert/strict');
  await context.route('http://files.test/**',async r=>{
   const u=new URL(r.request().url());
   if(u.pathname==='/api/storage/usage')return r.fulfill({status:503,json:{error:'Snapshot temporarily unavailable'}});
+  if(u.pathname==='/api/storage/files/transfer')return r.fulfill({json:{transfer:null}});
   if(usageScenario&&u.pathname==='/api/storage/mounts')return r.fulfill({json:[['ssd','/var'],['etc','/etc'],['broken','/unreadable']].map(([id,path])=>({id,path,source:'/dev/nvme0n1p2',uuid:'shared-fixture',bytes:2000000000000,available:id==='broken'?0:600000000000,usageAvailable:id!=='broken',readOnly:false}))});
   if(usageScenario&&u.pathname==='/api/storage/files/size'){
    sizes.push(u.href);const id=u.searchParams.get('id'),path=u.searchParams.get('path');
@@ -31,7 +32,7 @@ const fs=require('fs'),assert=require('assert/strict');
   if(u.pathname==='/api/files/list'){listingCalls++;const data=u.searchParams.get('path')?[{name:'steam-123.log',kind:'file',bytes:128,modified:1700000000}]:structuredClone(items);return r.fulfill({json:{ok:true,entries:data,truncated:false}});}
   if(r.request().method()==='POST'){
    const body=r.request().postDataJSON();mutations.push({path:u.pathname,target:u.searchParams.get('path'),body});
-   if(u.pathname.endsWith('/move')){items.find(i=>i.name===u.searchParams.get('path')).name=body.destination;}
+   if(u.pathname.endsWith('/move')){items.find(i=>i.name===u.searchParams.get('path')).name=body.destination.split('/').at(-1);}
    if(u.pathname.endsWith('/delete'))items=items.filter(i=>i.name!==u.searchParams.get('path'));
    return r.fulfill({json:{ok:true}});
   }
@@ -90,9 +91,25 @@ const fs=require('fs'),assert=require('assert/strict');
   assert((await page.getByRole('menuitem',{name:'Download ZIP (uncompressed)',exact:true}).getAttribute('href')).includes('format=stored'));
   await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Actions for steam-123.log',exact:true}).click();await page.getByRole('menuitem',{name:'Rename / move…',exact:true}).click();
-  await page.getByLabel('Destination path',{exact:true}).fill('renamed.log');await page.getByRole('button',{name:'Move',exact:true}).click();
+  const picker=page.getByRole('dialog',{name:'Move or rename'}),address=picker.getByLabel('Destination folder',{exact:true});
+  assert(await picker.getByRole('combobox').count()===0);
+  assert.equal(await address.inputValue(),'/var/home/station');
+  await picker.getByRole('button',{name:'.local',exact:true}).click();
+  await picker.getByText('No subfolders here.').waitFor();
+  assert.equal(await address.inputValue(),'/var/home/station/.local');
+  assert(await picker.getByRole('button',{name:'Move here'}).isEnabled());
+  await picker.getByRole('button',{name:'Edit path'}).click();
+  await address.fill('/var/home/station2');await address.press('Enter');
+  await picker.getByText(/Choose a folder inside/).waitFor();
+  assert(await picker.getByRole('button',{name:'Move here'}).isDisabled());
+  await address.fill('/var/home/station/');await address.press('Enter');
+  await picker.getByRole('button',{name:'.local',exact:true}).waitFor();
+  await picker.getByLabel('Name',{exact:true}).fill('../escape');
+  await picker.getByRole('alert').filter({hasText:/single name/}).waitFor();
+  assert(await picker.getByRole('button',{name:'Rename',exact:true}).isDisabled());
+  await picker.getByLabel('Name',{exact:true}).fill('renamed.log');await picker.getByRole('button',{name:'Rename',exact:true}).click();
   await page.getByRole('button',{name:'Actions for renamed.log',exact:true}).waitFor();
-  assert(mutations.at(-1).body.destination==='renamed.log');
+  assert.deepEqual(mutations.at(-1).body,{destination:'/var/home/station/renamed.log'});
   await page.getByRole('button',{name:'Actions for renamed.log',exact:true}).click();await page.getByRole('menuitem',{name:'Delete…',exact:true}).click();
   const before=mutations.length;await page.getByRole('button',{name:'Cancel',exact:true}).click();assert.equal(mutations.length,before);
   await page.getByRole('button',{name:'Actions for renamed.log',exact:true}).click();await page.getByRole('menuitem',{name:'Delete…',exact:true}).click();await page.getByRole('button',{name:'Delete',exact:true}).click();

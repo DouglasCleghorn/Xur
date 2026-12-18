@@ -15,7 +15,7 @@ public static class StorageMounts
         }
         try
         {
-            var mounts=await ReadOutput("findmnt","SOURCE,TARGET,FSTYPE,SIZE,USED,AVAIL,OPTIONS,MAJ:MIN,UUID","--df");
+            var mounts=await ReadOutput("findmnt","SOURCE,TARGET,FSTYPE,SIZE,USED,AVAIL,OPTIONS,MAJ:MIN,UUID,ID","--df");
             var disks=await ReadOutput("lsblk","PATH,UUID,ROTA,DISC-MAX,MAJ:MIN");
             return Parse(mounts,disks);
         }
@@ -48,7 +48,8 @@ public static class StorageMounts
             var hasUsed=long.TryParse(S(e,"used"),out var used);
             var hasFree=long.TryParse(S(e,"avail"),out var available);
             return new StorageMount(Canonical.Hash(new{source,path,uuid}),path,source,type,N(e,"size"),used,available,ssd,
-                ssd&&N(node,"disc-max")>0&&type is "ext4" or "xfs" or "btrfs" or "f2fs"&&!opts.Contains("ro")&&!opts.Contains("X-fstrim.notrim"),opts.Contains("ro"),uuid,hasUsed&&hasFree);
+                ssd&&N(node,"disc-max")>0&&type is "ext4" or "xfs" or "btrfs" or "f2fs"&&!opts.Contains("ro")&&!opts.Contains("X-fstrim.notrim"),opts.Contains("ro"),uuid,hasUsed&&hasFree)
+                {MountId=(ulong)N(e,"id")};
         }).DistinctBy(m=>m.Path).OrderBy(m=>m.Path,StringComparer.Ordinal).ToArray();
     }
 }

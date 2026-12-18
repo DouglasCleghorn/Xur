@@ -47,12 +47,36 @@ The **⋯** menu also offers these actions.
   multiple files in one download without compression. An existing ZIP is read
   entry by entry and rewritten; nothing is extracted onto the appliance. Encrypted
   ZIPs can be downloaded in their original form only.
-- **Rename / move…** accepts a destination relative to the selected mount or home.
-  The destination parent must exist. Existing items are never overwritten.
-  Renaming a path used by a saved profile can break that profile.
+- **Rename / move…** opens the [destination picker](#move-or-rename).
 - **Delete…** requires confirmation before permanently removing an item. Deleting
   a folder removes its contents. Read-only mounts do not offer write actions.
 - **Refresh folder size** measures that folder again.
+
+## Move or rename
+
+Choose **⋯ → Rename / move…**. Open a folder to enter it, use **Up** to go
+back one level, or select a parent in the breadcrumb trail. To jump to a
+folder, select **Edit path** and paste the absolute path from **Copy directory
+path**, then press Enter. You can also enter a path relative to the selected
+drive, share or workstation home. The folder must already exist.
+
+**Name** starts with the original name. Edit it to rename the item, or leave it
+alone and choose **Move here**. Xur never overwrites an existing item.
+Workstation files stay inside that user's home.
+
+In **Storage files**, choose a different writable local drive or mounted SMB
+share to transfer an ordinary file or folder. Xur checks the copy of every
+file, publishes the verified copy and flushes the destination before removing
+the originals. The transfer continues after the dialog closes. Return to
+**Files** to see an active transfer. If cleanup is interrupted, check both
+locations before retrying. A crash can leave a hidden partial copy.
+
+Cross-drive moves skip no entries. They stop if the selection contains a
+symbolic link, nested mount or special file. SMB uses the share's permissions.
+An ordinary move does not update saved profile paths. Use **Change drive** for
+managed models and training data.
+
+## Sizes and downloads
 
 Only folder-size measurements are cached, for 30 minutes. Storage measures the
 current folder and all listed child folders in the background, including rows
