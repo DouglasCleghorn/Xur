@@ -19,6 +19,13 @@ public static class T3CodeRuntime
         if(fullHostAccess)command=["python3","-c",HostBootstrap,..command];
         return ["python3","-c",DockerBootstrap,fullHostAccess?"host":sharedStorage?"shared":"private",..command];
     }
+    public static string StartupFailure(string log)
+    {
+        var line=log.Split('\n').LastOrDefault(l=>l.StartsWith("T3 service startup failed: ",StringComparison.Ordinal));
+        if(line==null)return "T3 Code exited before becoming ready. Open the workload logs.";
+        var error=Redaction.Logs(line).Trim();
+        return error[..Math.Min(error.Length,1200)];
+    }
     // Fixed commands enter the inspected runtime; native setup joins only its
     // mount namespace, then drops root before touching user data or credentials.
     public static string[] Exec(string instance,string[] command,bool interactive=false)
@@ -53,9 +60,9 @@ public static class T3CodeRuntime
     // T3 then run as node; signed Docker packages live in its persistent home.
     public const string DockerBootstrap="""
         import os, shutil, subprocess, sys
-        if not all(shutil.which(tool) for tool in ("newuidmap", "newgidmap", "iptables", "slirp4netns", "fuse-overlayfs", "setpriv")):
+        if not all(shutil.which(tool) for tool in ("newuidmap", "newgidmap", "ip", "iptables", "slirp4netns", "fuse-overlayfs", "setpriv")):
             subprocess.run(["apt-get", "update"], check=True, timeout=180)
-            subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "uidmap", "iptables", "slirp4netns", "fuse-overlayfs", "util-linux"], check=True, timeout=300)
+            subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "uidmap", "iproute2", "iptables", "slirp4netns", "fuse-overlayfs", "util-linux"], check=True, timeout=300)
         for path in ("/etc/subuid", "/etc/subgid"):
             entries = open(path).read() if os.path.exists(path) else ""
             if not any(line.startswith(("node:", "1000:")) for line in entries.splitlines()):

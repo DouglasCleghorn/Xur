@@ -45,7 +45,7 @@ public static class T3CodeWorkload
 
     public const string Dockerfile="""
         FROM mirror.gcr.io/library/node:lts
-        RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl python3 ripgrep bash libicu-dev uidmap iptables slirp4netns fuse-overlayfs util-linux \
+        RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl python3 ripgrep bash libicu-dev uidmap iproute2 iptables slirp4netns fuse-overlayfs util-linux \
             && rm -rf /var/lib/apt/lists/*
         COPY t3-launcher /opt/t3/t3
         RUN chmod 755 /opt/t3/t3 && ln -s /opt/t3/t3 /usr/local/bin/t3 \

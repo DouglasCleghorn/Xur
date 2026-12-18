@@ -32,6 +32,16 @@ public sealed class T3RuntimeMode(string directory,Func<string,Task> prepare,Fun
         lock(sync)NetworkShares.Write(PathName,JsonSerializer.Serialize(state,json));
     }
     public bool Busy=>Read().Stage is "Preparing" or "Switching" or "RollingBack";
+    // A manual retry explicitly selects the saved mode again. An old switch
+    // error should no longer appear alongside the result of that start.
+    public void AcknowledgeFailure()
+    {
+        lock(sync)
+        {
+            var current=Read();
+            if(current.Stage=="Failed")Save(new(current.Mode));
+        }
+    }
     public T3RuntimeState Change(string mode)
     {
         Validate(mode);
@@ -75,7 +85,7 @@ public sealed class T3RuntimeMode(string directory,Func<string,Task> prepare,Fun
         catch(Exception error)
         {
             var current=Read();var message=Redaction.Logs(error.Message);
-            if(current.Stage=="Preparing"){Save(new(current.Mode,Stage:"Failed",Error:message+" The existing T3 server was kept running."));return;}
+            if(current.Stage=="Preparing"){Save(new(current.Mode,Stage:"Failed",Error:message+" The selected runtime was left unchanged."));return;}
             current=current with{Mode=current.Previous!,Stage="RollingBack",Error=message};Save(current);
             await Rollback(current);
         }

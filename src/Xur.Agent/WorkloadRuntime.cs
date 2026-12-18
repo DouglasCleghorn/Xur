@@ -396,6 +396,11 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                 instance=await Inspect(w) ?? throw new IOException();
                 if(instance.State!="running")
                 {
+                    if(T3CodeWorkload.Is(w.Recipe))
+                    {
+                        var attempt=await Processes.Run("podman",["logs","--since",startupSince,"--tail=200",Name(w.Id)],10);
+                        throw new InvalidOperationException(T3CodeRuntime.StartupFailure(attempt.Output));
+                    }
                     var log=await Processes.Run("podman",["logs","--tail=200",Name(w.Id)],10);
                     throw new InvalidOperationException(EngineStartup.Failure(log.Output)??"The engine exited before becoming ready. Open the workload logs.");
                 }

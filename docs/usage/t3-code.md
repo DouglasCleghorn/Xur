@@ -26,7 +26,8 @@ After pairing, open the saved environment in the T3 Code app to reconnect.
 Turn **Auto-run** off to stop T3 Code and keep it off, including after reboot.
 Turn it back on to start the same installation. Projects, accounts, pairings and
 installed updates remain saved. If startup repeatedly fails, the page shows the
-error and a **Retry** button after five attempts.
+error and a **Retry** button after five attempts. Retry starts the selected
+runtime and clears the message from any earlier failed runtime switch.
 
 Create another link for each additional device. Xur sign-in is required to mint
 links; Xur API keys cannot mint them. T3 handles authentication and permissions
@@ -278,7 +279,9 @@ version pins. Binaries, plugins and package copyright notices stay under
 home volume. Each start checks for package updates in the background. An
 installed daemon starts immediately from its saved selection, including offline;
 a new selection takes effect at the next T3 restart. First installation requires
-internet access. Failed downloads retain the last complete selection.
+internet access. Older saved images may also need internet access on startup
+to install missing networking tools such as `ip` from Debian's `iproute2`.
+Failed downloads retain the last complete selection.
 
 T3 waits for Docker readiness before starting its server. Docker startup errors
 and an unexpected daemon exit appear in workload logs and fail the service so
@@ -354,7 +357,8 @@ In container mode, Podman owns the container lifecycle; no nested systemd servic
 outer container is privileged for rootless DinD. Full host access additionally
 shares host PIDs and installs the host command helper. The integration uses
 upstream's internal service launcher
-and checks its protocol before initial adoption. An incompatible launcher protocol,
+and checks its protocol before initial adoption. Xur accepts service state
+written by protocols 3 and 4 and leaves update recovery to T3. An incompatible launcher protocol,
 invalid state or missing selected runtime fails visibly without resetting saved
 update state. A future incompatible upstream service protocol may require a Xur
 integration change; normal releases on the supported protocol update independently.
