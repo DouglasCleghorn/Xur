@@ -132,6 +132,12 @@
 .transfer-notice #storage-move-status{margin:0;max-width:unset}
 .transfer-notice summary,.inventory-warnings{font-size:14px;margin-top:8px}
 #move-review{width:min(510px,calc(100% - 28px));max-height:90dvh}
+#move-review[open]:has(#move-plan){display:flex;flex-direction:column;overflow-wrap:anywhere}
+#move-review:has(#move-protection:not([hidden])){width:min(600px,calc(100% - 28px))}
+#move-review:has(#move-protection:not([hidden])) h2{margin-bottom:0}
+#move-review:has(#move-protection:not([hidden])) #move-plan>label{margin-top:6px}
+#move-plan{overflow:auto;overscroll-behavior:contain}
+#review-protection code{display:block;margin-top:6px}
 #move-review label{margin:16px 0 5px}
 #review-items{max-height:22dvh;overflow:auto}
 #review-items small{display:block;color:var(--muted);font-size:13px}
@@ -145,7 +151,7 @@
 #move-review p{font-size:14px;margin:14px 0 0}
 #review-removal{color:var(--amber)}
 #review-status:not(.error){color:var(--muted)}
-#move-review .actions{margin-top:22px}
+#move-review .actions{margin-top:16px}
 @media(max-width:1120px){
  .storage-overview{--grid:minmax(158px,21%) minmax(50px,1fr) 60px 85px;--gap:13px}
  .drive-amount{display:none}

@@ -27,12 +27,16 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    if(req.method()==='POST')assert.equal(req.headers().requestverificationtoken,'fixture-only');
    if(path==='/api/storage/moves/preview'){
     const request=req.postDataJSON();
-    if(fail)return route.fulfill({status:409,json:{error:'Insufficient storage for this move.'}});
+    if(fail)return route.fulfill({status:409,json:{error:request.group==='containers'?
+     'Container storage cannot use /var/mnt/xur/a111-b222/xur because it is writable by everyone. Restrict write access to root on this folder or choose another drive.':
+     'Insufficient storage for this move.'}});
     const bytes=request.group==='containers'?93*2**30:request.items?.reduce((n,id)=>n+[0,62,25,15,6][Number(id[0])]*2**30,0);
     const available=(request.destination==='a111-b222'?824:128)*2**30;
+    const protection=request.group==='containers'&&request.destination==='a111-b222'?
+     {path:'/var/mnt/xur/11111111-2222-3333-4444-555555555555',currentMode:'0777',protectedMode:'1777',digest:'drive'}:null;
     return route.fulfill({json:{request,digest:'review',profile:'Local assistant',workloads:['Unsloth'],
      services:[{id:'t3-code',name:'T3 Code',revision:3,failed:false},{id:'tools',name:'Build tools',revision:1,failed:true}],
-     estimate:bytes?{bytes,available,required:bytes+10*2**30}:null}});
+     estimate:bytes?{bytes,available,required:bytes+10*2**30,protection}:null}});
    }
    if(path==='/api/storage/moves'){
     if(req.method()==='POST'){
@@ -157,11 +161,33 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert.deepEqual(await storage.locator('option').evaluateAll(options=>options.map(o=>o.value)),['system','a111-b222','a222-c333']);
    assert.equal(await storage.inputValue(),'system');
    await storage.selectOption('a111-b222');
+   fail=true;
+   await page.locator('form[data-group=containers] button').click();
+   await page.getByText(/a111-b222\/xur because it is writable by everyone/).waitFor();
+   assert(await page.locator('#move-confirm').isDisabled());
+   assert(await page.locator('#move-interruption').isHidden());
+   assert(await page.locator('#move-review').evaluate(dialog=>dialog.scrollWidth<=dialog.clientWidth+1));
+   await page.locator('#move-cancel').click();
+   fail=false;
    await page.locator('form[data-group=containers] button').click();
    await page.getByRole('button',{name:'Move 93 GiB'}).waitFor();
    assert.equal(await page.locator('#move-after').innerText(),'731 GiB');
    assert.match(await page.locator('#review-removal').innerText(),/T3 Code.*removing the original/);
+   assert.match(await page.locator('#protection-mode').innerText(),/0777.*1777/);
+   assert.match(await page.locator('#protection-path').innerText(),/^\/var\/mnt\/xur\//);
+   assert(!await page.locator('#move-protect').isChecked());
+   assert(await page.locator('#move-plan').evaluate(plan=>plan.scrollWidth<=plan.clientWidth+1));
+   assert(await page.locator('#move-confirm').evaluate(button=>button.getBoundingClientRect().bottom<=innerHeight));
    await checkWidth();
+   await page.screenshot({path:out+'/shared-drive-'+width+'.png'});
+   await page.locator('#move-protect').check();
+   assert(await page.locator('#move-confirm').isDisabled());
+   await page.locator('#move-cancel').click();
+   await storage.selectOption('a222-c333');
+   await page.locator('form[data-group=containers] button').click();
+   await page.getByRole('button',{name:'Move 93 GiB'}).waitFor();
+   assert(await page.locator('#move-protection').isHidden());
+   assert(!await page.locator('#move-protect').isChecked());
    await page.locator('#move-cancel').click();
    await storage.selectOption('system');
    await select('Disks');
@@ -347,8 +373,10 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   await page.getByRole('button',{name:'Move 93 GiB'}).waitFor();
   assert(await page.locator('#move-confirm').isDisabled());
   await page.locator('#move-restart').check();
+  assert(await page.locator('#move-confirm').isDisabled());
+  await page.locator('#move-protect').check();
   await Promise.all([page.waitForNavigation(),page.getByRole('button',{name:'Move 93 GiB'}).click()]);
-  assert.deepEqual(starts.pop(),{request:{group:'containers',destination:'a111-b222',removeSource:true},digest:'review',stopAndRestart:true});
+  assert.deepEqual(starts.pop(),{request:{group:'containers',destination:'a111-b222',removeSource:true},digest:'review',stopAndRestart:true,protectDrive:true});
   for(const [suffix,heading] of [['#data-storage','move-heading'],['#storage-defaults','storage-defaults'],['#storage-devices','storage-devices'],['#persistent-volumes','persistent-volumes'],['?trimStarted=true','trim-heading'],['?trimError=true','trim-heading'],['?view=trim','trim-heading'],['?view=unknown','drive-heading']]){
    await page.goto('https://storage.test/storage'+suffix);
    await page.locator('#'+heading).waitFor();

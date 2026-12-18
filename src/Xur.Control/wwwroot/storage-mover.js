@@ -115,7 +115,7 @@
   list.replaceChildren();
   if(form){
    const current=document.createElement('div'),name=document.createElement('span'),source=document.createElement('small');
-   name.textContent=form.querySelector('label').textContent;
+   if(!containers)name.textContent=form.querySelector('label').textContent;
    source.textContent='From '+form.dataset.current;
    name.append(source);
    current.append(name);
@@ -150,6 +150,7 @@
    'Xur verifies every file before switching locations. It then removes the originals from the source drive.';
   confirm.textContent=containers?'Move container storage':form?'Change location':'Move '+size(sum(items));
   dialog.showModal();
+  find('move-plan').scrollTop=0;
   update();
   preview();
  }

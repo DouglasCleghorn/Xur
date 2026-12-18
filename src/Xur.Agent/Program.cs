@@ -337,6 +337,11 @@ app.MapPost("/storage/estimate",async Task<IResult>(DataStorageRequest request)=
     try{return Results.Json(await dataStorage.Estimate(request));}
     catch(Exception e)when(e is InvalidOperationException or IOException or UnauthorizedAccessException){return Results.Conflict(new{error=e.Message});}
 });
+app.MapPost("/storage/protect-container-drive",async Task<IResult>(ProtectDriveRequest request)=>{
+    if(installer||workloads.StorageMoveBusy)return Results.Conflict(new{error="Drive protection is unavailable while storage is busy."});
+    try{await dataStorage.ProtectContainerDrive(request);return Results.Json(true);}
+    catch(Exception e)when(e is InvalidOperationException or IOException or UnauthorizedAccessException){return Results.Conflict(new{error=e.Message});}
+});
 app.MapGet("/storage/locations",async Task<IResult>(CancellationToken cancellation)=>{
     if(installer)return Results.Conflict();
     try{return Results.Json(workloads.StorageStatus(await dataStorage.Status(cancellation)));}

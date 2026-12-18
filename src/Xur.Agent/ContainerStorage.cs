@@ -13,12 +13,19 @@ public sealed partial class DataStorage
     readonly SemaphoreSlim containerMount=new(1,1);
     public Func<bool> ContainerJobsBusy {get;set;}=()=>false;
 
+    string StoreRoot(string? uuid)=>uuid==null?GraphParent:Path.Combine(mountRoot,uuid);
+
+    string StoreBase(DataStorageConfig config,string? uuid)
+    {
+        if(!Guid.TryParseExact(config.Installation,"N",out _)||uuid!=null&&!Uuid(uuid))
+            throw new InvalidOperationException("Invalid container storage location.");
+        return uuid==null?Path.Combine(GraphParent,".xur"):LocalRoot(uuid,config.Installation);
+    }
+
     string StorePath(DataStorageConfig config,string? uuid,string generation)
     {
-        if(!Guid.TryParseExact(config.Installation,"N",out _)||!Guid.TryParseExact(generation,"N",out _)||uuid!=null&&!Uuid(uuid))
-            throw new InvalidOperationException("Invalid container storage location.");
-        var root=uuid==null?Path.Combine(GraphParent,".xur"):LocalRoot(uuid,config.Installation);
-        return Path.Combine(root,generation,"containers");
+        if(!Guid.TryParseExact(generation,"N",out _))throw new InvalidOperationException("Invalid container storage location.");
+        return Path.Combine(StoreBase(config,uuid),generation,"containers");
     }
 
     static DirectoryTree.Metadata Identity(string path)
@@ -45,30 +52,82 @@ public sealed partial class DataStorage
         var generation=Path.GetFileName(Path.GetDirectoryName(location.Path));
         if(location.ConnectionId!=null||generation==null||location.Path!=StorePath(config,location.Uuid,generation))
             throw new InvalidOperationException("Invalid container storage location.");
-        CheckStoreParents(location,false);
+        CheckStoreParents(location,StoreCheck.Existing);
         CheckStore(location.Path);
     }
 
     // Keep root-owned Podman data out of directories where another account
     // could replace a path component during a copy or a future boot.
-    void CheckStoreParents(StorageLocation location,bool create)
+    enum StoreCheck { Review, Create, Existing }
+    DriveProtection? CheckStoreParents(StorageLocation location,StoreCheck check,string? mountedAt=null)
     {
-        var root=location.Uuid==null?GraphParent:Path.Combine(mountRoot,location.Uuid);
+        var root=StoreRoot(location.Uuid);
+        var parts=DirectoryTree.Parts(Path.GetRelativePath(root,location.Path));
+        var path=mountedAt??root;
         var owner=Identity(state);
-        using var tree=new DirectoryTree(root);
-        void Trusted(DirectoryTree.Metadata entry)
+        using var tree=new DirectoryTree(path);
+        DriveProtection? protection=null;
+        void Trusted(DirectoryTree folder,bool driveRoot=false)
         {
-            if(!tree.Within(entry)||entry.Uid!=owner.Uid||(entry.Mode&2)!=0||((entry.Mode&16)!=0&&entry.Gid!=owner.Gid))
-                throw new InvalidOperationException("Container storage requires a protected local drive. Check ownership and write permissions on the drive and its Xur folders.");
+            var entry=folder.Identity;
+            if(!tree.Within(entry))throw new InvalidOperationException($"Container storage cannot cross another mount at {path}.");
+            var mode=(UnixFileMode)entry.Mode;
+            if(entry.Uid!=owner.Uid)
+                throw new InvalidOperationException($"Container storage requires {path} to be owned by UID {owner.Uid}. It belongs to UID {entry.Uid}. Choose another drive or correct this folder's owner.");
+            var problem=mode.HasFlag(UnixFileMode.OtherWrite)?"is writable by everyone":
+                mode.HasFlag(UnixFileMode.GroupWrite)&&entry.Gid!=owner.Gid?$"is writable by group {entry.Gid}":
+                folder.HasNamedWriter()?"grants write access through its access control list":null;
+            if(problem==null)return;
+            // Only the drive root may be shared. With the sticky bit, other
+            // users cannot replace the root-owned Xur directory beneath it.
+            if(driveRoot&&location.Uuid is {} uuid)
+            {
+                if(mode.HasFlag(UnixFileMode.StickyBit))return;
+                if(check==StoreCheck.Review)
+                {
+                    protection=PlanProtection(uuid,path,entry);
+                    return;
+                }
+            }
+            throw new InvalidOperationException($"Container storage cannot use {path} because it {problem}. Restrict write access to root on this folder or choose another drive.");
         }
-        Trusted(tree.Identity);
-        var path=root;
-        foreach(var part in DirectoryTree.Parts(Path.GetRelativePath(root,location.Path)))
+        Trusted(tree,driveRoot:true);
+        foreach(var part in parts)
         {
             path=Path.Combine(path,part);
-            if(create&&!Path.Exists(path))Directory.CreateDirectory(path,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
-            Trusted(Identity(path));
+            if(check==StoreCheck.Review)
+            {
+                // Only a missing component ends the review. Links and inaccessible
+                // folders must fail before the active workloads are interrupted.
+                FileAttributes attributes;
+                try{attributes=File.GetAttributes(path);}
+                catch(FileNotFoundException){return protection;}
+                if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=FileAttributes.Directory)
+                    throw new InvalidOperationException($"Container storage requires a local folder at {path}. Check for a file or symbolic link there.");
+            }
+            if(check==StoreCheck.Create&&!Path.Exists(path))Directory.CreateDirectory(path,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            using var child=new DirectoryTree(path);
+            Trusted(child);
         }
+        return protection;
+    }
+
+    DriveProtection? ReviewStoreDestination(DataStorageConfig config,StorageMount? drive,StorageMount[] mounts)
+    {
+        // A desktop may have mounted this drive before Xur. Inspect the existing
+        // mount without mounting it or creating a destination during review.
+        if(drive!=null)
+        {
+            var managed=StoreRoot(drive.Uuid);
+            // findmnt appends [/subfolder] for binds of a subtree. Such a
+            // mount cannot establish the permissions at the filesystem root.
+            var mounted=mounts.FirstOrDefault(m=>m.Path==managed)??
+                mounts.FirstOrDefault(m=>m.Uuid==drive.Uuid&&Candidate(m)&&!m.Source.EndsWith(']'));
+            if(mounted==null||mounted.Uuid!=drive.Uuid||!Candidate(mounted)||mounted.Source.EndsWith(']'))
+                throw new InvalidOperationException("Mount the selected drive at its filesystem root with write access before moving container storage.");
+            drive=mounted;
+        }
+        return CheckStoreParents(new(drive?.Uuid,StoreBase(config,drive?.Uuid)),StoreCheck.Review,drive?.Path);
     }
 
     DataStorageGroup ContainerStatus(DataStorageConfig config,StorageMount[] mounts)
@@ -105,6 +164,7 @@ public sealed partial class DataStorage
         if(request.Destination!="system"&&drive==null)throw new InvalidOperationException("Choose a writable local ext4 or XFS drive.");
         if(!Directory.Exists(GraphRoot))throw new InvalidOperationException("There is no container store to move.");
         if(ContainerJobsBusy())throw new InvalidOperationException("Wait for container preparation to finish before moving storage.");
+        var protection=ReviewStoreDestination(config,drive,mounts);
         try{await Checked("rsync",["--version"],15,"Check rsync on the server.");}
         catch(System.ComponentModel.Win32Exception){throw new InvalidOperationException("Install rsync on the server before moving container storage.");}
         CheckStore(GraphRoot);
@@ -113,7 +173,7 @@ public sealed partial class DataStorage
             throw new InvalidOperationException("Could not measure container storage. Wait for container changes to finish and retry.");
         var free=drive?.Available??Free(GraphParent);
         CheckAvailable(free,bytes);
-        return new(bytes,free,RequiredSpace(bytes));
+        return new(bytes,free,RequiredSpace(bytes),protection);
     }
 
     // A plain empty mount point would let Podman silently initialize a second
@@ -268,6 +328,7 @@ public sealed partial class DataStorage
             using var maintenance=File.Open(Path.Combine(state,"app","storage-maintenance.lock"),FileMode.OpenOrCreate,FileAccess.Write,FileShare.None);
             var old=Config();
             var estimate=await EstimateContainers(request,old);
+            if(estimate.Protection!=null)throw new InvalidOperationException("Review shared drive protection in Storage manager before moving containers.");
             var previous=old.Locations.GetValueOrDefault("containers");
             var source=previous?.Path??OriginalStore;
             var uuid=request.Destination=="system"?null:request.Destination;
@@ -275,7 +336,7 @@ public sealed partial class DataStorage
             var next=old with{Locations=new(old.Locations){["containers"]=new(uuid,destination)}};
             if(uuid!=null)await Mount(uuid);
             if(Path.Exists(destination))throw new InvalidOperationException("The destination already exists.");
-            CheckStoreParents(next.Locations["containers"],true);
+            CheckStoreParents(next.Locations["containers"],StoreCheck.Create);
             using var target=new DirectoryTree(destination);
             CheckAvailable(Free(destination),estimate.Bytes);
             await CheckPodman();

@@ -137,7 +137,7 @@ For the optional Podman round trip, run the unit test executable with
 `--container-storage-smoke ext4` or `--container-storage-smoke xfs` as root
 in a private mount namespace on a disposable test host. The test formats and
 mounts its own sparse image, uses a temporary graph root and imports a local
-test image. It needs Podman, rsync, attr, loop device support and the matching
+test image. It needs Podman, rsync, attr, acl, loop device support and the matching
 filesystem tools.
 
 ## Shared model cache

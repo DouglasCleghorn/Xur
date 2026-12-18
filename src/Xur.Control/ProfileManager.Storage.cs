@@ -73,12 +73,23 @@ public sealed partial class ProfileManager
             var observed=await runtime.Observe();
             if(active==null&&observed.Instances.Length>0)
                 throw new InvalidOperationException("Unload the remaining workloads in Profiles before moving data.");
-            var digest=Canonical.Hash(new{request,active,services,Epoch,observed.Generation,locations.DefaultSelection,Groups=locations.Groups.Select(g=>new{g.Id,g.Selection,g.Paths}),Job=locations.Job?.Id});
+            var protection=estimate?.Protection;
+            var digest=Canonical.Hash(new{request,active,services,protection,Epoch,observed.Generation,locations.DefaultSelection,Groups=locations.Groups.Select(g=>new{g.Id,g.Selection,g.Paths}),Job=locations.Job?.Id});
             if(approval!=null)
             {
                 if(approval.Digest!=digest)throw new InvalidOperationException("The profile, services or storage changed. Review the move again.");
                 if(!approval.StopAndRestart&&(active!=null||services.Length>0))
                     throw new InvalidOperationException("Confirm that Xur can stop and restart the listed workloads before moving storage.");
+                if(approval.ProtectDrive!=(protection!=null))
+                    throw new InvalidOperationException("Review and confirm the shared drive protection setting before moving storage.");
+                // Finish this separately approved change before recording an intent
+                // to unload anything. Recovery must never repeat a permission change.
+                if(protection!=null)
+                {
+                    if(request.Group!="containers"||request.Destination=="system")throw new InvalidOperationException("Invalid drive protection request.");
+                    if(!await StoragePost<bool>(agent,"/storage/protect-container-drive",new ProtectDriveRequest(request.Destination,protection.Digest)))
+                        throw new InvalidOperationException("Drive protection could not be verified. Review the move again.");
+                }
                 var status=new StorageTransfer(Guid.NewGuid().ToString("N"),"Preparing","Preparing the storage move…",true);
                 SaveStorage(new(status,active?.Id,active?.Revision,origin!));
             }

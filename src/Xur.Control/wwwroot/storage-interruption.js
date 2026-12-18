@@ -2,14 +2,26 @@
 window.xurStorageInterruption=confirm=>{
  const find=id=>document.getElementById(id);
  const panel=find('move-interruption'),restart=find('move-restart');
+ const protection=find('move-protection'),protect=find('move-protect');
  let plan=null;
+ function approved(){
+  return plan&&(panel.hidden||restart.checked)&&(!plan.estimate?.protection||protect?.checked);
+ }
  function update(){
-  confirm.disabled=!plan||(!panel.hidden&&!restart.checked);
+  confirm.disabled=!approved();
  }
  function show(next){
   plan=next;
   restart.checked=false;
   restart.disabled=false;
+  if(protection){
+   const change=plan?.estimate?.protection;
+   protection.hidden=!change;
+   protect.checked=false;
+   protect.disabled=!change;
+   find('protection-path').textContent=change?.path??'';
+   find('protection-mode').textContent=change?'Drive root permissions '+change.currentMode+' → '+change.protectedMode+' (sticky bit)':'';
+  }
   const services=plan?.services??[];
   const active=services.filter(s=>!s.failed).map(s=>s.name);
   const failed=services.filter(s=>s.failed).map(s=>s.name);
@@ -23,12 +35,15 @@ window.xurStorageInterruption=confirm=>{
   update();
  }
  function approval(){
-  if(!plan||(!panel.hidden&&!restart.checked))return null;
+  if(!approved())return null;
   const value={request:plan.request,digest:plan.digest,stopAndRestart:!panel.hidden&&restart.checked};
+  if(plan.estimate?.protection)value.protectDrive=true;
   plan=null;
+  if(protect)protect.disabled=true;
   restart.disabled=confirm.disabled=true;
   return value;
  }
  restart.addEventListener('change',update);
+ protect?.addEventListener('change',update);
  return {show,approval};
 };

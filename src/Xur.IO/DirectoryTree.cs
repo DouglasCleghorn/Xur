@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -51,6 +52,35 @@ public sealed partial class DirectoryTree : IDisposable
         return (parts.Length == 1 ? Duplicate(root) : Beneath(root, string.Join('/', parts[..^1]), true), parts[^1]);
     }
     public bool Within(Metadata metadata) => metadata.DeviceMajor == Identity.DeviceMajor && metadata.DeviceMinor == Identity.DeviceMinor && metadata.Mount == Identity.Mount;
+    // With a POSIX access ACL the group mode bits describe the mask. Even
+    // a root:root folder can grant write access to a named user or group.
+    public bool HasNamedWriter()
+    {
+        if ((Identity.Mode & (ushort)UnixFileMode.GroupWrite) == 0) return false;
+        const string name = "system.posix_acl_access";
+        const int noData = 61, notSupported = 95;
+        var size = Fgetxattr(Root, name, [], 0);
+        if (size < 0 && Marshal.GetLastPInvokeError() is noData or notSupported) return false;
+        Check(size, "Could not inspect folder permissions");
+
+        // Linux posix_acl_xattr.h defines a little-endian version followed
+        // by eight-byte entries containing a tag, permissions and ID.
+        const int header = 4, stride = 8, user = 2, group = 8, write = 2;
+        if (size < header + 3 * stride || size > 65536 || (size - header) % stride != 0)
+            throw new IOException("Invalid folder access list.");
+        var bytes = new byte[(int)size];
+        if (Fgetxattr(Root, name, bytes, (nuint)size) != size || BinaryPrimitives.ReadUInt32LittleEndian(bytes) != 2)
+            throw new IOException("The folder access list changed or could not be read.");
+        for (int offset = header; offset < bytes.Length; offset += stride)
+        {
+            var entry = bytes.AsSpan(offset, stride);
+            if ((BinaryPrimitives.ReadUInt16LittleEndian(entry[2..]) & write) == 0) continue;
+            var tag = BinaryPrimitives.ReadUInt16LittleEndian(entry);
+            var id = BinaryPrimitives.ReadUInt32LittleEndian(entry[4..]);
+            if ((tag == user && id != Identity.Uid) || (tag == group && id != Identity.Gid)) return true;
+        }
+        return false;
+    }
     public static Metadata Inspect(SafeFileHandle parent, string name = "")
     {
         if (name.Length != 0) SingleName(name);
@@ -173,6 +203,8 @@ public sealed partial class DirectoryTree : IDisposable
     private static partial nint Openat2(nint number, SafeFileHandle parent, string path, ref OpenHow how, nuint size);
     [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int OpenNative(string path, int flags);
     [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Statx(SafeFileHandle fd, string path, int flags, uint mask, out Metadata metadata);
+    [LibraryImport("libc", EntryPoint = "fgetxattr", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint Fgetxattr(SafeFileHandle fd, string name, [Out] byte[] value, nuint size);
     [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)] private static partial int Fcntl(SafeFileHandle fd, int operation, int minimum);
     [LibraryImport("libc", EntryPoint = "fdopendir", SetLastError = true)] private static partial IntPtr Fdopendir(int fd);
     [LibraryImport("libc", EntryPoint = "readdir64", SetLastError = true)] private static partial IntPtr Readdir(IntPtr directory);

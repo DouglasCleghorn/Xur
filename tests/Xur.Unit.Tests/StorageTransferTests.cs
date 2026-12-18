@@ -42,6 +42,27 @@ static class StorageTransferTests
             await Reject(()=>manager.ReviewStorage(client,containers with{Destination="smb-"+new string('a',32)}),"Container storage cannot use a network share");
             var reviewed=await manager.ReviewStorage(client,containers);
             check(reviewed.Profile==profile.Name&&reviewed.Estimate?.Bytes==123,"Container review includes the active profile and a capacity estimate");
+            handler.UnsafeDestination=true;
+            await Reject(()=>manager.ReviewStorage(client,containers),"An unsafe container destination blocks review");
+            await Reject(()=>manager.StartStorage(client,new(containers,reviewed.Digest,true),origin),"Confirmation rechecks permissions before stopping workloads");
+            check(runtime.Stops==0&&runtime.Instance!=null&&handler.Posts==0&&manager.Transfer==null,
+                "An unprotected drive leaves the active profile and services running without starting a move");
+            handler.UnsafeDestination=false;
+            var protection=new DriveProtection("/data","0777","1777","drive");
+            handler.Protection=protection;
+            var shared=await manager.ReviewStorage(client,containers);
+            await Reject(()=>manager.StartStorage(client,new(containers,shared.Digest,true),origin),"Restart approval alone cannot protect a drive");
+            await Reject(()=>manager.StartStorage(client,new(containers,shared.Digest,false,true),origin),"Drive approval alone cannot stop workloads");
+            handler.Protection=protection with{Digest="remounted"};
+            await Reject(()=>manager.StartStorage(client,new(containers,shared.Digest,true,true),origin),"A different mount invalidates approval even with the same mode");
+            check(handler.Protections==0&&handler.Posts==0&&runtime.Stops==0,"Review and invalid approvals never change permissions");
+            handler.Protection=protection;
+            handler.FailProtection=true;
+            await Reject(()=>manager.StartStorage(client,new(containers,shared.Digest,true,true),origin),"An unsuccessful protection change blocks a move");
+            check(handler.Protections==1&&handler.Posts==0&&runtime.Stops==0&&manager.Transfer==null,
+                "Drive protection must succeed before the profile stops");
+            handler.FailProtection=false;
+            handler.Protection=null;
             handler.ContainerPath="/different/store";
             await Reject(()=>manager.StartStorage(client,new(containers,reviewed.Digest,true),origin),"A changed container path invalidates confirmation before profile unload");
             var preview=await manager.ReviewStorage(client,request);
@@ -60,10 +81,14 @@ static class StorageTransferTests
                 handler.RestartError=scenario=="Service failed"?"Could not restart T3 Code.":null;
                 handler.Reached=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 handler.Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
-                var review=await manager.ReviewStorage(client,request);
+                var protect=scenario=="Complete";
+                handler.Protection=protect?protection:null;
+                var move=protect?containers:request;
+                var review=await manager.ReviewStorage(client,move);
                 using var stopping=new CancellationTokenSource();
-                var accepted=await manager.StartStorage(client,new(request,review.Digest,true),origin,stopping.Token);
+                var accepted=await manager.StartStorage(client,new(move,review.Digest,true,protect),origin,stopping.Token);
                 await handler.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                check(handler.Protections==2,"Only the reviewed container move requests drive protection");
                 check(accepted.Busy&&runtime.Instance==null&&(await manager.State()).Active==null,"Storage receives the move only after the active workload stops");
                 await Reject(()=>manager.Preview(profile.Id),"Competing profile operations wait for the storage move");
                 if(scenario=="Restart")
@@ -118,7 +143,10 @@ static class StorageTransferTests
     sealed class Agent:HttpMessageHandler
     {
         public string ContainerPath="/var/lib/containers/storage";
-        public bool FailCopy,PersistedBusy;
+        public bool FailCopy,PersistedBusy,UnsafeDestination;
+        public DriveProtection? Protection;
+        public bool FailProtection;
+        public int Protections;
         public StorageService[] Services=[];
         public string? RestartError;
         public int Posts;
@@ -132,7 +160,15 @@ static class StorageTransferTests
                 case "/storage/locations" when request.Method==HttpMethod.Get:return Reply(new DataStorageStatus("system",
                     [new("data","/data","/dev/data","ext4",100L<<30,20L<<30,80L<<30,false,false,false,"a111-b222")],
                     [new("containers","Container storage","system",[ContainerPath],80L<<30,null)],false,null,PersistedBusy:PersistedBusy,Services:Services));
-                case "/storage/estimate":return Reply(new StorageEstimate(123,80L<<30,10L<<30));
+                case "/storage/estimate" when UnsafeDestination:
+                    return new(System.Net.HttpStatusCode.Conflict){Content=JsonContent.Create(new{error="The drive is writable by everyone."})};
+                case "/storage/estimate":return Reply(new StorageEstimate(123,80L<<30,10L<<30,Protection));
+                case "/storage/protect-container-drive":
+                    var drive=await request.Content!.ReadFromJsonAsync<ProtectDriveRequest>(token);
+                    if(drive!=new ProtectDriveRequest("a111-b222","drive"))throw new Exception("Wrong drive protection request.");
+                    Protections++;
+                    if(FailProtection)return new(System.Net.HttpStatusCode.Conflict){Content=JsonContent.Create(new{error="Drive unavailable."})};
+                    return Reply(true);
                 case "/storage/move" when request.Method==HttpMethod.Post:
                     var execution=await request.Content!.ReadFromJsonAsync<StorageExecution>(token);
                     if(!execution!.Services.SequenceEqual(Services))throw new Exception("Wrong services submitted.");
