@@ -83,5 +83,21 @@ static class LiveFeedTests
         await tab.MoveNextAsync();
         check(other.Current.Value is 3 && tab.Current.Value is 3,
             "Accepted actions wake subscribers and discard cached and in-flight stale reads");
+
+        var jobReads = 0;
+        feed.Add("file-moves", TimeSpan.FromMilliseconds(2), _ =>
+        {
+            var read = Interlocked.Increment(ref jobReads);
+            return Task.FromResult<object?>(read == 1 ? null : read == 2 ? "Moving" : "Complete");
+        }, idle: value => value is not "Moving");
+        await using var files = feed.Watch("file-moves", stop).GetAsyncEnumerator();
+        await files.MoveNextAsync();
+        await Task.Delay(25, stop);
+        check(files.Current.Value == null && jobReads == 1, "An idle Files page waits for a move without sampling the agent");
+        feed.Refresh("file-moves");
+        await files.MoveNextAsync();
+        await Task.Delay(25, stop);
+        if (files.Current.Value is "Moving") await files.MoveNextAsync();
+        check(files.Current.Value is "Complete" && jobReads == 3, "A move wakes the live feed and its final snapshot stops further reads");
     }
 }

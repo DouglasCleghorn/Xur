@@ -1,5 +1,12 @@
 # Screenshot and artwork register
 
+- 2026-12-19. The working tree based on `cd29e54` refreshed the private
+  `.build/evidence/storage-dashboard/*.png` and `.build/evidence/files-grid/*.png`
+  capture families while testing live folder sizes, SMB link recovery and
+  optional verification in the Files picker. These local regression captures use
+  synthetic paths, users, shares and storage readings. Keep them private
+  and refresh them when Files changes.
+
 - 2026-12-18. Private captures in `.build/evidence/storage-dashboard/file-picker-*.png`
   check the Files destination picker and SMB navigation at 320 to 1440 pixels.
   The first captures used `1a19378` as the base. We refreshed them against

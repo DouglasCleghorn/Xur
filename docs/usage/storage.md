@@ -463,6 +463,13 @@ stops and disables the automount; **Connect** enables it again. Starting an
 assigned workload also mounts its required connection. To replace server details
 or credentials, remove/recreate the connection and update its assignments.
 
+At startup, Xur updates older, unmodified SMB mount units to use
+`mfsymlinks` on the next mount. Active connections keep their current
+settings until remounted. If **Shares → Connections** shows a symbolic link
+notice, finish active transfers and unload assigned workloads before choosing
+**Disconnect**, then **Connect**. **Test access** checks the existing mount
+and cannot change its settings.
+
 In the profile editor, expand **Shared network folders** on a container or model
 workload. Select connections and optionally allow writes; a read-only connection
 cannot be assigned writable. Each appears at the displayed `/shared/smb-…` path

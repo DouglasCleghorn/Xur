@@ -4,21 +4,28 @@ const fs=require('fs'),assert=require('assert/strict');
  const browser=await chromium.launch({headless:true});
  try{
  const context=await browser.newContext();const page=await context.newPage();const errors=[],mutations=[],sizes=[];let listingCalls=0,usageScenario=false,mountScans=0,shareFirst=false;
+ const mountScan='a'.repeat(32),folderScan='b'.repeat(32),childScan='c'.repeat(32);
+ let folderResult;
  page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.copied.push(value)}});});
  const initial=[{name:'.local',kind:'folder',modified:1700000000},{name:'steam-123.log',kind:'file',bytes:128,modified:1700000000},{name:'archive.zip',kind:'file',bytes:256,modified:1700000000},{name:'<script>alert(1)</script>',kind:'link',modified:1700000000}];let items=structuredClone(initial);
  await context.route('http://files.test/**',async r=>{
   const u=new URL(r.request().url());
   if(u.pathname==='/api/storage/usage')return r.fulfill({status:503,json:{error:'Snapshot temporarily unavailable'}});
-  if(u.pathname==='/api/storage/files/transfer')return r.fulfill({json:{transfer:null}});
   if(usageScenario&&u.pathname==='/api/storage/mounts')return r.fulfill({json:[['ssd','/var'],['etc','/etc'],['broken','/unreadable']].map(([id,path])=>({id,path,source:'/dev/nvme0n1p2',uuid:'shared-fixture',bytes:2000000000000,available:id==='broken'?0:600000000000,usageAvailable:id!=='broken',readOnly:false}))});
   if(usageScenario&&u.pathname==='/api/storage/files/size'){
    sizes.push(u.href);const id=u.searchParams.get('id'),path=u.searchParams.get('path');
    if(id==='broken'||path==='folder-18')return r.fulfill({status:503,json:{error:'Permission denied.'}});
-   const scanning=id==='ssd'&&!path&&mountScans++===0;
+   if(id==='ssd'&&!path&&mountScans++===0)return r.fulfill({json:{bytes:null,scanning:true,scanId:mountScan}});
    const bytes=id==='etc'?16000000:!path?900000000:path==='folder-19'?512000000:1000000;
    const children=Object.fromEntries(Array.from({length:20},(_,i)=>['folder-'+String(i).padStart(2,'0'),{bytes:i===18?null:i===19?512000000:1000000,partial:i===17,scanning:false,error:i===18?'Permission denied.':null}]));
-   return r.fulfill({json:{bytes:scanning?null:bytes,partial:id==='etc'||path==='folder-17',scanning,capturedAt:'2026-10-31T18:00:00Z',children}});
+   const data={bytes,partial:id==='etc'||path==='folder-17',scanning:false,capturedAt:'2026-10-31T18:00:00Z',children};
+   if(!folderResult&&u.searchParams.has('children')){
+    children['folder-19']={bytes:null,scanning:true,scanId:childScan};
+    folderResult=data;
+    return r.fulfill({json:{bytes:null,scanning:true,scanId:folderScan}});
+   }
+   return r.fulfill({json:data});
   }
   if(usageScenario&&u.pathname==='/api/storage/files/list')return r.fulfill({json:{ok:true,entries:u.searchParams.get('path')?[{name:'payload',kind:'file',bytes:512000000,allocated:512000000}]:[...Array.from({length:20},(_,i)=>({name:'folder-'+String(i).padStart(2,'0'),kind:'folder',bytes:null})),{name:'sparse',kind:'file',bytes:128000000,allocated:0}],truncated:false}});
   if(u.pathname==='/api/storage/mounts'){
@@ -93,6 +100,7 @@ const fs=require('fs'),assert=require('assert/strict');
   await page.getByRole('button',{name:'Actions for steam-123.log',exact:true}).click();await page.getByRole('menuitem',{name:'Rename / move…',exact:true}).click();
   const picker=page.getByRole('dialog',{name:'Move or rename'}),address=picker.getByLabel('Destination folder',{exact:true});
   assert(await picker.getByRole('combobox').count()===0);
+  assert(await picker.getByRole('checkbox',{name:'Verify file contents'}).isHidden(),'Workstation moves stay on one mount');
   assert.equal(await address.inputValue(),'/var/home/station');
   await picker.getByRole('button',{name:'.local',exact:true}).click();
   await picker.getByText('No subfolders here.').waitFor();
@@ -136,11 +144,15 @@ const fs=require('fs'),assert=require('assert/strict');
  const orderedNames=()=>page.locator('#usage-list .ag-row').evaluateAll(rs=>rs.filter(r=>r.querySelector('[col-id=name]')).sort((a,b)=>Number(a.getAttribute('row-index'))-Number(b.getAttribute('row-index'))).map(r=>r.querySelector('[col-id=name] .file-label').textContent));
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:950});await page.goto('http://files.test/files');
+  await page.evaluate(()=>window.xurLive.attach({async invokeMethodAsync(_,topics){window.topics=topics;}}));
   if(width===1440){
-   await page.evaluate(()=>window.xurLive.attach({async invokeMethodAsync(_,topics){window.topics=topics;}}));
-   await page.waitForFunction(()=>window.topics?.includes('sizes'));
-   await page.evaluate(()=>window.xurLive.push('sizes',1,false));
-   await page.waitForFunction(()=>!window.topics.includes('sizes'));
+   await page.waitForFunction(id=>window.topics?.includes('size:'+id),mountScan);
+   await page.locator('#usage-list').getByText(/≥ 15.3 MiB/).waitFor();
+   const initialReads=sizes.length;
+   await page.evaluate(id=>window.xurLive.push('size:'+id,{bytes:900000000,scanning:false},false),mountScan);
+   await page.waitForFunction(id=>!window.topics.includes('size:'+id),mountScan);
+   await page.locator('#usage-list').getByText('858.3 MiB',{exact:true}).waitFor();
+   assert.equal(sizes.length,initialReads,'A completed mount updates without rereading any drive');
   }
   await page.waitForFunction(()=>document.querySelector('#usage-list').textContent.includes('858.3 MiB'));
   assert.equal((await orderedNames())[0],'/var','Mounts sort by measured directory usage, not identical filesystem capacity');
@@ -160,7 +172,15 @@ const fs=require('fs'),assert=require('assert/strict');
   assert.equal(sizes.slice(refreshBefore).filter(s=>s.includes('refresh=true')).length,3,'Refresh rescans each mount');
   const siblingBefore=sizes.length;
   await page.locator('#usage-list').getByRole('link',{name:'/var',exact:true}).click();
+  if(width===1440){
+   await page.waitForFunction(id=>window.topics.includes('size-children:'+id),folderScan);
+   await page.evaluate(([id,result])=>window.xurLive.push('size-children:'+id,result,false),[folderScan,folderResult]);
+   await page.waitForFunction(id=>window.topics.includes('size:'+id),childScan);
+   await page.evaluate(id=>window.xurLive.push('size:'+id,{bytes:512000000,scanning:false},false),childScan);
+   await page.waitForFunction(()=>!window.topics.some(t=>t.startsWith('size')));
+  }
   await page.waitForFunction(()=>document.querySelector('#usage-list .ag-row[row-index="0"] .file-label')?.textContent==='folder-19');
+  assert.equal(sizes.length-siblingBefore,1,'Only the initial parent request is sent, including when a child finishes later');
   assert.match(await page.locator('#usage-total').textContent(),/Allocated in this folder: 858.3 MiB/);
   assert(sizes.some(s=>new URL(s).searchParams.get('children')==='true'),'Sibling sizes arrive in one parent response, including offscreen rows');
   assert(!sizes.slice(siblingBefore).some(s=>new URL(s).searchParams.get('path')==='folder-19'),'No individual scan is started for each sibling');
@@ -179,8 +199,24 @@ const fs=require('fs'),assert=require('assert/strict');
   await page.locator('#usage-clear').click();
   assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)),'Storage usage overflows at '+width);
   await page.screenshot({path:'.build/evidence/files-grid/storage-'+width+'.png',fullPage:true});
+  // Leave once before a scan gets an ID, and once while waiting for its result.
+  await page.evaluate(({queued,id})=>{
+   const original=window.xurFetch??window.fetch;
+   window.xurFetch=(url,options)=>{
+    if(!url.includes('/size?'))return original(url,options);
+    window.xurFetch=original;
+    if(!queued)return Promise.resolve(Response.json({scanning:true,scanId:id}));
+    window.sizeSignal=options.signal;
+    return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(options.signal.reason)));
+   };
+  },{queued:width===1440,id:childScan});
+  await page.getByRole('button',{name:'Actions for folder-19',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Refresh folder size',exact:true}).click();
+  await page.waitForFunction(id=>window.sizeSignal||window.topics.includes('size:'+id),childScan);
   await page.locator('#usage-path').getByRole('link',{name:'Mounts',exact:true}).click();
   await page.locator('#usage-list').getByRole('link',{name:'/var',exact:true}).waitFor();
+  if(width===1440)assert(await page.evaluate(()=>window.sizeSignal.aborted),'Leaving aborts queued requests');
+  else assert(await page.evaluate(id=>!window.topics.includes('size:'+id),childScan),'Leaving releases scan subscriptions');
   assert(await page.locator('#usage-total').isHidden());
   await page.goBack();
   await page.locator('#usage-list').getByRole('link',{name:'folder-19'}).waitFor();

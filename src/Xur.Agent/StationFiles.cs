@@ -8,12 +8,18 @@ public static class StationFiles
 {
     static readonly FolderSizeCache Sizes=new();
     internal static void InvalidateSizes()=>Sizes.Invalidate();
-    public record Change(string? Destination=null,bool Confirm=false,string? DestinationId=null);
+    // Older callers expect a checksum comparison when they omit the option.
+    public record Change(string? Destination=null,bool Confirm=false,string? DestinationId=null,bool Verify=true);
     record Root(string User,string Home,bool ReadOnly,string Scope);
     public static void Map(WebApplication app,bool installer,WorkloadRuntime workloads)
     {
-        app.MapGet("/storage/files/transfer",()=>installer?Results.Conflict():Results.Json(new{transfer=workloads.FileTransfer}));
-        app.MapGet("/files/size-revision",()=>installer?Results.Conflict():Results.Json(Sizes.Revision));
+        // Private agent socket only. Waiting never starts a scan or accepts a path.
+        app.MapGet("/files/size-results/{id}",async Task<IResult>(string id,bool? children,CancellationToken stop)=>
+        {
+            if(installer)return Results.Conflict();
+            var result=await Sizes.Result(id,children==true,stop);
+            return result==null?Results.NotFound():Results.Json(result);
+        });
         app.MapGet("/files/roots",()=>installer?Results.Conflict():Results.Json(StationAccounts.Read(includeTemporary:true)));
         foreach(var storage in new[]{false,true})
         {
@@ -36,13 +42,13 @@ public static class StationFiles
                 {
                     var root=await Resolve(storage,user,id);path??="";Validate(path);
                     var folder=path;
-                    var measurement=Sizes.Get(root.Scope,path,refresh==true,async()=>
+                    var measurement=await Sizes.Get(root.Scope,path,refresh==true,async()=>
                     {
                         using var data=await Json(root,folder,"","size",CancellationToken.None);
                         var capturedAt=DateTimeOffset.UtcNow;
                         return data.RootElement.GetProperty("sizes").EnumerateObject().ToDictionary(p=>p.Name,p=>new FolderSizeCache.Size(p.Value.GetProperty("bytes").GetInt64(),p.Value.GetProperty("partial").GetBoolean(),capturedAt));
-                    },requireChildren:children==true);
-                    return children==true?Results.Json(new{measurement.Bytes,measurement.Partial,measurement.CapturedAt,measurement.Scanning,measurement.Error,Children=Sizes.Children(root.Scope,path,measurement.CapturedAt)}):Results.Json(measurement);
+                    },requireChildren:children==true,stop:ctx.RequestAborted);
+                    return Results.Json(measurement);
                 }
                 catch(Exception e) when(Expected(e)){return Results.BadRequest(new{error=e.Message});}
             });
@@ -67,7 +73,7 @@ public static class StationFiles
                                 var source=FindMount(mounts,id);
                                 var destination=FindMount(mounts,change.DestinationId);
                                 var target=MoveDestination(destination.Path,change.Destination);
-                                var transfer=await workloads.MoveFile(source,path,destination,target,app.Lifetime.ApplicationStopping);
+                                var transfer=await workloads.MoveFile(source,path,destination,target,change.Verify,app.Lifetime.ApplicationStopping);
                                 return Results.Json(new{ok=true,transfer},statusCode:202);
                             }
                             argument=MoveDestination(root.Home,change.Destination);

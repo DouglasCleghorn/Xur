@@ -315,7 +315,12 @@ var dataStorage=new DataStorage(stateDir);
 if(!installer)await dataStorage.RestoreLocalMounts();
 var recipeCatalog=new RecipeCatalog(Environment.GetEnvironmentVariable("XUR_CATALOG") ?? "/usr/share/xur/catalog",Path.Combine(stateDir,"catalog-selected"));
 var workloads=new WorkloadRuntime(Path.Combine(stateDir,"workloads"),recipeCatalog,displayConsoles,dataStorage){IndependentT3=true};
-if(!installer)workloads.NetworkShares.CleanInterruptedPassword();
+if(!installer)
+{
+    workloads.NetworkShares.CleanInterruptedPassword();
+    try{await workloads.NetworkShares.UpgradeMountUnits();}
+    catch(Exception e){applicationLog.Write("NetworkShares",Microsoft.Extensions.Logging.LogLevel.Warning,"Could not refresh SMB mount settings. "+Redaction.Logs(e.Message));}
+}
 app.MapNetworkShares(workloads,installer);
 var persisted=new PersistedCompute(stateDir,new PersistedRuntime(workloads),workloads.StartPersisted);
 workloads.Compute=persisted;
@@ -473,7 +478,8 @@ app.MapPost("/t3-code/prepare",(T3CodePrepareRequest request)=>{
     }
     catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
-app.MapGet("/container-jobs",()=>installer?Results.Conflict():Results.Json(containers.Jobs()));
+app.MapGet("/container-jobs",(string? id)=>installer?Results.Conflict():Results.Json(containers.Jobs(id)));
+app.MapJobs(installer,()=>workloads.FileTransfer,containers.Summaries);
 app.MapGet("/container-volumes",async()=>installer?Results.Conflict():Results.Json(await ContainerLibrary.Volumes()));
 app.MapPost("/container-jobs",(ContainerPrepareRequest request)=> {
     if(installer || File.Exists("/var/lib/xur/app/maintenance"))return Results.Conflict(new {error="Container preparation is unavailable during setup or an app update."});

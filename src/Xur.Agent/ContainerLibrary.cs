@@ -8,19 +8,30 @@ public sealed class ContainerLibrary
     readonly string directory,selected;
     readonly object gate=new();
     Task? worker;
+    const int HistoryLimit=30;
+    volatile ContainerJobSummary[] summaries;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     public bool Busy { get { lock(gate)return worker is {IsCompleted:false}; } }
     public Func<bool> StorageBusy {get;init;}=()=>false;
     public ContainerLibrary(string state)
     {
         directory=Path.Combine(state,"container-jobs");selected=Path.Combine(state,"catalog-selected");Directory.CreateDirectory(directory);
-        foreach(var job in Jobs().Where(j=>j.Stage is "Preparing" or "Building" or "Pulling"))Save(job with {Stage="Interrupted",Log="Preparation was interrupted. Prepare the container again.",Updated=DateTimeOffset.UtcNow});
+        var recent=Jobs();
+        summaries=recent.Select(job=>job.Summary()).ToArray();
+        foreach(var job in recent.Where(j=>j.Summary().Busy))Save(job with {Stage="Interrupted",Log="Preparation was interrupted. Prepare the container again.",Updated=DateTimeOffset.UtcNow});
     }
-    public ContainerJob[] Jobs()=>Directory.GetFiles(directory,"*.json").Select(p=>JsonSerializer.Deserialize<ContainerJob>(File.ReadAllText(p),json)!).OrderByDescending(j=>j.Updated).Take(30).ToArray();
+    public ContainerJobSummary[] Summaries()=>summaries;
+    public ContainerJob[] Jobs(string? id=null)=>Directory.EnumerateFiles(directory,"*.json")
+        .Where(p=>id==null||Path.GetFileNameWithoutExtension(p)==id)
+        .Select(p=>JsonSerializer.Deserialize<ContainerJob>(File.ReadAllText(p),json)!)
+        .OrderByDescending(j=>j.Updated).Take(HistoryLimit).ToArray();
     void Save(ContainerJob job)
     {
         var path=Path.Combine(directory,job.Id+".json");var tmp=path+".tmp";
         using(var f=new FileStream(tmp,new FileStreamOptions{Mode=FileMode.Create,Access=FileAccess.Write,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite})){JsonSerializer.Serialize(f,job,json);f.Flush(true);}File.Move(tmp,path,true);
+        // Only the preparation worker writes stages. Publish a new snapshot after
+        // each durable save, so reading status never has to reopen build logs.
+        summaries=[job.Summary(),..summaries.Where(j=>j.Id!=job.Id).Take(HistoryLimit-1)];
     }
     public ContainerJob Prepare(ContainerPrepareRequest request)
     {

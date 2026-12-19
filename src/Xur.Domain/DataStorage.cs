@@ -34,6 +34,10 @@ public record StorageReview(DataStorageRequest Request,string? Profile,string Di
 public record StorageApproval(DataStorageRequest Request,string Digest,bool StopAndRestart=false,bool ProtectDrive=false);
 public record StorageExecution(DataStorageRequest Request,StorageService[] Services);
 public record StorageTransfer(string Id,string Stage,string Message,bool Busy,string? JobId=null);
+public record FileMoveStatus(string Id,string Name,string Destination,bool Busy,string Stage,int Completed=0,int Total=0,string? Error=null,string? ReconnectId=null,double? Progress=null,bool Verify=true)
+{
+    public string Kind=>"file-move";
+}
 public record DataStorageJob(string Id,string Stage,string Message,DateTimeOffset Updated,string[] RetainedPaths,bool ItemMove=false,string? CopyPath=null,string? RestartError=null);
 public record DataStorageGroup(string Id,string Name,string Selection,string[] Paths,long? Available,string? Error,string? CurrentDrive=null);
 public record DataStorageStatus(string DefaultSelection,StorageMount[] Drives,DataStorageGroup[] Groups,bool Busy,DataStorageJob? Job,SmbConnectionStatus[]? NetworkShares=null,long? SystemAvailable=null,bool PersistedBusy=false,StorageShare[]? ShareUsage=null,StorageService[]? Services=null);

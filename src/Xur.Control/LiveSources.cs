@@ -23,6 +23,8 @@ public static class LiveSources
                         case "/api/application-updates" or "/application-updates/action" or "/local/application-updates/{action}":
                             feed.Refresh("updates"); break;
                         case "/api/storage/moves": feed.Refresh("moves", "locations"); break;
+                        case "/api/storage/files/move" when context.Response.StatusCode==StatusCodes.Status202Accepted:
+                            feed.Refresh("file-moves"); break;
                         case "/api/storage/locations": feed.Refresh("locations"); break;
                         case "/storage/refresh" or "/api/storage/usage/refresh": feed.Refresh("storage"); break;
                         case "/storage/trim": feed.Refresh("trim"); break;
@@ -59,10 +61,16 @@ public static class LiveSources
         Agent("updates", 3, "/updates/progress");
         Agent("system", 5, "/system");
         Agent("gpu-sample", 10, "/gpu-telemetry/sample");
-        Agent("jobs", 3, "/container-jobs");
+        feed.Add("jobs", TimeSpan.FromSeconds(3), async stop =>
+            await device.Agent.GetFromJsonAsync<ContainerJobSummary[]>("/jobs?kind=container-prepare", stop)
+                ?? throw new IOException("Container jobs unavailable."),
+            idle: value => value is ContainerJobSummary[] jobs && !jobs.Any(job => job.Busy));
         Agent("storage", 5, "/storage-usage");
         Agent("locations", 2, "/storage/locations");
-        Agent("sizes", 2, "/files/size-revision");
+        feed.Add("file-moves", TimeSpan.FromSeconds(1), async stop =>
+            (await device.Agent.GetFromJsonAsync<FileMoveStatus[]>("/jobs?kind=file-move", stop)
+                ?? throw new IOException("File jobs unavailable.")).SingleOrDefault(),
+            idle: value => value is not FileMoveStatus { Busy: true });
         Agent("trim", 3, "/storage/trim");
         Agent("shares", 5, "/storage/network");
         Agent("network-settings", 2, "/network/settings");

@@ -11,10 +11,12 @@
   const drive=find('drive'),address=find('path'),up=find('up'),go=find('go'),search=find('search');
   const crumbs=find('crumbs'),edit=find('edit');
   const list=find('folders'),status=find('status'),name=find('name'),warning=find('warning'),error=find('error');
+  const verification=find('verification'),verify=find('verify');
   const cancel=find('cancel'),submit=find('submit');
   let roots=[],root=source,current=folder,ready=false,saving=false,request,timer;
   const original=join(folder,row.name);
   const cross=()=>storage&&source.id!==root.id;
+  const canVerify=()=>cross()&&['file','folder'].includes(row.kind);
   const inside=(location,path)=>row.kind==='folder'&&location.id===source.id&&(path===original||path.startsWith(original+'/'));
   const allowed=location=>!location.readOnly&&(location.id===source.id||
    (['file','folder','link'].includes(row.kind)&&![location.type,source.type].some(t=>t==='nfs'||t==='nfs4')));
@@ -48,18 +50,16 @@
    name.setCustomValidity(validName(name.value)?'':'Enter a single name without slashes. The names . and .. are reserved.');
    submit.textContent=saving?'Starting…':same&&name.value!==row.name?'Rename':'Move here';
    submit.disabled=saving||!ready||dirty||!validName(name.value)||same&&name.value===row.name;
+   verification.hidden=!canVerify();
    warning.replaceChildren();
    if(managed){
     warning.append('Changing this path can break saved profiles.');
     if(moveUrl)warning.append(' To change drives, use ',window.xurFileLink('Move files',moveUrl),'.');
    }
-   if(cross()){
+   if(cross()&&(row.kind==='link'||row.kind==='folder')){
     if(managed)warning.append(' ');
     if(row.kind==='link')warning.append('Only the link moves. Its target must stay accessible at its original path on Xur.');
-    else{
-     warning.append('Xur will verify the copy before deleting the original.');
-     if(row.kind==='folder')warning.append(' Links to items outside this folder still need their original paths on Xur.');
-    }
+    else warning.append('Links to items outside this folder still need their original paths on Xur.');
    }
    warning.hidden=!warning.textContent;
   }
@@ -172,7 +172,7 @@
    saving=fields.disabled=cancel.disabled=true;error.textContent='';update();
    try{
     const data=await get(postUrl,{method:'POST',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({destination,destinationId:storage?root.id:undefined})});
+     body:JSON.stringify({destination,destinationId:storage?root.id:undefined,verify:canVerify()?verify.checked:undefined})});
     dialog.close();
     done(data.transfer);
    }catch(e){
@@ -184,7 +184,7 @@
   find('item').textContent=row.name;find('from').textContent=absolute(source,folder);
   find('location').hidden=!storage;
   drive.replaceChildren();find('free').textContent='';
-  name.value=row.name;address.value=absolute(source,folder);
+  name.value=row.name;address.value=absolute(source,folder);verify.checked=false;
   list.replaceChildren();crumbs.replaceChildren();editing(false);search.hidden=true;search.value='';
   cancel.disabled=false;fields.disabled=true;
   error.textContent='';status.textContent='Reading folders…';update();
@@ -210,37 +210,56 @@
   }catch(e){if(!task.signal.aborted){status.textContent='';error.textContent=e.message;}}
  };
 
- // Observe the agent job by ID. A disconnected client never submits another copy.
- window.xurFileTransfers=(get,reload)=>{
+ // The shared Blazor feed resumes with the current job. Only the picker starts a move.
+ window.xurFileTransfers=reload=>{
   const panel=find('progress'),info=panel.querySelector('span'),link=panel.querySelector('a'),dismiss=panel.querySelector('button');
-  let timer,active;
-  dismiss.onclick=()=>panel.hidden=true;
-  function watch(job){
-   clearTimeout(timer);
-   active=job.id;
+  const detail=panel.querySelector('small'),bar=panel.querySelector('progress');
+  let active,latest,finished;
+  dismiss.onclick=()=>{active=null;panel.hidden=true;};
+  function show(job){
+   active=job.busy?job.id:null;
    panel.hidden=false;
-   link.hidden=!!job.error||job.busy;
+   const reconnect=job.error&&job.reconnectId;
+   link.hidden=job.busy||!!job.error&&!reconnect;
    dismiss.hidden=job.busy;
-   const folder=job.destination.slice(0,job.destination.lastIndexOf('/'))||'/';
-   link.href='/files?tab=storage&location='+encodeURIComponent(folder);
-   info.textContent=job.error?'Could not move '+job.name+'. '+job.error:
-    job.busy?job.stage+' '+job.name+(job.total>1?' ('+job.completed+' of '+job.total+' files verified)':'')+'…':'Moved to '+job.destination;
-   if(job.busy)timer=setTimeout(()=>read(job.id),1000);
-   else reload();
-  }
-  async function read(id){
-   try{
-    const {transfer}=await get('/api/storage/files/transfer');
-    if(id!==active)return;
-    if(transfer&&(id===transfer.id||!id&&transfer.busy))watch(transfer);
-    else if(id)throw Error('Move status unavailable.');
-   }catch{
-    if(!id||id!==active)return;
-    info.textContent='Move status unavailable. Check both locations before retrying.';
-    dismiss.hidden=false;
+   const moving=job.busy&&job.stage==='Moving'&&Number.isFinite(job.progress);
+   detail.hidden=bar.hidden=!moving;
+   if(moving){
+    const verified=job.verify!==false;
+    bar.value=job.progress;
+    bar.setAttribute('aria-label',verified?'Copy and verification progress':'Copy progress');
+    detail.textContent=Math.min(99,Math.floor(job.progress*100))+'%'+
+     (job.total>1?' · '+job.completed.toLocaleString()+' of '+job.total.toLocaleString()+(verified?' files verified':' files copied'):'');
+   }
+   const message=job.error?'Could not move '+job.name+'. '+job.error:
+    job.busy?job.stage+' '+job.name+'…':'Moved to '+job.destination;
+   if(info.textContent!==message)info.textContent=message;
+   if(!job.busy){
+    finished=job.id;
+    const folder=job.destination.slice(0,job.destination.lastIndexOf('/'))||'/';
+    link.textContent=reconnect?'Open network shares':'Open destination';
+    link.href=reconnect?'/storage/network#'+encodeURIComponent(reconnect):'/files?tab=storage&location='+encodeURIComponent(folder);
+    reload();
    }
   }
-  read();
-  return {watch};
+  function receive(job,failed){
+   if(!failed)latest=job;
+   if(failed||active&&job?.id!==active){
+    if(active){
+     detail.hidden=bar.hidden=true;
+     info.textContent=failed?'Move status unavailable. Reconnecting…':'Move status unavailable. Check both locations before retrying.';
+     dismiss.hidden=!!failed;
+    }
+    return;
+   }
+   if(job?.busy||active)show(job);
+  }
+  window.xurLive?.watch('file-moves',receive);
+  return {watch(job){
+   // A small move may finish over SignalR before the HTTP acceptance arrives.
+   if(finished===job.id)return;
+   show(latest?.id===job.id?latest:job);
+   if(!window.xurLive)receive(null,false);
+  }};
  };
 })();

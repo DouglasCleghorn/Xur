@@ -279,6 +279,7 @@ async Task StartHost()
         return Results.Redirect(response.IsSuccessStatusCode?"/settings?hfSaved=true":"/settings?error=Invalid%20Hugging%20Face%20token.");
     });
     app.MapStationFiles(appliance);
+    app.MapJobs(appliance);
     app.MapGet("/settings/backup",Task<IResult>(HttpContext context)=>BackupEndpoints.Download(context,appliance.Installer,appliance.Port,
         ()=>new RecoveryBackup().Create(Path.Combine(appliance.RunDirectory,"backups"),profileManager.BackupConfiguration,context.RequestAborted)));
     app.MapGet("/api/storage/mounts",async()=>{var r=await appliance.Agent.GetAsync("/storage/mounts");return Results.Content(await r.Content.ReadAsStringAsync(),"application/json",statusCode:(int)r.StatusCode);});

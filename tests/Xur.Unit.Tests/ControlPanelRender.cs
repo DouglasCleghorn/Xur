@@ -52,7 +52,9 @@ static class ControlPanelRender
         StorageMount[] mounts=[
             new("remote","/var/mnt/xur-smb/"+modelsId,"//nas.example/models","cifs",8L<<40,5L<<40,3L<<40,false,false,false),
             new("local","/srv","/dev/sda1","ext4",500L<<30,465L<<30,30L<<30,true,true,false,"fixture-uuid")];
-        agent.MapGet("/storage/network",()=>shares);
+        agent.MapGet("/storage/network",()=>storageUnavailable
+            ?shares with{Connections=[shares.Connections[0] with{NeedsReconnect=true},shares.Connections[1]]}
+            :shares);
         agent.MapGet("/storage/mounts",IResult()=>storageUnavailable?Results.BadRequest():Results.Json(mounts));
         agent.MapGet("/timezone",()=>new TimezoneStatus("America/Denver",["UTC","America/Denver"],true));
         agent.MapGet("/network/settings",()=>new NetworkSettingsStatus([new("eno1","02:00:00:00:00:10","Connected",["192.0.2.10/24"],"uuid",new("manual",["192.0.2.10/24"],"192.0.2.1",["192.0.2.53"]),new("auto"),true)],null));

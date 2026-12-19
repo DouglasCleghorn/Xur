@@ -7,9 +7,9 @@ device pairing from Xur, with direct connections to T3 Code on port 3773.
 Open **Containers**, choose a registry image or Dockerfile, and prepare it. A
 Dockerfile can include up to 64 extra text files (8 MiB total). Preparation uses
 real Podman pull/build operations and records the resulting immutable image ID.
-It runs separately from profile transitions. The job page shows its stage and
-retained command output when the operation finishes. Interrupted preparation must
-be retried; it never publishes a partial recipe.
+It runs separately from profile transitions. **Preparation history** updates
+as a job runs. Expand **Logs** under a job to load its command output. If
+preparation was interrupted, retry it. Xur only publishes completed recipes.
 
 Choose CPU or a GPU vendor/count. In the profile editor select **Container**, the
 prepared recipe, and the actual GPUs. Exact device allocation and conflicts use

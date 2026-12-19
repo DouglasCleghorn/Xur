@@ -1,12 +1,10 @@
-using System.Security.Cryptography;
+using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
 using Xur.Domain;
 using Xur.IO;
 using Xur.Util;
 
 namespace Xur.Agent;
-
-public record FileMoveStatus(string Id,string Name,string Destination,bool Busy,string Stage,int Completed=0,int Total=0,string? Error=null);
 
 public sealed partial class WorkloadRuntime
 {
@@ -15,7 +13,7 @@ public sealed partial class WorkloadRuntime
 
     // Large copies outlive the HTTP request. Share the storage mutation slot
     // with managed moves and application updates, without unloading a profile.
-    internal async Task<FileMoveStatus> MoveFile(StorageMount source,string path,StorageMount destination,string target,CancellationToken stopping)
+    internal async Task<FileMoveStatus> MoveFile(StorageMount source,string path,StorageMount destination,string target,bool verify,CancellationToken stopping)
     {
         StorageFileMove.Validate(source,path,destination,target);
         if(!await gate.WaitAsync(0))throw new InvalidOperationException("Wait for the current workload change before moving files.");
@@ -23,19 +21,29 @@ public sealed partial class WorkloadRuntime
         {
             if(StorageMoveBusy||File.Exists("/var/lib/xur/app/maintenance"))
                 throw new InvalidOperationException("Wait for the current storage move or update to finish.");
-            var job=new FileMoveStatus(Guid.NewGuid().ToString("N"),Path.GetFileName(path),Path.Combine(destination.Path,target),true,"Checking");
+            var job=new FileMoveStatus(Guid.NewGuid().ToString("N"),Path.GetFileName(path),Path.Combine(destination.Path,target),true,"Checking",Verify:verify);
             fileTransfer=job;
             storageMove=Task.Run(async()=>
             {
+                var latest=job;
                 try
                 {
                     await StorageFileMove.Run(source,path,destination,target,storage.FlushCopy,
-                        (stage,completed,total)=>fileTransfer=job with{Stage=stage,Completed=completed,Total=total},stopping);
-                    fileTransfer=job with{Busy=false,Stage="Complete"};
+                        p=>fileTransfer=latest=job with{Stage=p.Stage,Completed=p.Completed,Total=p.Total,Progress=p.Fraction},verify,stopping);
+                    fileTransfer=latest with{Busy=false,Stage="Complete",Progress=1};
                 }
                 catch(Exception e)
                 {
-                    fileTransfer=job with{Busy=false,Stage="Failed",Error=Redaction.Logs(e.Message)};
+                    string? reconnect=null;
+                    var error=e.Message;
+                    if(e is StorageFileMove.LinkFailure link)
+                    {
+                        try{reconnect=await NetworkShares.LinkRecoveryConnection(destination);}
+                        catch(Exception){ /* A failed status probe must not hide the original move error. */ }
+                        if(reconnect!=null)
+                            error=$"This SMB connection cannot preserve the symbolic link “{link.Item}”. In Shares, choose Disconnect, then Connect and retry the move.";
+                    }
+                    fileTransfer=latest with{Busy=false,Stage="Failed",Error=Redaction.Logs(error),ReconnectId=reconnect};
                 }
                 finally{StationFiles.InvalidateSizes();}
             });
@@ -49,6 +57,17 @@ public sealed partial class WorkloadRuntime
 // workstation mutations still run as the selected user in the file utility.
 internal static class StorageFileMove
 {
+    internal readonly record struct Progress(string Step,int Completed,int Total,double? Fraction)
+    {
+        // Keep a single stage across the whole tree, including optional read-back.
+        public string Stage=>Step is "Copying" or "Verifying"?"Moving":Step;
+    }
+
+    internal sealed class LinkFailure(string item,IOException cause):IOException($"The destination could not preserve the symbolic link “{item}”. {cause.Message}",cause)
+    {
+        public string Item=>item;
+    }
+
     static bool Network(StorageMount mount)=>mount.Type is "cifs" or "nfs" or "nfs4";
 
     internal static void Validate(StorageMount from,string path,StorageMount to,string target)
@@ -127,7 +146,7 @@ internal static class StorageFileMove
     }
 
     internal static async Task Run(StorageMount from,string path,StorageMount to,string target,Func<string,Task> flush,
-        Action<string,int,int> report,CancellationToken token)
+        Action<Progress> report,bool verify,CancellationToken token)
     {
         Validate(from,path,to,target);
         using var source=new DirectoryTree(from.Path);
@@ -145,7 +164,8 @@ internal static class StorageFileMove
         // client's attribute cache. Take every snapshot from the server.
         var nodes=DataStorage.ReadNodes(source,src,item,ref budget,forceSync:true);
         var files=nodes.Count(n=>n.Stat.Kind=="file");
-        if(to.UsageAvailable&&nodes.Where(n=>n.Stat.Kind=="file").Sum(n=>checked((long)n.Stat.Size))>to.Available)
+        var totalBytes=nodes.Where(n=>n.Stat.Kind=="file").Sum(n=>checked((long)n.Stat.Size));
+        if(to.UsageAvailable&&totalBytes>to.Available)
             throw new IOException("There is not enough space in the destination folder.");
         var folders=nodes.Where(n=>n.Stat.Kind=="folder").Select(n=>n.Relative).ToHashSet(StringComparer.Ordinal);
         var sourcePath=Path.Combine(from.Path,path);
@@ -160,6 +180,20 @@ internal static class StorageFileMove
         var created=new DataStorage.Node[nodes.Count];
         var published=false;
         var completed=0;
+        long completedBytes=0;
+        // A verified copy splits each file's progress equally between its two passes.
+        void Report(string step,double current=0)
+        {
+            double? fraction=totalBytes>0?(completedBytes+current)/totalBytes:files>0?(double)completed/files:null;
+            report(new(step,completed,files,fraction));
+        }
+        var tick=Stopwatch.StartNew();
+        void ReadProgress(string step,double current)
+        {
+            if(tick.ElapsedMilliseconds<250)return;
+            tick.Restart();
+            Report(step,current);
+        }
         try
         {
             // Recreate links before copying large files. A filesystem that
@@ -189,7 +223,7 @@ internal static class StorageFileMove
                     }
                     catch(IOException e)
                     {
-                        throw new IOException($"The destination could not preserve the symbolic link “{Path.Combine(item,node.Relative)}”. {e.Message}",e);
+                        throw new LinkFailure(Path.Combine(item,node.Relative),e);
                     }
                 }
             }
@@ -201,42 +235,58 @@ internal static class StorageFileMove
                 var (parent,leaf)=DirectoryTree.Parent(stage,Path.Combine("data",node.Relative));
                 using(parent)
                 {
-                    report("Copying",completed,files);
+                    Report("Copying");
                     var (inputParent,inputName)=DirectoryTree.Parent(src,Path.Combine(item,node.Relative));
                     using var handle=inputParent;
                     using var input=DirectoryTree.Child(handle,inputName);
                     if(!node.Stat.Unchanged(DirectoryTree.Inspect(input)))throw new IOException("A source file changed.");
                     DirectoryTree.PrepareForSeeking(input);
                     await using var original=new FileStream(input,FileAccess.Read);
-                    TransferReceipt receipt;
+                    var length=checked((long)node.Stat.Size);
+                    TransferReceipt? receipt=null;
                     await using(var output=new FileStream(DirectoryTree.ChildPath(parent,leaf),new FileStreamOptions{
                         Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite}))
                     {
                         created[i]=new(node.Relative,DirectoryTree.Inspect(output.SafeFileHandle),null);
-                        receipt=await StreamTransfer.Copy(original,output,checked((long)node.Stat.Size),cancellationToken:token);
+                        if(verify)
+                            receipt=await StreamTransfer.Copy(original,output,length,cancellationToken:token,
+                                progress:bytes=>ReadProgress("Copying",bytes/2d));
+                        else
+                            await StreamTransfer.CopyExactly(original,output,length,token,bytes=>ReadProgress("Copying",bytes));
                         output.Flush(true);
+                        if(!verify)SetMetadata(output.SafeFileHandle,node.Stat);
                     }
-                    // SMB can finalize write timestamps on close. Reopen the exact
-                    // inode and verify the bytes and metadata that readers see.
-                    report("Verifying",completed,files);
-                    using var reopened=DirectoryTree.Child(parent,leaf);
-                    DirectoryTree.Verify(created[i].Stat,reopened);
-                    DirectoryTree.PrepareForSeeking(reopened);
-                    await using var copy=new FileStream(reopened,FileAccess.Read);
-                    var before=DirectoryTree.Inspect(copy.SafeFileHandle,forceSync:true);
-                    var hash=await SHA256.HashDataAsync(copy,token);
-                    var verified=DirectoryTree.Inspect(copy.SafeFileHandle,forceSync:true);
-                    if((ulong)receipt.Bytes!=node.Stat.Size||Convert.ToHexStringLower(hash)!=receipt.Sha256||!SameChangeTime(before,verified))
-                        throw new IOException("The copied file failed verification.");
-                    if(!Network(to))
+                    // SMB can finalize timestamps on close. Always check the stored
+                    // file's identity and length, even when skipping the second read.
+                    DirectoryTree.Metadata stored;
+                    if(receipt!=null)
                     {
-                        SetMetadata(copy.SafeFileHandle,node.Stat);
-                        verified=DirectoryTree.Inspect(copy.SafeFileHandle);
+                        Report("Verifying",receipt.Bytes/2d);
+                        using var reopened=DirectoryTree.Child(parent,leaf);
+                        DirectoryTree.Verify(created[i].Stat,reopened);
+                        DirectoryTree.PrepareForSeeking(reopened);
+                        await using var copy=new FileStream(reopened,FileAccess.Read);
+                        var before=DirectoryTree.Inspect(copy.SafeFileHandle,forceSync:true);
+                        var matches=await StreamTransfer.Verify(copy,receipt,token,
+                            bytes=>ReadProgress("Verifying",receipt.Bytes/2d+bytes/2d));
+                        stored=DirectoryTree.Inspect(copy.SafeFileHandle,forceSync:true);
+                        if(receipt.Bytes!=length||!matches||!SameChangeTime(before,stored))
+                            throw new IOException("The copied file failed verification.");
+                        if(!Network(to))
+                        {
+                            SetMetadata(copy.SafeFileHandle,node.Stat);
+                            stored=DirectoryTree.Inspect(copy.SafeFileHandle);
+                        }
                     }
-                    created[i]=new(node.Relative,verified,null);
+                    else stored=DirectoryTree.Inspect(parent,leaf,forceSync:true);
+                    if(!created[i].Stat.SameFile(stored)||stored.Kind!="file"||stored.Size!=node.Stat.Size)
+                        throw new IOException("The destination file changed during the move.");
+                    created[i]=new(node.Relative,stored,null);
+                    completedBytes+=length;
                     completed++;
                 }
             }
+            Report("Finishing");
             // Set folder timestamps and permissions only after their children exist.
             for(int i=nodes.Count-1;i>=0;i--)
             {
@@ -250,7 +300,6 @@ internal static class StorageFileMove
                     SetMetadata(folder,node.Stat);
                 }
             }
-            report("Finishing",completed,files);
             CheckParent(from,path,src);
             CheckParent(to,target,dst);
             CheckTree(source,src,item,nodes,true);

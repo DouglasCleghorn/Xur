@@ -33,6 +33,8 @@ else
         </div>
         <div class="file-move-progress" id="file-move-progress" hidden>
             <span role="status"></span>
+            <small hidden></small>
+            <progress aria-label="Move progress" max="1" hidden></progress>
             <a hidden>Open destination</a>
             <button type="button" class="quiet" hidden>Dismiss</button>
         </div>
@@ -94,6 +96,11 @@ else
                     </div>
                 </div>
                 <label>Name<input id="file-move-name" required maxlength="255" spellcheck="false" autocapitalize="off" /></label>
+                <label id="file-move-verification" hidden>
+                    <input id="file-move-verify" type="checkbox" aria-labelledby="file-move-verify-label" aria-describedby="file-move-verify-help" />
+                    <span id="file-move-verify-label">Verify file contents</span>
+                    <small id="file-move-verify-help">Reread each copy and compare checksums before deleting originals.</small>
+                </label>
             </fieldset>
             <p id="file-move-warning" hidden></p>
             <p id="file-move-error" role="alert"></p>

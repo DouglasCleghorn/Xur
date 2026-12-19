@@ -65,6 +65,9 @@
     public void Subscribe(string[] topics)
     {
         requested = topics.Where(t => t != null && Feed.Contains(t)).ToHashSet();
+        // One-shot results belong to the requesting grids. Only accept opaque
+        // scan IDs, bounded by the agent's concurrent scan limit.
+        requested.UnionWith(topics.Where(IsSizeTopic).Take(64));
         // Setup messages can include one-time codes. Only follow an existing
         // flow in this circuit, never put credentials in the shared feed.
         foreach (var provider in new[] { "codex", "claude", "opencode", "gh" })
@@ -75,6 +78,32 @@
             if (topic != null) requested.Add(topic);
         }
         Reconcile();
+    }
+
+    static bool IsSizeTopic(string? topic) =>
+        topic != null && (topic.StartsWith("size:", StringComparison.Ordinal) || topic.StartsWith("size-children:", StringComparison.Ordinal))
+        && Guid.TryParseExact(topic.AsSpan(topic.IndexOf(':') + 1), "N", out _);
+
+    async IAsyncEnumerable<LiveFeed.Frame> FileSize(string topic, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken stop)
+    {
+        var parts = topic.Split(':');
+        var path = "/files/size-results/" + parts[1] + (parts[0] == "size-children" ? "?children=true" : "");
+        JsonElement? result = null;
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                result = await Device.Agent.GetFromJsonAsync<JsonElement?>(path, stop);
+                break;
+            }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+            {
+                // A queued scan can outlive the agent client's request timeout.
+                // Reattach to the same work without issuing another scan.
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException or JsonException) { break; }
+        }
+        yield return new(result, result == null);
     }
 
     async IAsyncEnumerable<LiveFeed.Frame> Setup(string name, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken stop)
@@ -130,7 +159,8 @@
         DateTimeOffset? since = null;
         try
         {
-            var frames = Feed.Contains(name) ? Feed.Watch(name, stop) : Setup(name, stop);
+            var frames = Feed.Contains(name) ? Feed.Watch(name, stop) :
+                IsSizeTopic(name) ? FileSize(name, stop) : Setup(name, stop);
             await foreach (var frame in frames)
             {
                 if (stop.IsCancellationRequested) return;

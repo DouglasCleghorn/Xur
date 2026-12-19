@@ -20,7 +20,7 @@ public static class ProfileEndpoints
         }
         app.MapGet("/api/gpus",(int? minutes,DateTimeOffset? since,HttpResponse response)=>Safe(async()=>Results.Json(TelemetryDelta.Filter(await GpuStatusView.Observe(appliance,manager,minutes??15),since,response))));
         app.MapGet("/api/profiles/progress",()=>Safe(async()=>Results.Json(await manager.Progress())));
-        app.MapGet("/api/container-jobs",()=>Safe(()=>Relay("/container-jobs")));
+        app.MapGet("/api/container-jobs",(string? id)=>Safe(()=>Relay(id==null?"/container-jobs":"/container-jobs"+QueryString.Create("id",id))));
         app.MapPost("/api/container-jobs",(ContainerPrepareRequest request)=>Safe(()=>Relay("/container-jobs",JsonContent.Create(request))));
         app.MapGet("/api/container-volumes",()=>Safe(()=>Relay("/container-volumes")));
         app.MapGet("/api/storage/locations",()=>Safe(()=>Relay("/storage/locations")));
