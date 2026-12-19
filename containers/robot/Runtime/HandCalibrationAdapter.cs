@@ -9,6 +9,7 @@ public sealed class HandCalibrationAdapter:IHandCalibrationAdapter
     {
         var info=new ProcessStartInfo(RoboticsContainer.Python){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         info.ArgumentList.Add(Path.Combine(RoboticsContainer.ToolsDirectory,"bridge.py"));info.ArgumentList.Add("--hand-calibrate");
+        using var span = Xur.IO.PlatformTrace.Command(info.FileName);
         using var process=Process.Start(info)??throw new IOException("Could not start hand-guided setup.");
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromMinutes(15));
         async Task<string> Errors()

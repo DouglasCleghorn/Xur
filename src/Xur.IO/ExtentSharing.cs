@@ -38,6 +38,12 @@ public partial class ExtentSharing
         public uint Reserved3;
     }
     [StructLayout(LayoutKind.Explicit, Size=256)] struct FileSystem { [FieldOffset(0)] public long Type; }
-    [LibraryImport("libc", EntryPoint="fstatfs", SetLastError=true)] private static partial int Fstatfs(SafeFileHandle fd, out FileSystem data);
-    [LibraryImport("libc", EntryPoint="ioctl", SetLastError=true)] private static partial int Ioctl(SafeFileHandle fd, nuint operation, ref Range data);
+    [LibraryImport("libc", EntryPoint="fstatfs", SetLastError=true)]
+    private static partial int InteropFstatfs(SafeFileHandle fd, out FileSystem data);
+    private static int Fstatfs(SafeFileHandle fd, out FileSystem data)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fstatfs"); return InteropFstatfs(fd, out data); }
+    [LibraryImport("libc", EntryPoint="ioctl", SetLastError=true)]
+    private static partial int InteropIoctl(SafeFileHandle fd, nuint operation, ref Range data);
+    private static int Ioctl(SafeFileHandle fd, nuint operation, ref Range data)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ioctl"); return InteropIoctl(fd, operation, ref data); }
 }

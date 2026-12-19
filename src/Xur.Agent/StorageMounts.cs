@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Xur.Domain;
 namespace Xur.Agent;
-public static class StorageMounts
+public static partial class StorageMounts
 {
     public static async Task<StorageMount[]> Read(Func<string,string[],int,Task<ProcessResult>>? runner=null,CancellationToken cancellation=default)
     {

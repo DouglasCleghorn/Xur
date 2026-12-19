@@ -25,11 +25,11 @@ public sealed class NtpSettings(string config="/etc/chrony.conf",string sources=
     public async Task<NtpStatus> Read()
     {
         if(!File.Exists(config))throw new InvalidOperationException("Chrony configuration is unavailable on this system.");
-        var enabled=await Run("systemctl",["is-enabled","chronyd.service"]);
-        var active=await Run("systemctl",["is-active","chronyd.service"]);
+        var enabled=await SystemServices.Enabled("chronyd.service",runner);
+        var active=await SystemServices.Active("chronyd.service",runner);
         var tracking=await Run("chronyc",["tracking"]);
         var servers=File.Exists(sources)?File.ReadAllLines(sources).Where(l=>l.StartsWith("server ")).Select(l=>l.Split(' ',StringSplitOptions.RemoveEmptyEntries)[1]).ToArray():[];
-        return new(enabled.ExitCode==0,active.ExitCode==0,tracking.ExitCode==0&&Regex.IsMatch(tracking.Output,@"(?m)^Leap status\s*:\s*Normal\s*$"),servers,Redaction.Logs(tracking.Output));
+        return new(enabled,active,tracking.ExitCode==0&&Regex.IsMatch(tracking.Output,@"(?m)^Leap status\s*:\s*Normal\s*$"),servers,Redaction.Logs(tracking.Output));
     }
     static void Write(string path,string text)
     {

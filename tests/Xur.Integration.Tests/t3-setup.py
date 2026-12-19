@@ -44,6 +44,20 @@ class SetupTests(unittest.TestCase):
         self.path_patch.stop()
         self.temp.cleanup()
 
+    def test_local_status_batch_isolates_failures_and_excludes_github(self):
+        def account(name):
+            if name == "claude":
+                raise RuntimeError("private CLI output")
+            return "Installed", "Installed"
+        payload = json.dumps(dict(action="statuses", providers=["opencode", "claude", "codex"])).encode()
+        with patch.object(helper, "account", account), patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload))), patch.object(sys, "stdout", io.StringIO()) as output:
+            helper.main()
+        states = json.loads(output.getvalue())
+        self.assertEqual([s["state"] for s in states], ["Installed", "Failed", "Installed"])
+        self.assertNotIn("private CLI output", output.getvalue())
+        with self.assertRaises(helper.SetupError):
+            helper.local_status("gh")
+
     def test_config_preserves_subscription_and_has_no_inline_opencode_secret(self):
         helper.atomic(self.settings, json.dumps({"providerInstances": {"codex": {"driver": "codex", "config": {"setupMode": "managed"}}}, "unrelated": "keep"}))
         model = dict(id="xur_" + "a" * 24, name="DeepSeek", modelId="owner/model", baseUrl="https://xur.test/api/v1", apiKey="fixture-secret", certificate="fixture-cert", contextTokens=16384)

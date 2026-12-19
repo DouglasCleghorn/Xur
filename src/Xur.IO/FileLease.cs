@@ -42,6 +42,12 @@ public sealed partial class FileLease : IDisposable
     }
     public void Dispose() => handle.Dispose();
     static void Check(int value) { if (value < 0) throw new IOException("Could not acquire file lock: " + new Win32Exception(Marshal.GetLastPInvokeError()).Message); }
-    [LibraryImport("libc", EntryPoint="open", SetLastError=true, StringMarshalling=StringMarshalling.Utf8)] private static partial int Open(string path, int flags, uint mode);
-    [LibraryImport("libc", EntryPoint="flock", SetLastError=true)] private static partial int Flock(SafeFileHandle fd, int operation);
+    [LibraryImport("libc", EntryPoint="open", SetLastError=true, StringMarshalling=StringMarshalling.Utf8)]
+    private static partial int InteropOpen(string path, int flags, uint mode);
+    private static int Open(string path, int flags, uint mode)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags, mode); }
+    [LibraryImport("libc", EntryPoint="flock", SetLastError=true)]
+    private static partial int InteropFlock(SafeFileHandle fd, int operation);
+    private static int Flock(SafeFileHandle fd, int operation)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.flock"); return InteropFlock(fd, operation); }
 }

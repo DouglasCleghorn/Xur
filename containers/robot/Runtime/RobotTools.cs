@@ -22,6 +22,7 @@ public sealed class LeRobotTools : IRobotTools
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         info.ArgumentList.Add(Path.Combine(RoboticsContainer.ToolsDirectory,"bridge.py"));
+        using var span = Xur.IO.PlatformTrace.Command(info.FileName);
         using var process = Process.Start(info) ?? throw new IOException("Could not start the LeRobot adapter.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(seconds));

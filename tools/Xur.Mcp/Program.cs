@@ -36,6 +36,8 @@ if(args is ["--verify"])
     // metadata after a valid call to ensure no prior request state is reused.
     var start=new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!){RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false};
     if(Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet")start.ArgumentList.Add(typeof(XurTools).Assembly.Location);
+    using var commands=new System.Diagnostics.ActivitySource("Xur.IO.Commands");
+    using var span=commands.StartActivity("MCP verification");
     using var process=System.Diagnostics.Process.Start(start)??throw new InvalidOperationException("Could not start MCP verification.");
     var stderr=process.StandardError.ReadToEndAsync(timeout.Token);
     try

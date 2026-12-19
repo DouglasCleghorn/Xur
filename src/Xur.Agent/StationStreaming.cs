@@ -78,9 +78,9 @@ public static class StationStreaming
     {
         var encoderEnvironment=EncoderEnvironment(gpu);
         var port=ports.Get(w.Id);
-        var running=(await Processes.Run("systemctl",["is-active",Unit(w.Id)],5)).ExitCode==0;
+        var running=await SystemServices.Active(Unit(w.Id));
         if(!running)await new StationUnits().Retire(Unit(w.Id));
-        var user=StationAccounts.Username(w);var uid=(await Processes.Run("id",["-u",user],5)).Output.Trim();var gid=(await Processes.Run("id",["-g",user],5)).Output.Trim();
+        var user=StationAccounts.Username(w);var account=HostAccount.Require(user);var uid=account.Uid.ToString();var gid=account.Gid.ToString();
         if(!int.TryParse(uid,out var number)||number<1000||!int.TryParse(gid,out _))throw new InvalidOperationException("The workstation user is unavailable.");
         await new StationDeviceAccess().GrantAccess(w.Id,number,gpu);
         InstallRuntime();
@@ -152,13 +152,11 @@ public static class StationStreaming
         .Select(n=>"--property=DeviceAllow="+n+" rw").ToArray();
     static async Task<(bool Ready,string? Error)> CaptureHealth(string id)
     {
-        var unit=await Processes.Run("systemctl",["show",Unit(id),"--property=InvocationID,Result"],5);
-        var fields=unit.Output.Split('\n').Where(l=>l.Contains('=')).Select(l=>l.Split('=',2)).ToDictionary(p=>p[0],p=>p[1]);
-        var invocation=fields.GetValueOrDefault("InvocationID","");
+        var (invocation,result)=await SystemServices.ServiceResult(Unit(id));
         var expected=File.ReadLines(Folder(id)+"/sunshine.conf").FirstOrDefault(l=>l.StartsWith("encoder = "))?[10..];
         if(!Regex.IsMatch(invocation,@"^[0-9a-f]{32}$"))return(false,"Sunshine is not running. Open workstation logs for details.");
         var log=await Processes.Run("journalctl",["_SYSTEMD_INVOCATION_ID="+invocation,"--no-pager","--output=cat","--grep=Found H.264 encoder:|Unable to initialize capture method|Fatal: Unable to find display or encoder|Couldn't find any working encoder matching|OpenEncodeSessionEx failed|Couldn't open:.*Permission denied|Couldn't open DRM FD for CUDA device","--lines=30"],5);
-        return EncodingHealth(log,expected,fields.GetValueOrDefault("Result",""));
+        return EncodingHealth(log,expected,result);
     }
     public static (bool Ready,string? Error) EncodingHealth(ProcessResult journal,string? expected,string result="")
     {
@@ -217,7 +215,7 @@ public static class StationStreaming
     }
     public static async Task<StationStreamStatus> Status(Workload w)
     {
-        var active=(await Processes.Run("systemctl",["is-active",Unit(w.Id)],5)).Output.Trim();
+        var active=await SystemServices.State(Unit(w.Id));
         var headless=File.Exists(Folder(w.Id)+"/headless");
         var failure=Folder(w.Id)+"/startup-error";
         string? error=File.Exists(failure)?await File.ReadAllTextAsync(failure):null;var ready=false;

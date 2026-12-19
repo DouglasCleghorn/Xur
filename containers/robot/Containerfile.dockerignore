@@ -9,6 +9,8 @@
 !containers/robot/**
 
 !src/
+!src/Xur.IO/
+!src/Xur.IO/PlatformTrace.cs
 !src/Xur.Domain/
 !src/Xur.Domain/Redaction.cs
 !tools/

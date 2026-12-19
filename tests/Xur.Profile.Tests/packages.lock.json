@@ -151,6 +151,11 @@
           "System.IO.Hashing": "10.0.11"
         }
       },
+      "Tmds.DBus.Protocol": {
+        "type": "Transitive",
+        "resolved": "0.95.2",
+        "contentHash": "4zlJSYYZGCKnF5xE1L5VEm5YsfjLTz5jlWBgvBxHA7yk8Lnys/6WWpeD+CWmNm4QmawR+x0xIbGGZNcMxcy8nQ=="
+      },
       "YamlDotNet": {
         "type": "Transitive",
         "resolved": "18.1.0",
@@ -159,6 +164,7 @@
       "xur.agent": {
         "type": "Project",
         "dependencies": {
+          "Tmds.DBus.Protocol": "[*, )",
           "Xur.Domain": "[1.0.0, )",
           "Xur.Util.Core": "[1.0.0, )",
           "YamlDotNet": "[18.1.0, )"

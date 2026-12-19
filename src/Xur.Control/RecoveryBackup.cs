@@ -158,7 +158,10 @@ public sealed class RecoveryBackup(string root="/")
         // OS release is commonly an immutable-image symlink; do not traverse it in fixture roots.
         return file.Exists&&file.LinkTarget==null&&file.Length<64*1024?File.ReadAllText(path).Trim():null;
     }
-    [DllImport("libc",EntryPoint="open",SetLastError=true)]static extern int Open(string path,int flags);
+    [DllImport("libc",EntryPoint="open",SetLastError=true)]
+    private static extern int InteropOpen(string path,int flags);
+    static int Open(string path,int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags); }
     record FileStat(int Mode,int Uid,int Gid,long Size,string Identity)
     { public string Permissions=>Convert.ToString(Mode&0xfff,8).PadLeft(4,'0'); }
     static async Task<FileStat> Stat(string path,CancellationToken ct)

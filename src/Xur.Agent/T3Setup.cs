@@ -7,7 +7,7 @@ namespace Xur.Agent;
 
 // Only fixed setup commands run, as the container's unprivileged user. Login
 // processes and one-time codes are memory-only and bound to an immutable container.
-public sealed class T3Setup(WorkloadRuntime workloads):IDisposable
+public sealed partial class T3Setup(WorkloadRuntime workloads):IDisposable
 {
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     static readonly string script=ReadScript();
@@ -40,6 +40,7 @@ public sealed class T3Setup(WorkloadRuntime workloads):IDisposable
         Flow? started=null;
         try
         {
+            if(request.Action is not ("status" or "connection-status"))accounts.Invalidate();
             if(request.FlowId!=null)
             {
                 if(!flows.TryGetValue(request.FlowId,out var flow)||flow.Provider!=request.Provider)throw new InvalidOperationException("This setup session expired. Start again.");
@@ -85,7 +86,7 @@ public sealed class T3Setup(WorkloadRuntime workloads):IDisposable
                 var command=T3CodeRuntime.Exec(container,["python3","-u","-c",script],interactive:true);
                 var info=new ProcessStartInfo(command[0]){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
                 foreach(var arg in command.Skip(1))info.ArgumentList.Add(arg);
-                var process=Process.Start(info)??throw new InvalidOperationException("Could not start T3 setup.");
+                var process=Xur.IO.PlatformTrace.Start(info);
                 var flow=new Flow(Guid.NewGuid().ToString("N"),request.Provider,request.Action,container,process);
                 flows.Add(flow.Id,flow);
                 _=Read(flow);

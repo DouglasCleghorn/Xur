@@ -199,8 +199,11 @@ through the production runtime, performs chat requests, switches between one and
 two model instances, checks the continuing PID/container identity, and stops both.
 Media tests exercise the public authenticated API and browser on the installed OS.
 
-GPU discovery reads real PCI/sysfs/DRM identities. NVIDIA uses nvidia-smi and CDI
-UUIDs; AMD/Intel probes require their real kernel devices and observed memory.
+GPU discovery reads PCI/sysfs/DRM identities. For NVIDIA it checks NVML or
+`nvidia-smi` against CDI UUIDs. Release checks allow the agent's own NVML
+monitoring handle on the selected card only when the agent has no compute
+context or other device handle on that card. AMD and Intel probes require
+their kernel devices and observed memory.
 There is no fabricated GPU inventory. The current Bazzite NVIDIA host includes
 the upstream driver integration. The native workstation uses KWin’s selected DRM device and a dedicated user
 slice with device restrictions. Teardown terminates that user’s compositor,

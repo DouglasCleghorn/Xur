@@ -7,9 +7,17 @@ namespace Xur.Robot.Backups;
 public static partial class BackupDurability
 {
     [LibraryImport("libc",EntryPoint="open",StringMarshalling=StringMarshalling.Utf8,SetLastError=true)]
-    private static partial int Open(string path,int flags);
-    [LibraryImport("libc",EntryPoint="fsync",SetLastError=true)]private static partial int Sync(int descriptor);
-    [LibraryImport("libc",EntryPoint="close",SetLastError=true)]private static partial int Close(int descriptor);
+    private static partial int InteropOpen(string path,int flags);
+    private static int Open(string path,int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags); }
+    [LibraryImport("libc",EntryPoint="fsync",SetLastError=true)]
+    private static partial int InteropSync(int descriptor);
+    private static int Sync(int descriptor)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fsync"); return InteropSync(descriptor); }
+    [LibraryImport("libc",EntryPoint="close",SetLastError=true)]
+    private static partial int InteropClose(int descriptor);
+    private static int Close(int descriptor)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.close"); return InteropClose(descriptor); }
     public static void Directory(string path)
     {
         if(!OperatingSystem.IsLinux())return;

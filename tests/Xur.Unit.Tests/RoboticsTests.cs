@@ -264,6 +264,7 @@ static class RoboticsTests
             return Results.Json(new{path=context.Request.Path.Value,method=context.Request.Method,body});
         });
         var controlBuilder=WebApplication.CreateBuilder();controlBuilder.Logging.ClearProviders();controlBuilder.Services.AddAntiforgery();controlBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        controlBuilder.WebHost.ConfigureKestrel(k=>k.AddServerHeader=false);
         await using var control=controlBuilder.Build();var appliance=new Appliance();control.MapRobotProxy(appliance);
         try
         {
@@ -273,6 +274,7 @@ static class RoboticsTests
             check(status.IsSuccessStatusCode&&calls.Last().Path=="/robot/api/status"&&!calls.Last().Secret,
                 "Host proxy forwards directly to the container while stripping browser credentials and identity headers");
             check(status.Headers.GetValues("Content-Security-Policy").Single().Contains("blob: data:"),"Host proxy preserves the robotics camera content security policy");
+            check(!status.Headers.Contains("Server"),"Streaming proxy strips the robot backend's server header");
             using var legacy=await http.GetAsync("/api/robotics/configuration");
             check(legacy.IsSuccessStatusCode&&calls.Last().Path=="/robot/api/configuration","Legacy robotics API routes reach the same container-owned configuration endpoint");
             using var configure=await http.PostAsJsonAsync("/robot/api/configure",new{robotId="fixture"});

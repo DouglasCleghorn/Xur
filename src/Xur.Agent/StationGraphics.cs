@@ -30,8 +30,9 @@ public static class StationGraphics
         {
             StationAccounts.ValidateForStop(w);
             var user=StationAccounts.Username(w);
-            var uidResult=await Run("id",["-u",user],5);
-            if(uidResult.ExitCode!=0||!int.TryParse(uidResult.Output.Trim(),out var uid)||uid<1000)throw new InvalidOperationException("Load the workstation before checking graphics.");
+            var identity=runner==null?null:await Run("id",["-u",user],5);
+            var value=identity==null?HostAccount.Require(user).Uid.ToString():identity.StandardOutput.Trim();
+            if(identity is {ExitCode:not 0}||!int.TryParse(value,out var uid)||uid<1000)throw new InvalidOperationException("Load the workstation before checking graphics.");
             var userEnvironment=await Run("runuser",["-u",user,"--","env","XDG_RUNTIME_DIR=/run/user/"+uid,"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/"+uid+"/bus","systemctl","--user","show-environment"],10);
             if(userEnvironment.ExitCode!=0)throw new InvalidOperationException("The workstation user session is not available.");
             var environment=SelectEnvironment(userEnvironment.Output);

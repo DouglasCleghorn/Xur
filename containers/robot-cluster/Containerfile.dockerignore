@@ -1,5 +1,8 @@
 **
 !global.json
+!src/
+!src/Xur.IO/
+!src/Xur.IO/PlatformTrace.cs
 !Directory.Build.props
 !LICENSE
 !docs/

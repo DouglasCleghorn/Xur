@@ -152,7 +152,7 @@ public sealed class UnslothProxy(UnslothSession session,Func<string?,bool> autho
         if(response.StatusCode==HttpStatusCode.Unauthorized)await session.Invalidate();
         context.Response.StatusCode=(int)response.StatusCode;
         foreach(var name in response.Headers.Connection)excluded.Add(name);
-        excluded.UnionWith(["Content-Security-Policy","Cache-Control","Referrer-Policy","X-Content-Type-Options","Location"]);
+        excluded.UnionWith(["Server","Content-Security-Policy","Cache-Control","Referrer-Policy","X-Content-Type-Options","Location"]);
         foreach(var header in response.Headers.Concat(response.Content.Headers))
             if(!excluded.Contains(header.Key))context.Response.Headers[header.Key]=header.Value.ToArray();
         if(response.Headers.Location is {} redirect)

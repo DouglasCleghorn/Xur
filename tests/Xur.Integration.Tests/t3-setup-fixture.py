@@ -73,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
             state["installStage"] = "Building"
             return self.send(dict(id="fixture-install", stage="Building"))
         if path == "/api/t3-code/setup":
+            if data["action"] == "statuses":
+                return self.send([state["flows"].get(p) or dict(state=state["accounts"].get(p, "Missing"), message="Fixture account state.", provider=p) for p in data["providers"]])
             provider, action = data["provider"], data["action"]
             if action == "install":
                 state["accounts"][provider] = "Signed out"

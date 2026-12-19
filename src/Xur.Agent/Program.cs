@@ -11,7 +11,10 @@ var run = Environment.GetEnvironmentVariable("XUR_RUN") ?? "/run/xur";
 Directory.CreateDirectory(run);
 File.SetUnixFileMode(run, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 var socket = Path.Combine(run, "agent.sock"); File.Delete(socket);
-builder.WebHost.ConfigureKestrel(k => k.ListenUnixSocket(socket));
+builder.WebHost.ConfigureKestrel(k => {
+    k.AddServerHeader = false;
+    k.ListenUnixSocket(socket);
+});
 bool installer = File.ReadAllText("/proc/cmdline").Split(' ').Contains("xur.installer=1");
 var metrics=VictoriaMetrics.Local();
 if(!installer)builder.Services.AddHostedService(_=>new HttpRequestMetrics("agent",metrics,applicationLog));
@@ -28,6 +31,9 @@ if(!installer)
     builder.Services.AddHostedService(_=>allStatus);
 }
 var app = builder.Build();
+var gpuDiscovery = new GpuDiscovery();
+app.Lifetime.ApplicationStopped.Register(Nvml.Shared.Dispose);
+if (!installer) RequestTrace.MapPrivateEndpoints(app, _ => true);
 _=ApplicationIdentity.Id;
 var storage = new Storage();
 var bootDisplayHistory=new BootDisplayHistory();
@@ -428,7 +434,7 @@ app.MapPost("/t3-code/enabled",(T3CodeEnabled request)=>{
 using var t3Setup=new T3Setup(workloads);
 app.MapPost("/t3-code/setup",async Task<IResult>(T3SetupRequest request)=>{
     if(installer)return Results.Conflict();
-    try{return Results.Json(await t3Setup.Execute(request));}
+    try{return request.Action=="statuses"?Results.Json(await t3Setup.Statuses(request)):Results.Json(await t3Setup.Execute(request));}
     catch(Exception e)when(e is InvalidOperationException or IOException or TimeoutException){return Results.Conflict(new{error=e is InvalidOperationException?e.Message:"T3 setup is unavailable. Check the workload and retry."});}
 });
 app.MapGet("/t3-code/status",async()=>installer?Results.Conflict():Results.Json(await t3Service.Status()));
@@ -479,7 +485,7 @@ app.MapPost("/container-jobs",(ContainerPrepareRequest request)=> {
     if(installer || File.Exists("/var/lib/xur/app/maintenance"))return Results.Conflict(new {error="Container preparation is unavailable during setup or an app update."});
     try {return Results.Json(containers.Prepare(request));}catch(InvalidOperationException e){return Results.Conflict(new {error=e.Message});}
 });
-var modelCatalog=new ModelCatalog(stateDir);
+var modelCatalog=new ModelCatalog(stateDir,discovery:gpuDiscovery);
 app.MapGet("/workstations/{id}/graphics",async Task<IResult>(string id)=>{if(installer)return Results.Conflict();try{return Results.Json(await workloads.Graphics(id));}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});
 app.MapGet("/workstations/{id}/screenshot",async Task<IResult>(HttpContext context,string id)=>{
     context.Response.Headers.CacheControl="no-store";context.Response.Headers["X-Content-Type-Options"]="nosniff";
@@ -501,7 +507,7 @@ app.MapGet("/profile-switcher/session/{uid:int}",async Task<IResult>(int uid)=> 
     if(session==null || (await Processes.Run("systemctl",["is-active","xur-station-"+session.WorkloadId+".service"],5)).ExitCode!=0)return Results.NotFound();
     return Results.Json(session);
 });
-app.MapGet("/station-devices",async Task<IResult>()=>installer?Results.Conflict():Results.Json(StationDeviceInventoryReader.Read(await GpuInventory.Observe())));
+app.MapGet("/station-devices",async Task<IResult>()=>installer?Results.Conflict():Results.Json(StationDeviceInventoryReader.Read(await gpuDiscovery.Devices())));
 StationFiles.Map(app,installer,workloads);
 var steamStorage=new SteamStorage(Path.Combine(stateDir,"steam-storage"));
 app.MapGet("/steam-storage",()=>installer?Results.Conflict():Results.Json(steamStorage.Status()));
@@ -522,7 +528,10 @@ async Task<IResult> CatalogCall(Func<Task<object>> action)
 app.MapGet("/catalog/search",(string? q,string? engine)=>CatalogCall(async()=>await modelCatalog.Search(q,engine??"llama.cpp")));
 app.MapGet("/catalog/options",(string model,string? engine,string? revision)=>CatalogCall(async()=>await modelCatalog.Options(model,engine??"llama.cpp",revision)));
 app.MapPost("/catalog/resolve",(ModelSelection selection)=>CatalogCall(async()=>await modelCatalog.Resolve(selection)));
-app.MapGet("/workloads",async()=>Results.Json(await workloads.Observe()));
+app.MapGet("/workloads",async (HttpRequest request)=>Results.Json(
+    request.Headers["X-Xur-GPU-Inventory"] == "snapshot"
+        ? await workloads.ObserveForDisplay(await gpuDiscovery.Devices())
+        : await workloads.Observe()));
 app.MapGet("/workloads/{id}/logs",async(string id)=>Results.Text(await workloads.Logs(id)));
 app.MapPost("/workloads/prepare",async (Workload[] request)=>{if(installer)return Results.Conflict();try{await workloads.Prepare(request);return Results.Ok();}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});
 app.MapPost("/workloads/start",async(RuntimeStart request)=> {
@@ -550,7 +559,7 @@ app.MapPost("/application-updates",async Task<IResult>(ApplicationUpdateRequest 
 });
 var gpuPower=new GpuPower(stateDir);
 if(!installer)_=Task.Run(()=>gpuPower.Run(app.Lifetime.ApplicationStopping));
-app.MapGet("/gpu-power",async Task<IResult>()=>installer?Results.Conflict():Results.Json(await gpuPower.Status()));
+app.MapGet("/gpu-power",async Task<IResult>()=>installer?Results.Conflict():Results.Json(await gpuPower.Status(await gpuDiscovery.Devices())));
 app.MapPost("/gpu-power",async Task<IResult>(GpuPowerRequest request)=> {
     if(installer)return Results.Conflict();
     try{await gpuPower.Set(request);return Results.Ok();}
@@ -558,9 +567,10 @@ app.MapPost("/gpu-power",async Task<IResult>(GpuPowerRequest request)=> {
 });
 if(!installer)try{await TelemetryService.Ensure();}
 catch(Exception e){applicationLog.Write("TelemetryStorage",Microsoft.Extensions.Logging.LogLevel.Error,Redaction.Logs(e.Message));}
-var gpuMonitor=new GpuMonitor(stateDir,metrics);
+var gpuMonitor=new GpuMonitor(stateDir,metrics,gpuDiscovery);
 if(!installer)_=Task.Run(()=>gpuMonitor.Run(app.Lifetime.ApplicationStopping));
 app.MapGet("/gpu-telemetry/sample",async()=>installer?Results.Conflict():Results.Json(await gpuMonitor.Sample()));
+app.MapGet("/gpu-telemetry/latest",IResult ()=>installer?Results.Conflict():Results.Json(gpuMonitor.Latest()));
 app.MapGet("/gpu-telemetry",async(int? minutes,CancellationToken ct)=>installer?Results.Conflict():Results.Json(await gpuMonitor.Read(minutes??15,ct)));
 new StorageExplorer().Map(app,installer);
 var storageTrim=new StorageTrim(stateDir);

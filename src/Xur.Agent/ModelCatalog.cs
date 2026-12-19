@@ -11,7 +11,7 @@ public record ModelSelection(string Model,string Revision,string Variant,string 
 
 // Discovery may change upstream. A saved choice is a separate immutable recipe;
 // catalog refresh never edits a profile or changes a running instance.
-public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=null,HttpClient? client=null)
+public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=null,HttpClient? client=null,GpuDiscovery? discovery=null)
 {
     static readonly HttpClient http=Xur.IO.HttpClients.Create(TimeSpan.FromSeconds(30), redirects:true);
     static ModelCatalog(){http.DefaultRequestHeaders.UserAgent.ParseAdd("Xur/1.0");}
@@ -119,7 +119,7 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
             ModelNgramOptions? ngram=null;
             if(weights.NgramBytes>0)
             {
-                var devices=await Hardware();
+                var devices=await (discovery?.Devices()??Hardware());
                 var vendors=devices.Where(g=>g.Problems.Length==0&&g.MemoryMiB>0&&DiskNgrams(g.Vendor)).Select(g=>g.Vendor).Distinct().ToList();
                 if(DiskNgrams(AutoDevice(devices)))vendors.Add("Auto");
                 ngram=new(weights.NgramBytes,vendors.ToArray());

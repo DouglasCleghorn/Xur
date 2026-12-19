@@ -10,6 +10,7 @@ public static class StationSeats
     const string Intent="/var/lib/xur/station-seats.json",Root="/run/xur/seats",Rules="/run/udev/rules.d/72-xur-seats.rules";
     static readonly SemaphoreSlim gate=new(1,1);
     static readonly Dictionary<string,string> applied=new();
+    static readonly Dictionary<string,long> audioChecked=new();
     record Session(Workload Workload,int Uid,string[] Graphics);
     public static string Seat(string id)=>"seat-xur-"+Canonical.Hash(id)[..12];
     public static string Physical(string id)=>"xur/"+Seat(id);
@@ -52,7 +53,7 @@ public static class StationSeats
     {
         await gate.WaitAsync();try
         {
-            FileCleanup.DeleteIfPresent(Root+"/"+id+".json");FileCleanup.DeleteIfPresent(Root+"/"+id+".status");applied.Remove(id);
+            FileCleanup.DeleteIfPresent(Root+"/"+id+".json");FileCleanup.DeleteIfPresent(Root+"/"+id+".status");applied.Remove(id);audioChecked.Remove(id);
             await new StationDeviceAccess(root:"/var/lib/xur/station-peripheral-access").Revoke(id);
             await ReconcileLocked();
         }finally{gate.Release();}
@@ -124,17 +125,18 @@ public static class StationSeats
             }
             return;
         }
-        var gpus=await GpuInventory.Observe();var inventory=StationDeviceInventoryReader.Read(gpus);inventory=inventory with {Devices=inventory.Devices.Select(d=>d.Station==null?d:d with{Station=desired.SingleOrDefault(w=>(Physical(w.Id)==d.Station||d.Station.StartsWith(Physical(w.Id)+"/")))?.Id??"unassigned"}).ToArray()};var allocations=StationDevicePolicy.Plan(desired,inventory);
+        var gpus=await GpuInventory.Observe(probeRuntime:false);var inventory=StationDeviceInventoryReader.Read(gpus);inventory=inventory with {Devices=inventory.Devices.Select(d=>d.Station==null?d:d with{Station=desired.SingleOrDefault(w=>(Physical(w.Id)==d.Station||d.Station.StartsWith(Physical(w.Id)+"/")))?.Id??"unassigned"}).ToArray()};var allocations=StationDevicePolicy.Plan(desired,inventory);
         foreach(var session in sessions)
         {
             var allocation=allocations.SingleOrDefault(a=>a.WorkloadId==session.Workload.Id);
             try
             {
             var nodes=allocation?.Nodes??[];
-            var identities=nodes.Length==0?"":(await Processes.Run("stat",["--format=%n:%t:%T:%i",..nodes],5)).Output;
-            var signature=Canonical.Hash(new{session.Graphics,nodes,identities});
+            var identities=nodes.Select(StationDeviceAccess.Identity).ToArray();
+            var signature=Canonical.Hash(new{session.Graphics,session.Uid,nodes,identities,allocation?.Audio});
             if(applied.GetValueOrDefault(session.Workload.Id)!=signature)
             {
+                audioChecked.Remove(session.Workload.Id);
                 await ApplyBoundary(session,session.Graphics.Concat(nodes).Distinct().ToArray());
                 await new StationDeviceAccess(root:"/var/lib/xur/station-peripheral-access").SetNodes(session.Workload.Id,session.Uid,nodes);
                 applied[session.Workload.Id]=signature;
@@ -165,7 +167,7 @@ public static class StationSeats
         var folder="/run/systemd/system/"+unit+".d";Directory.CreateDirectory(folder);
         await File.WriteAllTextAsync(folder+"/50-xur.conf","[Slice]\nDevicePolicy=closed\nDeviceAllow=\n"+string.Join('\n',nodes.Select(d=>"DeviceAllow="+d+" rw"))+"\n");
         await Run("systemctl",["daemon-reload"]);
-        if((await Processes.Run("systemctl",["is-active",unit],5)).ExitCode==0)
+        if(await SystemServices.Active(unit))
         {
             await Run("systemctl",["set-property","--runtime",unit,"DevicePolicy=closed","DeviceAllow="]);
             foreach(var node in nodes)await Run("systemctl",["set-property","--runtime",unit,"DeviceAllow="+node+" rw"]);
@@ -181,6 +183,7 @@ public static class StationSeats
     {
         var cards=audio.Select(p=>Regex.Match(p,@"^/dev/snd/(?:control|pcm|hw|midi)C(\d+)")).Where(m=>m.Success).Select(m=>m.Groups[1].Value).ToHashSet();
         if(cards.Count==0)return;
+        if(audioChecked.TryGetValue(session.Workload.Id,out var last) && Environment.TickCount64-last<30000)return;
         string[] Args(params string[] args)=>["-u",StationAccounts.Username(session.Workload),"--","env","XDG_RUNTIME_DIR=/run/user/"+session.Uid,"pactl",..args];
         var sinks=await Processes.Run("runuser",Args("--format=json","list","sinks"),5);if(sinks.ExitCode!=0)return;
         try
@@ -195,7 +198,9 @@ public static class StationSeats
             var allowed=doc.RootElement.EnumerateArray().Where(s=>!s.TryGetProperty("ports",out var ports)||ports.ValueKind!=JsonValueKind.Array||!ports.EnumerateArray().Any()||ports.EnumerateArray().Any(p=>!p.TryGetProperty("availability",out var a)||a.GetString() is not ("not available" or "no"))).Where(s=>s.TryGetProperty("properties",out var p)&&p.TryGetProperty("alsa.card",out var c)&&cards.Contains(c.ToString())).OrderBy(Priority).Select(s=>(Name:s.GetProperty("name").GetString()!,Rank:Priority(s))).ToArray();
             if(allowed.Length==0)return;
             var current=await Processes.Run("runuser",Args("get-default-sink"),5);
-            if(!allowed.Any(s=>s.Name==current.Output.Trim()&&s.Rank==allowed[0].Rank))await Processes.Run("runuser",Args("set-default-sink",allowed[0].Name),5);
+            if(!allowed.Any(s=>s.Name==current.StandardOutput.Trim()&&s.Rank==allowed[0].Rank) &&
+               (await Processes.Run("runuser",Args("set-default-sink",allowed[0].Name),5)).ExitCode!=0)return;
+            audioChecked[session.Workload.Id]=Environment.TickCount64;
         }catch(JsonException){}
     }
 }

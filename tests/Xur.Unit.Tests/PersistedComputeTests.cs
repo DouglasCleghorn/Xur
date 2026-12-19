@@ -13,10 +13,11 @@ static class PersistedComputeTests
     internal sealed class Runtime:IWorkloadRuntime
     {
         public readonly Dictionary<string,RuntimeInstance> Instances=[];
-        public int Starts,Stops;
+        public int Starts,Stops,FullReads,ServiceReads;
         public bool Fail;
         public string? FailStop;
-        public Task<RuntimeObservation> Observe()=>Task.FromResult(new RuntimeObservation("g",[],Instances.Values.ToArray()));
+        public Task<RuntimeObservation> Observe(){FullReads++;return Task.FromResult(new RuntimeObservation("g",[],Instances.Values.ToArray()));}
+        public Task<RuntimeInstance?> ObserveInstance(string id){ServiceReads++;return Task.FromResult(Instances.GetValueOrDefault(id));}
         public Task<RuntimeInstance> Start(Workload workload)
         {
             Starts++;
@@ -46,6 +47,7 @@ static class PersistedComputeTests
             check(service.Enabled&&service.Workload==workload,"First persisted registration enables auto-run and preserves workload identity and storage");
             await compute.Reconcile();check(runtime.Starts==1&&runtime.Instances.Count==1,"Installing a persisted service starts it without loading a profile");
             await compute.Reconcile();check(runtime.Starts==1,"Reconciliation leaves a healthy persisted instance running");
+            check(runtime.FullReads==0&&runtime.ServiceReads==2,"Steady persisted supervision checks only the registered service without inventory or peer reads");
             compute.SetEnabled("t3-code",false);await compute.Reconcile();
             check(runtime.Stops==1&&runtime.Instances.Count==0,"Disabling persisted compute stops its instance");
             compute=new PersistedCompute(root,runtime,clock:clock);compute.Register("t3-code",workload);await compute.Reconcile();

@@ -16,6 +16,7 @@ if (!output.Split(Path.DirectorySeparatorChar).Any(part => part is ".build" or "
     throw new ArgumentException("Keep generated survey evidence under an ignored .build/ or dist/ directory");
 Directory.CreateDirectory(Path.Combine(output, "frames"));
 var observations = new List<Observation>();
+using var commands = new ActivitySource("Xur.IO.Commands");
 var cameras = new HashSet<string>(StringComparer.Ordinal);
 foreach (var argument in args.Skip(2))
 {
@@ -48,6 +49,7 @@ foreach (var argument in args.Skip(2))
         await File.WriteAllBytesAsync(frame, stream[start..offset]);
         var info = new ProcessStartInfo(detector) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         info.ArgumentList.Add(frame);
+        using var command = commands.StartActivity("Marker detector");
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Detector failed to start");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
@@ -55,6 +57,8 @@ foreach (var argument in args.Skip(2))
         try { await process.WaitForExitAsync(timeout.Token); }
         catch { if (!process.HasExited) process.Kill(entireProcessTree: true); throw; }
         var error = await stderr;
+        if (process.ExitCode != 0) command?.SetStatus(ActivityStatusCode.Error);
+        command?.Stop();
         if (process.ExitCode != 0) throw new InvalidOperationException("Detector rejected the frame: " + error);
         using var data = JsonDocument.Parse(await stdout);
         var root = data.RootElement;

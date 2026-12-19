@@ -113,7 +113,10 @@ public sealed class ProfileSwitcherBroker(ProfileManager manager,Func<int,Cancel
         return checked((int)peer.Uid);
     }
     [StructLayout(LayoutKind.Sequential)]struct Peer {public int Pid;public uint Uid,Gid;}
-    [DllImport("libc",EntryPoint="getsockopt",SetLastError=true)]static extern int GetPeer(int fd,int level,int option,out Peer peer,ref uint length);
+    [DllImport("libc",EntryPoint="getsockopt",SetLastError=true)]
+    private static extern int InteropGetPeer(int fd,int level,int option,out Peer peer,ref uint length);
+    static int GetPeer(int fd,int level,int option,out Peer peer,ref uint length)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.getsockopt"); return InteropGetPeer(fd, level, option, out peer, ref length); }
     public async ValueTask DisposeAsync()
     {
         stopping.Cancel();if(loop!=null)await loop;await Task.WhenAll(clients.Values);

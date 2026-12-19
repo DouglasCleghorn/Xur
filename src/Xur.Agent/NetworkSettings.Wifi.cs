@@ -20,6 +20,9 @@ public sealed partial class NetworkSettings
     }
     public async Task<WifiStatus> ReadWifi()
     {
+        if(runner==null)
+            try{return await WirelessDevices();}
+            catch(Exception e) when(SystemBus.Unavailable(e)){ }
         var radio=WifiFields(await Nm("-g","WIFI,WIFI-HW","general"));
         var adapters=new List<WifiAdapter>();
         foreach(var line in Lines(await Nm("-t","-f","DEVICE,TYPE","device","status")))
@@ -69,6 +72,9 @@ public sealed partial class NetworkSettings
         var adapter=await WifiAdapterFor(request.Interface,request.MacAddress);
         async Task<long?> LastScan()
         {
+            if(runner==null)
+                try{return (await SystemBus.Get(Bus,adapter.DevicePath,Bus+".Device.Wireless","LastScan")).GetInt64();}
+                catch(Exception e) when(SystemBus.Unavailable(e)){ }
             try{var result=await Check("busctl",["get-property",Bus,adapter.DevicePath,Bus+".Device.Wireless","LastScan"],5);return long.TryParse(result.Split(' ').Last(),out var value)?value:null;}
             catch{return null;}
         }

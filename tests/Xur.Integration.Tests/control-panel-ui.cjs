@@ -8,6 +8,7 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
  const page=await browser.newPage();let mutations=0;
  await page.addInitScript(()=>{
   window.xurLive={localTime(){},watch(topic,receive){
+   if(topic==='gpu-sample')window.updateGpuSample=receive;
    if(!topic.startsWith('http:'))return;
    const [,service,range]=topic.split(':'),minutes=Number(range),at='2026-11-01T12:00:00Z';
    if(service==='gateway')return receive(null,true);
@@ -54,6 +55,13 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
   assert.equal(await archive.locator('meter').count(),0,'Unmounted disks must not report usage');
   assert.equal(await page.locator('[data-usage]').count(),5);
   assert.equal(await page.locator('[data-usage="0000:04:00.0"] meter').isVisible(),false);
+  await page.evaluate(()=>window.updateGpuSample({capturedAt:new Date().toISOString(),gpus:[]}));
+  assert.equal(await page.locator('.control-vram [data-usage]').count(),0);
+  await page.evaluate(()=>window.updateGpuSample({capturedAt:new Date().toISOString(),gpus:[
+    {device:{pci:'0000:05:00.0',displayName:'GPU 5'},reading:{memoryUsedMiB:2048,memoryTotalMiB:8192}}]}));
+  const card=page.locator('[data-usage="0000:05:00.0"]');
+  assert.equal(await card.locator('a').getAttribute('href'),'/gpus#gpu-0000-05-00-0');
+  assert.equal(await card.locator('[data-usage-text]').textContent(),'2.0 / 8.0 GiB');
   assert.equal(await page.locator('#network-panels').count(),1);
   assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)),label+' monitoring overflow');
   assert.equal(await page.locator('.dashboard-metrics').count(),1);

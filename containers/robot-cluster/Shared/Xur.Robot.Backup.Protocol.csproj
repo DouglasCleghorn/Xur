@@ -4,4 +4,5 @@
     <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**;.build/**</DefaultItemExcludes>
   </PropertyGroup>
+  <ItemGroup><Compile Include="../../../src/Xur.IO/PlatformTrace.cs" Link="PlatformTrace.cs" /></ItemGroup>
 </Project>
