@@ -23,6 +23,10 @@ listing, and its color matches the filesystem on **Overview**. On narrow
 screens the bars appear below the sizes. **Workstation files** shows file length.
 Use Enter or Right in a folder's name cell to open it, and Left to go up.
 
+Folder sizes appear as each scan finishes. The list updates and sorts in
+place. Xur caches measurements for 30 minutes. Choose **Refresh folder size**
+to measure one item again.
+
 Click a file name or choose **Details** from any row's menu to see the full
 path and size. In **Storage files**, Details also shows the filesystem,
 capacity and free space. Mounts labeled **Shared** use the same filesystem.
@@ -65,16 +69,48 @@ alone and choose **Move here**. Xur never overwrites an existing item.
 Workstation files stay inside that user's home.
 
 In **Storage files**, choose a different writable local drive or mounted SMB
-share to transfer a file, folder or symbolic link. Xur checks every copied
-file and link, publishes the verified copy and flushes the destination before
-removing the originals. The transfer continues after the dialog closes. Return to
-**Files** to see an active transfer. If cleanup is interrupted, check both
-locations before retrying. A crash can leave a hidden partial copy.
+share to transfer a file, folder or symbolic link. A move within one mount
+uses a rename.
+
+**Verify file contents** is off by default for each move. Turn it on to detect
+content changes that a size check would miss. Xur calculates a SHA-256
+checksum while copying each file, then reads the copy back and compares
+checksums. This extra read can take time, especially on an SMB share. If a
+checksum differs, Xur stops and keeps the originals.
+
+With either setting, Xur checks file sizes, link targets and changes to the
+source and destination. It flushes the destination before removing originals.
+**Moving** shows one progress bar for the entire selection. With verification
+on, each pass accounts for half of a file's progress. **Finishing** covers
+final checks, publication and cleanup.
+
+The transfer continues after the dialog closes. Return to **Files** to see
+an active transfer. If cleanup is interrupted, check both locations before
+retrying. A crash can leave a hidden partial copy.
 
 Cross-drive moves stop if the selection contains a nested mount or special
 file. SMB uses the share's permissions.
 An ordinary move does not update saved profile paths. Use **Change drive** for
 managed models and training data.
+
+### Check a job from an API client
+
+For cross-drive moves, set `verify` to `true` or `false` in the JSON body of
+`POST /api/storage/files/move`. Files sends the checkbox setting. Older clients
+that omit `verify` keep checksum verification enabled. The file job reports
+the selected value in `verify`.
+
+The manager sends progress to Files over its Blazor connection. An accepted
+cross-drive move returns HTTP 202 and a `transfer.id`. Use
+`GET /api/jobs?kind=file-move&id=<id>` to check that exact move. A missing
+job returns an empty array. Check both locations if the agent restarted or
+a newer move replaced the previous result.
+
+`GET /api/jobs` lists the latest file move in agent memory and up to 30
+recent container preparations. Both filters are optional. Each entry includes
+`id`, `kind` (`file-move` or `container-prepare`), `stage` and `busy`.
+For file moves, `progress` is a fraction from 0 to 1 when measurable.
+Wait for `stage` to reach `Complete` before treating a move as successful.
 
 ### Symbolic links between drives
 
@@ -93,6 +129,11 @@ Xur leaves missing targets and link chains unresolved. It creates and checks
 the links before copying file contents. If the destination cannot store a
 link, the move stops and names the affected link. The source stays in place.
 Moves within the same mount retain the original link text.
+
+If Files offers **Open network shares**, follow the link to the affected
+connection. When it is safe to interrupt access, choose **Disconnect**, then
+**Connect** to enable symbolic links. Return to Files and retry the move.
+You can keep the saved connection and its credentials.
 
 ## Sizes and downloads
 

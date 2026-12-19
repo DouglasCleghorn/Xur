@@ -147,6 +147,9 @@
 #file-move-free{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
 #file-move-drive{grid-column:1/-1}
 .file-move input,.file-move select{width:100%;font-size:15px;min-height:42px;margin:0}
+#file-move-verification{grid-template-columns:auto minmax(0,1fr);gap:3px 9px;cursor:pointer}
+#file-move-verify{width:18px;height:18px;min-height:0;align-self:center;accent-color:var(--accent)}
+#file-move-verify-help{grid-column:2;color:var(--muted);line-height:1.4}
 .file-move-address{display:grid;grid-template-columns:42px minmax(0,1fr) 44px;gap:7px;margin:5px 0 8px}
 .file-move-address button{padding-inline:10px}
 #file-move-crumbs{display:flex;align-items:center;margin:0;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:thin}
@@ -172,6 +175,8 @@
 .file-move .actions button{min-height:42px;padding-inline:18px}
 .file-move-progress{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--rule)}
 .file-move-progress span{flex:1 1 260px;overflow-wrap:anywhere}
+.file-move-progress small{color:var(--muted);font-variant-numeric:tabular-nums}
+.file-move-progress progress{margin:0;flex-basis:100%}
 @media(prefers-reduced-motion:no-preference){
  .file-move button{transition:background-color .12s,filter .12s}
  .file-move button:enabled:active{filter:brightness(.9)}

@@ -41,7 +41,7 @@ else
         @foreach(var item in status.Connections)
         {
             var c=item.Connection;
-            <article class="share-row" style="@StorageDrive.ShareColorStyle(c.Id)">
+            <article class="share-row" id="@c.Id" style="@StorageDrive.ShareColorStyle(c.Id)">
                 <div class="connection-grid">
                     <div class="share-name">
                         <StorageIcon Name="shares" />
@@ -63,6 +63,10 @@ else
                     </div>
                 </div>
                 @if(!string.IsNullOrEmpty(item.Error)&&!item.Error.StartsWith("Not mounted",StringComparison.Ordinal)) { <p class="error">@item.Error</p> }
+                @if(item.NeedsReconnect)
+                {
+                    <p class="share-note">To enable symbolic links, choose <strong>Disconnect</strong>, then <strong>Connect</strong>. This briefly interrupts access to the share.</p>
+                }
                 <details>
                     <summary>Folders and settings</summary>
                     <dl>

@@ -9,6 +9,7 @@ static class NetworkSharesTests
         var root=Path.Combine(Directory.GetCurrentDirectory(),".build","network-share-tests",Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var calls=new List<(string Exe,string[] Args)>();bool mounted=false,offline=false,wrongSource=false,wrongUuid=false;
+        var options="rw,vers=3,mfsymlinks";
         SmbConnection? connection=null;
         static ProcessResult WithWarning(string json)=>new(0,json+"\nprobe warning"){StandardOutput=json,StandardError="probe warning"};
         Task<ProcessResult> Run(string exe,string[] args,int timeout)
@@ -21,7 +22,7 @@ static class NetworkSharesTests
             if(exe=="findmnt"&&args.Contains("--df"))return Task.FromResult(WithWarning(JsonSerializer.Serialize(new{filesystems=new[]{
                 new{source="//nas.home/data",target=root+"/mounts/"+connection!.Id,fstype="cifs",size=1000,used=420,avail=580}}})));
             if(exe=="findmnt"&&args.Contains("--target"))return Task.FromResult(new ProcessResult(0,JsonSerializer.Serialize(new{filesystems=new[]{new{fstype="ext4",uuid=wrongUuid?"wrong-uuid":"fixture-uuid"}}})));
-            if(exe=="findmnt")return Task.FromResult(new ProcessResult(mounted?0:1,mounted?JsonSerializer.Serialize(new{filesystems=new[]{new{source=wrongSource?"//other/wrong":"//nas.home/data",fstype="cifs",options="rw,vers=3,mfsymlinks"}}}):""));
+            if(exe=="findmnt")return Task.FromResult(new ProcessResult(mounted?0:1,mounted?JsonSerializer.Serialize(new{filesystems=new[]{new{source=wrongSource?"//other/wrong":"//nas.home/data",fstype="cifs",options}}}):""));
             if(exe=="podman"&&args.Contains("smbclient")&&offline)return Task.FromResult(new ProcessResult(1,"private authentication diagnostic"));
             return Task.FromResult(new ProcessResult(0,""));
         }
@@ -53,8 +54,20 @@ static class NetworkSharesTests
         check(File.GetUnixFileMode(credential)==(UnixFileMode.UserRead|UnixFileMode.UserWrite),"SMB credentials are owner-only");
         check(!File.ReadAllText(root+"/network-shares/settings.json").Contains("secret-value"),"Public connection settings never contain passwords");
         check(!JsonSerializer.Serialize(await shares.Status()).Contains("secret-value"),"Status never returns passwords");
-        var unit=File.ReadAllText(root+"/units/var-mnt-xur\\x2dsmb-test.mount");
+        var unitPath=root+"/units/var-mnt-xur\\x2dsmb-test.mount";
+        var unit=File.ReadAllText(unitPath);
         check(unit.Contains("vers=3,")&&unit.Contains(",seal")&&unit.Contains("nosuid,nodev,noexec")&&!unit.Contains("secret-value"),"Mount units require SMB3 encryption and reference protected credentials");
+        var legacy=unit.Replace(",mfsymlinks,",",");
+        File.WriteAllText(unitPath,legacy);
+        var beforeUpgrade=calls.Count;
+        await shares.UpgradeMountUnits();
+        await shares.UpgradeMountUnits();
+        check(legacy!=unit&&File.ReadAllText(unitPath)==unit&&calls.Skip(beforeUpgrade).Where(c=>c.Exe=="systemctl").Select(c=>c.Args.Single()).SequenceEqual(["daemon-reload"]),
+            "An older Xur mount gains link support once without starting, stopping or enabling any units");
+        File.WriteAllText(unitPath,legacy+"# custom\n");
+        await shares.UpgradeMountUnits();
+        check(File.ReadAllText(unitPath)==legacy+"# custom\n","An administrator's custom SMB unit is left intact");
+        File.WriteAllText(unitPath,unit);
         check(File.GetUnixFileMode(shares.MountPath(connection.Id))==UnixFileMode.None,"Unmounted backing directories deny ordinary file writes");
         var recipe=new Recipe("test","Test","sha256:"+new string('a',64),[],0,"/","CPU",0,0,"Test",Kind:"Container",Engine:"Podman",Container:new([],[]));
         var ordinary=new Workload("test","Test",recipe,[],"test");
@@ -99,6 +112,25 @@ static class NetworkSharesTests
         }
         var remote=new StorageMount("remote",connected.Path,"//nas.home/data","cifs",1000,420,580,false,false,false);
         var disk=new StorageMount("local","/","/dev/sda1","ext4",500,250,230,true,true,false,"disk-uuid");
+        check(!connected.NeedsReconnect&&await shares.LinkRecoveryConnection(remote)==null,"Current SMB mounts need no link recovery");
+        options="rw,vers=3,symlink=native,username=mfsymlinks";
+        var stale=await shares.Status();
+        check(stale.Connections.Single() is {Mounted:true,NeedsReconnect:true,Error:null}&&!JsonSerializer.Serialize(stale).Contains("username=mfsymlinks")&&
+            await shares.LinkRecoveryConnection(remote)==connection.Id,"An old live mount remains usable and reports its connection without exposing mount options");
+        check(await shares.LinkRecoveryConnection(disk)==null&&await shares.LinkRecoveryConnection(remote with{Source="//other/share"})==null&&
+            await shares.LinkRecoveryConnection(remote with{Path="/another/mount"})==null,"Link recovery only points to the matching saved CIFS mount");
+        wrongSource=true;
+        check(await shares.LinkRecoveryConnection(remote)==null,"A replaced live mount does not suggest reconnecting the saved share");
+        wrongSource=false;
+        options="ro,vers=3";
+        check(await shares.LinkRecoveryConnection(remote)==null,"Read-only mounts do not suggest a symbolic link repair");
+        await shares.ConnectionAction(new(connection.Id,"disconnect"),[]);
+        check((await shares.Status()).Connections.Single() is {Mounted:false,NeedsReconnect:false},"A disconnected share needs no reconnect warning");
+        options="rw,vers=3,symlink=mfsymlinks";
+        await shares.ConnectionAction(new(connection.Id,"connect"),[]);
+        check((await shares.Status()).Connections.Single() is {Mounted:true,NeedsReconnect:false}&&await shares.RequireStorage(connection.Id)==remote.Path,
+            "Reconnect clears the warning and the explicit mfsymlinks mode supports model storage");
+        options="rw,vers=3,mfsymlinks";
         StorageMount[] mounts=[disk,remote];
         check(StorageShare.For(connected,mounts).Space==new ShareCapacity(1000,420,580) && StorageShare.For(connected with{Mounted=false},mounts).Space==null,
             "Only a mounted connection reports its remote capacity");

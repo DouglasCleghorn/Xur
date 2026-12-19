@@ -240,7 +240,7 @@
    const items=[...menu.querySelectorAll('[role=menuitem]')];items[0].focus();menu.onkeydown=e=>{if(e.key==='Escape'){closeMenu();anchor.focus();}else if(e.key==='Tab'){closeMenu();anchor.focus();}else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const i=items.indexOf(document.activeElement);items[e.key==='Home'?0:e.key==='End'?items.length-1:(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();}};
   }
   const reload=()=>open(selected,path,false);
-  const transfers=storage?window.xurFileTransfers(get,reload):null;
+  const transfers=storage?window.xurFileTransfers(reload):null;
   function move(row){
    const generation=version;
    window.xurFileMove({
@@ -272,14 +272,13 @@
   }
   async function open(location,folder,push=true,refresh=false,focus=false){
    request?.abort();
-   clearTimeout(sizeTimer);
+   clearSizes();
    closeMenu();
    const current=new AbortController(),gen=++version;
    request=current;
    selected=location;
    path=folder;
    rows=[];
-   folderSize=null;
    refreshSizes=refresh;
    grid.setGridOption('rowData',rows);
    grid.setGridOption('loading',true);
@@ -306,49 +305,112 @@
     grid.setGridOption('rowData',rows);report();scheduleSizes();if(focus)requestAnimationFrame(()=>{if(gen===version&&rows.length){grid.ensureIndexVisible(0);grid.setFocusedCell(0,'name');}});
    }catch(e){if(gen===version&&e.name!=='AbortError'){request=null;status.textContent=e.message;}}finally{if(gen===version)grid.setGridOption('loading',false);}
   }
-  let stopSizes,changedDuringScan=false;
+  // Start each measurement once per listing. The agent may return a cached
+  // value immediately or a scan ID whose result arrives on this circuit.
+  const measurements=new Map(),changed=new Set();
+  let paint,queued=false;
+  function clearSizes(){
+   clearTimeout(sizeTimer);
+   for(const pending of measurements.values())pending.stop?.();
+   measurements.clear();changed.clear();folderSize=null;
+  }
   function scheduleSizes(){clearTimeout(sizeTimer);sizeTimer=setTimeout(loadSizes,200);}
-  async function loadSizes(){
-   if(sizeBusy||root.hidden||request)return;
-   const gen=version,location=selected,folder=path,refresh=refreshSizes;refreshSizes=false;sizeBusy=true;let scanning=false;
-   const measure=async(row,targetPath,mount,force=false,children=false)=>{try{const d=await get(url('size',targetPath,{...(force?{refresh:'true'}:{}),...(children?{children:'true'}:{})},mount));if(gen===version){Object.assign(row,{error:null,scanning:false},d);scanning||=d.scanning;}}catch(e){if(gen===version){Object.assign(row,{bytes:null,error:e.message,scanning:false,children:{}});}}};
-   try{
-    // One scan of the current folder primes sibling sizes and supplies its total.
-    if(storage&&location){
-     folderSize??={bytes:null,scanning:true};await measure(folderSize,folder,location,refresh,true);if(gen!==version)return;reportTotal();
-     if(folderSize.scanning){scanning=true;return;}
-     // Fetch sibling scalars together, rather than spawning a scan/request per row.
-     const folders=rows.filter(r=>r.kind==='folder');
-     for(const row of folders){Object.assign(row,{bytes:null,partial:true,scanning:false,error:folderSize.error||null},folderSize.children?.[row.name]);scanning||=row.scanning;}
-     grid.applyTransaction({update:folders});updateSizes();return;
-    }
-    const candidates=rows.filter(r=>['folder','root'].includes(r.kind));
-    // Storage measures every listed sibling, so sorting is not limited to the viewport.
-    const visible=storage?candidates:grid.getRenderedNodes().map(n=>n.data).filter(r=>r?.kind==='folder');
-    for(let i=0;i<visible.length;i+=4){await Promise.all(visible.slice(i,i+4).map(row=>measure(row,row.kind==='root'?'':folder?folder+'/'+row.name:row.name,row.mount||location,refresh&&row.kind==='root')));if(gen!==version)break;}
-    if(gen===version){grid.applyTransaction({update:visible});updateSizes();}
+  function paintSizes(){
+   paint=null;if(!changed.size)return;
+   grid.applyTransaction({update:[...changed]});changed.clear();updateSizes();
+  }
+  function receiveSize(row,data){
+   const children=row===folderSize;
+   const state=measurements.get(row);
+   if(data.scanning){
+    if(data.scanId&&window.xurLive){
+     const topic=(children?'size-children:':'size:')+data.scanId;
+     state.stop=window.xurLive.watch(topic,(result,failed)=>{
+      if(measurements.get(row)!==state)return;
+      state.stop();state.stop=null;
+      receiveSize(row,failed||!result?{error:'Size unavailable. Refresh to retry.'}:result);
+     });
+    }else data={error:'Live sizes unavailable. Refresh to retry.'};
    }
-   finally{
-    sizeBusy=false;
-    if(!scanning){stopSizes?.();stopSizes=null;}
-    if(gen!==version||changedDuringScan){changedDuringScan=false;scheduleSizes();}
-    else if(scanning)stopSizes??=window.xurLive?.watch('sizes',(_,failed)=>{
-     if(!failed){if(sizeBusy)changedDuringScan=true;else scheduleSizes();}
-    });
+   Object.assign(row,{bytes:null,partial:false,scanning:false,error:null},data);
+   if(children){
+    reportTotal();
+    if(row.scanning)return;
+    // A parent scan includes offscreen siblings. Keep any newer manual
+    // measurements that the user requested while it was running.
+    for(const child of rows){
+     if(child.kind!=='folder'||measurements.has(child))continue;
+     measurements.set(child,{});
+     receiveSize(child,Object.hasOwn(data.children??{},child.name)?data.children[child.name]:{partial:true,error:row.error});
+    }
+   }else{
+    changed.add(row);
+    paint??=requestAnimationFrame(paintSizes);
    }
   }
-  async function refreshSize(row){const gen=version;try{const data=await get(url('size',row.kind==='root'?'':target(row),{refresh:'true'},row.mount||selected));if(gen!==version)return;Object.assign(row,data);grid.applyTransaction({update:[row]});updateSizes();scheduleSizes();}catch(e){status.textContent=e.message;}}
+  async function measure(row,refresh){
+   measurements.get(row)?.stop?.();
+   const controller=new AbortController(),state={stop:()=>controller.abort()};
+   measurements.set(row,state);
+   const children=row===folderSize,relative=children?path:row.kind==='root'?'':target(row);
+   const options={...(refresh?{refresh:'true'}:{}),...(children?{children:'true'}:{})};
+   let data;
+   try{data=await get(url('size',relative,options,row.mount||selected),{signal:controller.signal});}
+   catch(e){data={error:e.message};}
+   if(measurements.get(row)!==state)return;
+   state.stop=null;
+   receiveSize(row,data);
+  }
+  async function loadSizes(){
+   if(root.hidden||request)return;
+   if(sizeBusy){queued=true;return;}
+   const gen=version,refresh=refreshSizes;refreshSizes=false;sizeBusy=true;
+   try{
+    if(storage&&selected){
+     if(!folderSize){
+      folderSize={scanning:true};
+      await measure(folderSize,refresh);
+     }
+     return;
+    }
+    const candidates=storage?rows:grid.getRenderedNodes().map(n=>n.data).filter(r=>r?.kind==='folder');
+    const missing=candidates.filter(r=>!measurements.has(r));
+    for(let i=0;i<missing.length;i+=4){
+     await Promise.all(missing.slice(i,i+4).filter(row=>!measurements.has(row)).map(row=>measure(row,refresh)));
+     if(gen!==version)break;
+    }
+   }finally{
+    sizeBusy=false;
+    if(queued||gen!==version){queued=false;scheduleSizes();}
+   }
+  }
+  function refreshSize(row){return measure(row,true);}
   search.oninput=()=>{grid.setGridOption('quickFilterText',search.value);};
   clear.onclick=()=>{search.value='';grid.setFilterModel(null);grid.setGridOption('quickFilterText','');};
   controls.querySelector('#'+prefix+'-refresh').onclick=()=>open(selected,path,false,storage);
-  find=button('Find name on server',async()=>{if(!selected)return;const gen=version;try{const d=await get(url('list',path,{q:search.value}));if(gen!==version)return;rows=d.entries.map(r=>storage&&r.kind==='file'?{...r,bytes:r.allocated??null}:r);truncated=d.truncated;grid.setGridOption('rowData',rows);report();scheduleSizes();}catch(e){status.textContent=e.message;}},'quiet');find.hidden=true;find.title='Search file names beyond the first 500 entries';root.querySelector('.file-summary').append(find);
+  find=button('Find name on server',async()=>{
+   if(!selected)return;
+   const gen=version;
+   try{
+    const data=await get(url('list',path,{q:search.value}));
+    if(gen!==version)return;
+    version++;clearSizes();
+    rows=data.entries.map(r=>storage&&r.kind==='file'?{...r,bytes:r.allocated??null}:r);
+    truncated=data.truncated;grid.setGridOption('rowData',rows);report();scheduleSizes();
+   }catch(e){if(gen===version)status.textContent=e.message;}
+  },'quiet');
+  find.hidden=true;find.title='Search file names beyond the first 500 entries';root.querySelector('.file-summary').append(find);
   new MutationObserver(()=>{if(!root.hidden){arrange();grid.refreshHeader();scheduleSizes();}}).observe(root,{attributes:true,attributeFilter:['hidden']});
   async function restore(){
    const q=new URLSearchParams(location.search),requested=storage?q.get('location'):null;
    let folder=q.get(storage?'folder':'path')||'';
    if(requested){
     selected=window.xurFileLocation(roots,requested);
-    if(!selected){rows=[];grid.setGridOption('rowData',[]);nav.replaceChildren();folderSize=null;reportTotal();status.textContent='This storage location is not mounted. Connect its drive or network share, then refresh.';return;}
+    if(!selected){
+     version++;request?.abort();request=null;clearSizes();
+     rows=[];grid.setGridOption('rowData',rows);nav.replaceChildren();reportTotal();
+     status.textContent='This storage location is not mounted. Connect its drive or network share, then refresh.';return;
+    }
     folder=requested.slice(selected.path.replace(/\/$/,'').length).replace(/^\//,'');
    }else selected=roots.find(r=>r[storage?'id':'username']===q.get(storage?'mount':'user'))||(storage?null:roots[0]);
    if(user)user.value=selected?.username||'';await open(selected,folder,false);

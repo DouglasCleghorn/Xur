@@ -12,7 +12,7 @@
  async function check(snapshot){
   if(!jobId||checking)return;checking=true;
   try{
-   const jobs=snapshot===undefined?await api('/api/container-jobs'):snapshot,job=jobs.find(j=>j.id===jobId);
+   const jobs=snapshot===undefined?await api('/api/jobs?kind=container-prepare&id='+encodeURIComponent(jobId)):snapshot,job=jobs.find(j=>j.id===jobId);
    if(job?.stage==='Ready'){clear();location.reload();return;}
    if(!job||['Failed','Interrupted'].includes(job.stage)){clear();fail('Installation did not finish. Try again.');return;}
    error.hidden=true;

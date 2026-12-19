@@ -1,5 +1,12 @@
 # Screenshot and artwork register
 
+- 2026-12-19. The working trees based on `cd29e54` and `79b249c` refreshed the private
+  `.build/evidence/storage-dashboard/*.png` and `.build/evidence/files-grid/*.png`
+  capture families while testing live folder sizes, SMB link recovery and
+  optional verification in the Files picker. These local regression captures use
+  synthetic paths, users, shares and storage readings. Keep them private
+  and refresh them when Files changes.
+
 - 2026-12-19. The control panel regression test on the working tree based on
   `cd29e54` captured `.build/evidence/gpu-monitoring/{desktop,mobile}.png`.
   These private images check the home page layout and navigation to Monitoring.

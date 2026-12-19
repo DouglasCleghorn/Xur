@@ -78,7 +78,18 @@ static class T3CodeTests
                 }
                 else check(!arguments.Contains("--build-arg"),"Custom container builds retain their existing cache behavior");
                 check(completed.Stage=="Failed" && completed.RecipeId==null && completed.Log.Contains("Fixture container build failed."),"Container build failures remain visible without selecting a recipe");
+                check(library.Summaries().First()==completed.Summary()&&!library.Summaries().First().Busy&&
+                    library.Jobs(job.Id).SequenceEqual([completed]),"The latest job summary matches its saved stage and log details are scoped by ID");
             }
+            var jobsPath=Path.Combine(root,"state","container-jobs");
+            var interrupted=new ContainerJob("unfinished","Pulling","example output",null,DateTimeOffset.UtcNow);
+            await File.WriteAllTextAsync(Path.Combine(jobsPath,"unfinished.json"),JsonSerializer.Serialize(interrupted,JsonSerializerOptions.Web));
+            var restarted=new ContainerLibrary(Path.Combine(root,"state"));
+            check(restarted.Summaries().First() is {Stage:"Interrupted",Busy:false}&&restarted.Summaries().Length==3,
+                "Startup rebuilds the bounded history and publishes interrupted work as idle");
+            await File.WriteAllTextAsync(Path.Combine(jobsPath,"unrelated.json"),"unreadable fixture");
+            check(restarted.Summaries().Length==3&&restarted.Jobs("unfinished").Single().Stage=="Interrupted",
+                "Status reads and selected logs never deserialize unrelated build output");
         }
         finally{Environment.SetEnvironmentVariable("PATH",previousPath);Environment.SetEnvironmentVariable("XUR_T3_PREPARE_ARGS",previousArgs);Directory.Delete(root,true);}
     }

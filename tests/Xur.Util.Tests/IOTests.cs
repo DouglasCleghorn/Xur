@@ -69,9 +69,30 @@ static class IOTests
     {
         var data = Encoding.UTF8.GetBytes("The transferred bytes, including Unicode: café 🚀");
         using var source = new MemoryStream(data); using var destination = new MemoryStream();
-        var receipt = await StreamTransfer.Copy(source, destination, data.Length);
+        var copied = new List<long>();
+        var checkedBytes = new List<long>();
+        var receipt = await StreamTransfer.Copy(source, destination, data.Length, progress: copied.Add);
         Verify.That(receipt.Bytes == data.Length && receipt.Sha256 == Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant() && destination.ToArray().SequenceEqual(data), "TeeForge hashes exactly the transferred bytes in one pass");
         Verify.That(source.CanRead && destination.CanWrite, "Copying leaves caller streams open");
+        destination.Position = 0;
+        Verify.That(await StreamTransfer.Verify(destination, receipt, default, checkedBytes.Add) &&
+            copied.Last() == data.Length && checkedBytes.Last() == data.Length && destination.CanRead,
+            "Copy and verification report bytes independently and leave caller streams open");
+        Verify.That(!await StreamTransfer.Verify(new MemoryStream(new byte[data.Length]), receipt, default) &&
+            !await StreamTransfer.Verify(new MemoryStream(data[..^1]), receipt, default),
+            "Read-back rejects same-length corruption and truncated data");
+        source.Position = 0;
+        copied.Clear();
+        using var plain = new MemoryStream();
+        await StreamTransfer.CopyExactly(source, plain, data.Length, default, copied.Add);
+        Verify.That(plain.ToArray().SequenceEqual(data) && copied.Last() == data.Length && source.CanRead && plain.CanWrite,
+            "Copying without a digest reports progress and leaves caller streams open");
+        await Verify.Reject(() => StreamTransfer.CopyExactly(new MemoryStream(data), Stream.Null, data.Length + 1, default),
+            "A plain copy rejects a short source");
+        await Verify.Reject(() => StreamTransfer.CopyExactly(new MemoryStream(data), Stream.Null, data.Length - 1, default),
+            "A plain copy rejects an overlong source");
+        await Verify.Reject(() => StreamTransfer.CopyExactly(new MemoryStream(data), new BrokenWrite(), data.Length, default),
+            "A plain copy propagates destination errors", "broken destination");
         await Verify.Reject(() => StreamTransfer.Copy(new MemoryStream(data), new MemoryStream(), data.Length - 1), "Transfer rejects an overlong response before accepting a digest");
         using var empty = new MemoryStream();
         Verify.That((await StreamTransfer.Copy(empty, new MemoryStream(), 0)).Bytes == 0, "Empty transfers produce a complete receipt");

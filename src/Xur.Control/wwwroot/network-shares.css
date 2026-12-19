@@ -9,6 +9,7 @@
 #network-shares [data-compose][aria-expanded=true] svg{transform:rotate(45deg)}
 .share-columns{font-size:13px;font-weight:500;color:var(--muted);border-block:1px solid var(--rule);padding:10px 0}
 .share-row{padding:16px 0;border-bottom:1px solid var(--rule);font-size:14px}
+.share-row:target{scroll-margin-top:16px;box-shadow:inset 0 2px var(--accent)}
 .connection-grid,.hosted-grid{display:grid;gap:12px 20px;align-items:center}
 .connection-grid{grid-template-columns:minmax(0,1.3fr) minmax(105px,.6fr) minmax(190px,1.2fr) minmax(145px,.85fr) 216px}
 .hosted-grid{grid-template-columns:minmax(0,1.2fr) minmax(190px,1fr) minmax(140px,.9fr) minmax(0,1.25fr) 40px}

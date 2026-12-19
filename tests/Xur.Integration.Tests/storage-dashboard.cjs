@@ -13,7 +13,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   let fail=false,visits=0,coldScan=false,canMove=true;
   let storageFixture='storage';
   let fileJob=null;
-  const fileMoves=[];
+  const fileMoves=[],jobRequests=[];
   const inventory=()=>({scanning:false,
     filesystems:['/dev/nvme0n1p2','/dev/nvme2n1p1','/dev/sdb1','/dev/sdc1','/dev/mapper/data'].map(source=>({source,bytes:2**40})),
     inventory:{canMove,items:[{id:'1'.repeat(64),name:'Qwen/Qwen4-32B',paths:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B'],folders:['/var/lib/xur/models/huggingface/hub/models--Qwen--Qwen4-32B']},{id:'2'.repeat(64),paths:['/data/training/Studio training set']}]}
@@ -21,7 +21,8 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   await page.addInitScript(()=>{
    if(location.pathname==='/files')window.xurLive={localTime(){},watch(topic,receive){
     if(topic==='storage')window.finishScan=receive;
-    return ()=>{delete window.finishScan;};
+    if(topic==='file-moves')window.fileProgress=receive;
+    return ()=>{if(topic==='storage')delete window.finishScan;if(topic==='file-moves')delete window.fileProgress;};
    }};
   });
   await page.route('https://storage.test/**',async route=>{
@@ -53,12 +54,14 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    }
    if(path==='/api/storage/usage')return route.fulfill({json:inventory()});
    if(path==='/api/files/roots')return route.fulfill({json:[]});
-   if(path==='/api/storage/files/transfer')return route.fulfill({json:{transfer:fileJob}});
+   if(path==='/api/storage/files/transfer'||path.startsWith('/api/jobs')){
+    jobRequests.push(path);return route.fulfill({status:404});
+   }
    if(path==='/api/storage/files/move'){
     const body=req.postDataJSON();
     fileMoves.push({source:new URL(req.url()).searchParams.get('path'),...body});
-    fileJob={id:'transfer1',name:'Spring experiments.zip',destination:body.destination,stage:'Complete',busy:false};
-    return route.fulfill({status:202,json:{ok:true,transfer:{...fileJob,stage:'Copying',busy:true}}});
+    fileJob={id:'transfer'+fileMoves.length,name:body.destination.split('/').at(-1),destination:body.destination,verify:body.verify,stage:'Complete',busy:false};
+    return route.fulfill({status:202,json:{ok:true,transfer:{...fileJob,stage:'Checking',busy:true}}});
    }
    if(path==='/api/storage/mounts')return route.fulfill({json:[
     ['system','/var','/dev/nvme0n1p2',500,24],['projects','/projects','/dev/nvme2n1p1',1024,128],
@@ -423,13 +426,17 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    await page.getByRole('menuitem',{name:'Rename / move…'}).click();
    const picker=page.getByRole('dialog',{name:'Move or rename'});
    const pickerPath=picker.getByLabel('Destination folder',{exact:true}),drives=picker.getByRole('combobox');
+   const verify=picker.getByRole('checkbox',{name:'Verify file contents'});
    const moveHere=picker.getByRole('button',{name:'Move here'});
    await picker.getByRole('button',{name:'Validation images'}).waitFor();
    assert.equal(await pickerPath.inputValue(),'/data/training');
+   assert(await verify.isHidden(),'A rename or same-drive move has no copy to verify');
    assert(await moveHere.isDisabled());
    assert(await drives.locator('[value="scratch"]').evaluate(option=>option.disabled),'Read-only drives remain visible but cannot be selected');
    assert.equal(await picker.getByRole('button',{name:'README.md'}).count(),0);
    await drives.selectOption('remote');
+   await verify.waitFor();
+   assert(!await verify.isChecked(),'Verification is opt-in for each move');
    await picker.getByRole('button',{name:'archive',exact:true}).click();
    await picker.getByRole('button',{name:'Experiments'}).waitFor();
    assert.equal(await pickerPath.inputValue(),sharePath+'/archive');
@@ -438,6 +445,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert(await picker.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth),'Picker fits at '+width);
    await page.screenshot({path:out+'/file-picker-'+width+'.png'});
    if(width===1440){
+    await verify.check();
     await picker.getByRole('navigation',{name:'Folder path'}).getByRole('button',{name:'models',exact:true}).click();
     await picker.getByRole('button',{name:'archive',exact:true}).waitFor();
     await picker.getByRole('button',{name:'snapshots',exact:true}).click();
@@ -451,6 +459,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
     await pickerPath.fill('/data/training');await pickerPath.press('Enter');
     await picker.getByRole('button',{name:'Validation images'}).waitFor();
     assert.equal(await drives.inputValue(),'data');
+    assert(await verify.isHidden());
     await picker.getByRole('button',{name:'Edit path'}).click();
     await pickerPath.fill(sharePath+'/missing');await pickerPath.press('Enter');
     await picker.getByText('Folder unavailable.').waitFor();assert(await moveHere.isDisabled());
@@ -458,10 +467,21 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
     const first=picker.getByRole('button',{name:'Experiments'});await first.waitFor();
     await first.press('ArrowDown');await page.keyboard.press('Enter');
     await picker.getByText('No subfolders here.').waitFor();
+    assert(await verify.isChecked(),'Browsing preserves the choice within this move');
     await moveHere.click();
+    await page.locator('#file-move-progress').getByText(/Checking Spring/).waitFor();
+    await page.evaluate(job=>window.fileProgress(job),{...fileJob,stage:'Moving',busy:true,progress:0.42,total:1,completed:0});
+    await page.locator('#file-move-progress').getByText('42%').waitFor();
+    assert.equal(await page.getByRole('progressbar',{name:'Copy and verification progress'}).evaluate(p=>p.value),0.42);
+    await page.evaluate(()=>window.fileProgress(null,true));
+    await page.getByText(/Move status unavailable. Reconnecting/).waitFor();
+    await page.evaluate(job=>window.fileProgress(job),fileJob);
     await page.locator('#file-move-progress').getByText(/Moved to/).waitFor();
-    assert.deepEqual(fileMoves,[{source:'training/Spring experiments.zip',destinationId:'remote',destination:sharePath+'/archive/Fine-tunes/Spring experiments.zip'}]);
+    assert(await page.locator('#file-move-progress').getByRole('link',{name:'Open destination'}).isVisible());
+    assert.deepEqual(fileMoves,[{source:'training/Spring experiments.zip',destinationId:'remote',destination:sharePath+'/archive/Fine-tunes/Spring experiments.zip',verify:true}]);
     await page.getByRole('button',{name:'Dismiss',exact:true}).click();
+    await page.evaluate(job=>window.fileProgress(job),fileJob);
+    assert(await page.locator('#file-move-progress').isHidden(),'Resubscribing does not reopen a dismissed result');
    }else await picker.getByRole('button',{name:'Cancel'}).click();
    assert(fileMoves.length<=1,'Cancelling a move sends no mutation');
    await menuFor('Validation images').click();
@@ -471,15 +491,28 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    await picker.getByText(/outside this folder still need their original paths/).waitFor();
    await picker.getByRole('button',{name:'archive',exact:true}).waitFor();
    assert(await moveHere.isEnabled());
-   await picker.getByRole('button',{name:'Cancel'}).click();
+   assert(!await verify.isChecked(),'A new folder move starts with verification off');
+   if(width===320){
+    await moveHere.click();
+    const progress=page.locator('#file-move-progress');
+    await progress.getByText(/Checking Validation/).waitFor();
+    assert.deepEqual(fileMoves.at(-1),{source:'training/Validation images',destinationId:'remote',destination:sharePath+'/Validation images',verify:false});
+    await page.evaluate(job=>window.fileProgress(job),{...fileJob,stage:'Moving',busy:true,progress:0.6,total:5,completed:3});
+    await progress.getByText('60% · 3 of 5 files copied').waitFor();
+    assert.equal(await progress.getByRole('progressbar',{name:'Copy progress'}).evaluate(p=>p.value),0.6);
+    await page.evaluate(job=>window.fileProgress(job),fileJob);
+    await progress.getByText(/Moved to/).waitFor();
+    await progress.getByRole('button',{name:'Dismiss',exact:true}).click();
+   }else await picker.getByRole('button',{name:'Cancel'}).click();
    await menuFor('latest.pt').click();
    await page.getByRole('menuitem',{name:'Rename / move…'}).click();
    await drives.selectOption('remote');
    await picker.getByRole('button',{name:'archive',exact:true}).waitFor();
    await picker.getByText(/Only the link moves/).waitFor();
+   assert(await verify.isHidden(),'A standalone link has no file contents to verify');
    assert(await moveHere.isEnabled());
    await picker.getByRole('button',{name:'Cancel'}).click();
-   assert.equal(fileMoves.length,1,'Reviewing links does not submit another transfer');
+   assert.equal(fileMoves.length,width===320?2:1,'Reviewing links does not submit another transfer');
    await menuFor('Studio training set').click();
    await page.getByRole('menuitem',{name:'Rename / move…'}).click();
    await page.getByText(/Changing this path can break saved profiles/).waitFor();
@@ -494,6 +527,23 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert.equal(await page.locator('.move-item input:checked').count(),0);
    assert.equal(starts.length,1,'Following a file link does not submit a move');
   }
+  fileJob={id:'link-transfer',name:'Training runs',destination:sharePath+'/Training runs',stage:'Checking',busy:true};
+  await page.goto('https://storage.test/files?tab=storage&location=%2Fdata%2Ftraining');
+  const progress=page.locator('#file-move-progress');
+  await page.evaluate(job=>window.fileProgress(job),fileJob);
+  await progress.getByText(/Checking Training runs/).waitFor();
+  assert.equal(await progress.getByRole('link').count(),0);
+  await page.evaluate(job=>window.fileProgress(job),{...fileJob,stage:'Moving',progress:0.63,total:12,completed:5});
+  await progress.getByText('63% · 5 of 12 files verified').waitFor();
+  assert(await progress.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Move progress fits on a phone');
+  fileJob={...fileJob,busy:false,stage:'Failed',error:'Reconnect to preserve symbolic links.',reconnectId:sharePath.split('/').at(-1)};
+  await page.evaluate(job=>window.fileProgress(job),fileJob);
+  const recovery=progress.getByRole('link',{name:'Open network shares'});
+  await recovery.waitFor();
+  assert.equal(await recovery.getAttribute('href'),'/storage/network#'+fileJob.reconnectId);
+  assert.equal(fileMoves.length,2,'The reconnect instructions do not retry the move');
+  assert.deepEqual(jobRequests,[],'Files receives progress over the Blazor circuit without a jobs or transfer fetch');
+  fileJob=null;
   canMove=false;
   await page.goto('https://storage.test/models');
   await page.waitForFunction(()=>document.querySelector('#model-movable span')?.textContent==='3');

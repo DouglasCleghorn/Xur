@@ -550,6 +550,28 @@ the configured interval. Hidden or disconnected tabs pause their subscriptions
 and resume with a snapshot. The console notice and Unsloth proxy maintainer
 continue without web viewers.
 
+Files subscribes to `file-moves`. The manager shares one read of
+`/jobs?kind=file-move` per second while a transfer runs. After an idle or
+terminal snapshot the feed waits for a successful HTTP 202 response from
+`POST /api/storage/files/move` to wake it. A failed status read retries at
+the active interval. Reconnecting a viewer never resubmits the move.
+
+Files requests each mount or visible workstation folder once per listing.
+Inside a drive, one request covers the folder and its direct children.
+A pending measurement includes an opaque `scanId`. The requesting circuit
+waits for that scan on the private agent socket and delivers the result
+over Blazor. A reconnect can collect the same result while it remains in
+the size cache. A folder change cancels the wait without stopping a scan
+shared with another viewer. Explicit refresh requests a fresh measurement.
+
+Containers and the T3 Code installer share the `jobs` feed. It reads
+`/jobs?kind=container-prepare` every three seconds during preparation and
+stops after an idle result. Successful submissions to `/api/container-jobs`
+and `/api/t3-code/prepare` wake the feed. The agent rebuilds the latest 30
+summaries on startup and updates them when it saves a stage. Opening **Logs**
+requests one job with `GET /api/container-jobs?id=<id>`. The unfiltered
+endpoint remains available to clients that need the full history with logs.
+
 On a graceful manager stop, Xur asks .NET 11 to pause connected circuits and
 allows up to three seconds for clients to finish. A tab with a checkpoint can
 resume on the new process, keep the current document and reattach its live
