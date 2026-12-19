@@ -13,25 +13,27 @@
         }
     } else { <span class="secondary-text">@(storage==null?"Storage devices unavailable":storage.Scanning?"Reading storage devices…":"No storage devices detected")</span> }
     </div><span class="secondary-text" id="control-storage-status">Filesystem usage is cached; shared filesystems can appear under more than one device.</span></div>
-    <UsageBar Key="ram" Label="RAM" Link="/monitoring" Used="@system?.MemoryUsedBytes" Total="@system?.MemoryTotalBytes" />
+    <UsageBar Key="ram" Label="RAM" Link="/monitoring" Used="@Snapshot?.MemoryUsedBytes" Total="@Snapshot?.MemoryTotalBytes" />
     <div class="control-vram"><a class="resource-title" href="/gpus">VRAM</a>
     @if(gpus?.Gpus.Length>0) {
         @foreach(var gpu in gpus.Gpus) {
             <UsageBar Key="@gpu.Device.Pci" Label="@(gpu.Device.DisplayName+" · "+gpu.Device.Pci)" Link="@("/gpus#gpu-"+gpu.Device.Pci.Replace(":","-").Replace(".","-"))" Used="@(gpu.Reading.MemoryUsedMiB*1048576)" Total="@(gpu.Reading.MemoryTotalMiB*1048576)" />
         }
-    } else { <span class="secondary-text">@(gpus==null?"Not reported":"No GPUs detected")</span> }
+    }
+    <span id="gpu-empty" class="secondary-text" hidden="@(gpus?.Gpus.Length>0)">@(gpus==null?"Not reported":gpus.CapturedAt==null?"Waiting for GPU readings…":"No GPUs detected")</span>
+    <template id="gpu-usage-template"><UsageBar /></template>
     </div>
-    <p class="secondary-text" id="control-usage-status" role="status">Usage refreshes every 10 seconds.</p>
+    <p class="secondary-text" id="control-usage-status" role="status">GPU usage is sampled about every 15 seconds.</p>
 </section>
-<script src="/resource-summary.js" defer></script>
+<script src="/@Assets["resource-summary.js"]" defer></script>
 @code {
-    SystemSnapshot? system;GpuTelemetrySnapshot? gpus;StorageUsageSnapshot? storage;
+    [Parameter] public SystemSnapshot? Snapshot {get;set;}
+    GpuTelemetrySnapshot? gpus;StorageUsageSnapshot? storage;
     static string Size(long bytes)=>bytes>=1099511627776?$"{bytes/1099511627776d:0.0} TiB":$"{bytes/1073741824d:0.0} GiB";
     protected override async Task OnInitializedAsync()
     {
-        async Task System(){try{system=await Device.Agent.GetFromJsonAsync<SystemSnapshot>("/system");}catch{}}
-        async Task Gpus(){try{gpus=await Device.Agent.GetFromJsonAsync<GpuTelemetrySnapshot>("/gpu-telemetry?minutes=15");}catch{}}
+        async Task Gpus(){try{gpus=await Device.Agent.GetFromJsonAsync<GpuTelemetrySnapshot>("/gpu-telemetry/latest");}catch{}}
         async Task Storage(){try{storage=await Device.Agent.GetFromJsonAsync<StorageUsageSnapshot>("/storage-usage");}catch{}}
-        await Task.WhenAll(System(),Gpus(),Storage());
+        await Task.WhenAll(Gpus(),Storage());
     }
 }

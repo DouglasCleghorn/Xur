@@ -3,7 +3,7 @@
 @inject ProfileManager Manager
 @inject IHttpContextAccessor Context
 <PageTitle>Workstations · Xur</PageTitle>
-<HeadContent><link rel="stylesheet" href="/workstations.css" /></HeadContent>
+<HeadContent><link rel="stylesheet" href="/@Assets["workstations.css"]" /></HeadContent>
 <div class="workstations-page">
 <div class="page-heading"><div><h1>Workstations</h1><p class="secondary-text">Your desktops, devices and streaming connections.</p></div><a class="button secondary" href="/profiles">Profiles</a></div>
 @if(Saved) { <p class="notice" role="status">Workstation saved.</p> }
@@ -130,7 +130,7 @@ else
         <pre id="station-display-json" tabindex="0" aria-label="Display details JSON" hidden></pre>
         <div class="actions"><button type="button" class="secondary" id="station-display-copy" disabled>Copy JSON</button><a class="button secondary" id="station-display-download" hidden>Download JSON</a><button type="button" class="secondary" id="station-display-retry" hidden>Retry</button></div>
     </dialog>
-    <script src="/workstations.js" defer></script>
+    <script src="/@Assets["workstations.js"]" defer></script>
 }
 </div>
 @code {
@@ -151,7 +151,20 @@ else
         if(Device.Installer)return;
         var request=Context.HttpContext!.Request;host=request.Host.Host;secure=request.IsHttps||Context.HttpContext.Features.Get<EndpointIdentity>()?.Kind=="serve";
         https="https://"+(host.Contains(':')?"["+host+"]":host)+":"+(Device.Port+363)+"/workstations";
-        try{allocations=(await Device.Agent.GetFromJsonAsync<StationDeviceAllocation[]>("/station-allocations")??[]).ToDictionary(a=>a.WorkloadId);}catch{}
-        try{definitions=await Manager.Stations();users=(await Device.Agent.GetFromJsonAsync<StationAccount[]>("/station-users")??[]).ToDictionary(u=>u.Username,u=>u.Name);var state=await Manager.State();busy=state.Operation?.Stage is "Applying" or "Cancelling" or "Failed";stations=WorkstationView.Build(state,await Device.Agent.GetFromJsonAsync<StationStreamStatus[]>("/workstations")??[]);}catch{}
+        async Task Allocations(){try{allocations=(await Device.Agent.GetFromJsonAsync<StationDeviceAllocation[]>("/station-allocations")??[]).ToDictionary(a=>a.WorkloadId);}catch{}}
+        try
+        {
+            var definitionsTask=Manager.Stations();
+            var accounts=Device.Agent.GetFromJsonAsync<StationAccount[]>("/station-users");
+            var stateTask=Manager.State();
+            var streams=Device.Agent.GetFromJsonAsync<StationStreamStatus[]>("/workstations");
+            await Task.WhenAll(Allocations(),definitionsTask,accounts,stateTask,streams);
+            definitions=await definitionsTask;
+            users=(await accounts??[]).ToDictionary(u=>u.Username,u=>u.Name);
+            var state=await stateTask;
+            busy=state.Operation?.Stage is "Applying" or "Cancelling" or "Failed";
+            stations=WorkstationView.Build(state,await streams??[]);
+        }
+        catch { /* Required station data is unavailable. Keep the controls hidden. */ }
     }
 }

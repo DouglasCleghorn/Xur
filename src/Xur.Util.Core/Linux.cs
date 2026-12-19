@@ -32,25 +32,45 @@ public static partial class Linux
     }
 
     [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int Statx(int fd, string path, int flags, uint mask, out Metadata metadata);
+    private static partial int InteropStatx(int fd, string path, int flags, uint mask, out Metadata metadata);
+    private static int Statx(int fd, string path, int flags, uint mask, out Metadata metadata)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.statx"); return InteropStatx(fd, path, flags, mask, out metadata); }
     [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int Open(string path, int flags);
+    private static partial int InteropOpen(string path, int flags);
+    private static int Open(string path, int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags); }
     [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int OpenCreate(string path, int flags, uint mode);
+    private static partial int InteropOpenCreate(string path, int flags, uint mode);
+    private static int OpenCreate(string path, int flags, uint mode)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpenCreate(path, flags, mode); }
     [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
-    private static partial int Fsync(int fd);
+    private static partial int InteropFsync(int fd);
+    private static int Fsync(int fd)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fsync"); return InteropFsync(fd); }
     [LibraryImport("libc", EntryPoint = "fchmod", SetLastError = true)]
-    private static partial int Fchmod(int fd, uint mode);
+    private static partial int InteropFchmod(int fd, uint mode);
+    private static int Fchmod(int fd, uint mode)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fchmod"); return InteropFchmod(fd, mode); }
     [LibraryImport("libc", EntryPoint = "fchown", SetLastError = true)]
-    private static partial int Fchown(int fd, uint uid, uint gid);
+    private static partial int InteropFchown(int fd, uint uid, uint gid);
+    private static int Fchown(int fd, uint uid, uint gid)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fchown"); return InteropFchown(fd, uid, gid); }
     [LibraryImport("libc", EntryPoint = "flock", SetLastError = true)]
-    private static partial int Flock(int fd, int operation);
+    private static partial int InteropFlock(int fd, int operation);
+    private static int Flock(int fd, int operation)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.flock"); return InteropFlock(fd, operation); }
     [LibraryImport("libc", EntryPoint = "rename", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int Rename(string source, string target);
+    private static partial int InteropRename(string source, string target);
+    private static int Rename(string source, string target)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.rename"); return InteropRename(source, target); }
     [LibraryImport("libc", EntryPoint = "umask")]
-    public static partial uint Umask(uint mode);
+    private static partial uint InteropUmask(uint mode);
+    public static uint Umask(uint mode)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.umask"); return InteropUmask(mode); }
     [LibraryImport("libc", EntryPoint = "geteuid")]
-    public static partial uint EffectiveUser();
+    private static partial uint InteropEffectiveUser();
+    public static uint EffectiveUser()
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.geteuid"); return InteropEffectiveUser(); }
 
     static void Check(int result, string operation)
     {

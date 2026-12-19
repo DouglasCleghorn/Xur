@@ -1,6 +1,26 @@
 @page "/diagnostics"
 <PageTitle>Diagnostics · Xur</PageTitle>
 <h1>Diagnostics</h1>
+<section class="panel" id="request-traces" aria-labelledby="trace-heading">
+    <h2 id="trace-heading">OpenTelemetry traces</h2>
+    <p>Start a one-minute capture, open a slow page, then return here. The capture covers all users on this appliance and expires after ten minutes.</p>
+    <p class="secondary-text">Includes route templates, timings, status codes, retry waits, commands and native calls. Excludes request bodies, query strings, credentials, arguments and output.</p>
+    <p id="trace-status" role="status">Checking capture status…</p>
+    <p id="trace-warning" class="notice" hidden></p>
+    <div class="actions">
+        <button type="button" id="trace-start" disabled>Start capture</button>
+        <button type="button" id="trace-stop" hidden>Stop capture</button>
+        <a id="trace-download" class="button" download hidden>Download OTLP JSON</a>
+        <button type="button" id="trace-send" class="secondary" hidden>Send to collector</button>
+        <button type="button" id="trace-clear" class="quiet" hidden>Discard capture</button>
+    </div>
+    <p id="trace-message" role="status"></p>
+    <div id="trace-results" hidden>
+        <h3>Slowest manager requests</h3>
+        <p class="secondary-text">Each row shows total server time, the longest related service call, command and native call, and any retry waits. Parallel calls can overlap.</p>
+        <ol id="trace-list"></ol>
+    </div>
+</section>
 <section class="panel">
     <h2>Xur application logs</h2>
     <p>Web manager, agent, gateway and installer service errors are included in the report below.</p>
@@ -23,4 +43,4 @@
     <label for="diagnostic-report">Diagnostic report</label>
     <textarea id="diagnostic-report" readonly spellcheck="false" rows="18"></textarea>
 </section>
-<script src="/diagnostics.js" defer></script>
+<script src="/@Assets["diagnostics.js"]" defer></script>

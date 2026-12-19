@@ -288,7 +288,7 @@ public sealed class Appliance
                 // The claim is kept in memory for the authenticated page and local console only.
                 var info = new ProcessStartInfo("tailscale") { RedirectStandardOutput = true, RedirectStandardError = true };
                 foreach (var arg in new[]{"up","--qr","--qr-format=small","--hostname="+hostname,"--accept-dns=false"}) info.ArgumentList.Add(arg);
-                using var process = Process.Start(info) ?? throw new IOException();
+                using var process = Xur.IO.PlatformTrace.Start(info);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
                 async Task Relay(StreamReader input)
                 {

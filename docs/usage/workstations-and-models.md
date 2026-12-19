@@ -131,8 +131,8 @@ They show receive/send rates and byte counters with 15-minute, one-hour and
 reboots. The 30-minute disk flush interval favors lower SSD writes; abrupt power
 loss can lose recent buffered samples. Storage retains 12 months, while charts
 keep their current ranges. See [telemetry storage](../development/telemetry.md).
-GPU topology
-uses `nvidia-smi topo -m` and NVLink status, resolving indices to PCI identities.
+GPU topology uses NVML for PCIe relationships. NVLink and fallback checks
+use `nvidia-smi topo -m` and NVLink status, resolving indices to PCI identities.
 Unknown or inactive links are never reported as active. Profile selection shows
 NVLink peer hints without silently changing allocations.
 

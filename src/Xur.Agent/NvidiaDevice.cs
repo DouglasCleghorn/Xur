@@ -11,6 +11,7 @@ public static class NvidiaDevice
     public static async Task<string[]> WorkstationNodes(GpuDevice gpu,string procRoot="/proc",string devRoot="/dev",
         Func<string,string[],int,Task<ProcessResult>>? run=null)
     {
+        var customRunner = run;
         run??=(exe,args,timeout)=>Processes.Run(exe,args,timeout);
         var modules=await run("modprobe",["-a","nvidia_modeset","nvidia_uvm"],20);
         if(modules.ExitCode!=0)throw new InvalidOperationException("Could not load NVIDIA workstation modules: "+Redaction.Logs(modules.Output));
@@ -32,7 +33,7 @@ public static class NvidiaDevice
         if(settled.ExitCode!=0)throw new InvalidOperationException("NVIDIA device setup has not settled. Retry loading the workstation.");
         var shared=new[]{"nvidiactl","nvidia-modeset","nvidia-uvm"}.Select(n=>Path.Combine(devRoot,n)).ToArray();
         foreach(var node in shared)if(!File.Exists(node))throw new InvalidOperationException("Required NVIDIA workstation device is missing: "+node);
-        var selected=await Resolve(gpu,procRoot,devRoot,run);
+        var selected=await Resolve(gpu,procRoot,devRoot,customRunner);
         return new[]{selected}.Concat(shared).Concat(new[]{Path.Combine(devRoot,"nvidia-uvm-tools")}.Where(File.Exists)).ToArray();
     }
     // GPU indices are not device minors. Resolve from current driver observations
@@ -59,6 +60,8 @@ public static class NvidiaDevice
             if(Field("GPU UUID") is { } uuid)CheckUuid(gpu,uuid,pci);
             minor=Minor(Field("Device Minor"));
         }
+        if (minor == null && run == null && procRoot == "/proc" && devRoot == "/dev")
+            minor = Minor(Nvml.Shared.MinorNumber(gpu));
         if(minor==null)
         {
             run??=(exe,args,timeout)=>Processes.Run(exe,args,timeout);
@@ -66,7 +69,7 @@ public static class NvidiaDevice
             if(result.ExitCode!=0)throw Failure(pci,$"Driver information did not provide a device minor; nvidia-smi XML query exited with code {result.ExitCode}.");
             try
             {
-                using var reader=XmlReader.Create(new StringReader(result.Output),new XmlReaderSettings{DtdProcessing=DtdProcessing.Ignore,XmlResolver=null});
+                using var reader=XmlReader.Create(new StringReader(result.StandardOutput),new XmlReaderSettings{DtdProcessing=DtdProcessing.Ignore,XmlResolver=null});
                 var document=XDocument.Load(reader);
                 var matches=document.Root?.Elements("gpu").Where(g=>Pci(g.Element("pci")?.Element("pci_bus_id")?.Value??g.Attribute("id")?.Value)==pci).ToArray()??[];
                 if(matches.Length!=1)throw Failure(pci,"NVIDIA XML did not identify exactly one matching GPU.");

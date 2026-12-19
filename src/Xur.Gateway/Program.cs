@@ -9,12 +9,14 @@ var state=Environment.GetEnvironmentVariable("XUR_GATEWAY_STATE") ?? "/var/lib/x
 Directory.CreateDirectory(run);File.SetUnixFileMode(run,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
 var admin=Path.Combine(run,"gateway-admin.sock");var data=Path.Combine(run,"gateway.sock");File.Delete(admin);File.Delete(data);
 builder.WebHost.ConfigureKestrel(k=> {
+    k.AddServerHeader = false;
     k.ListenUnixSocket(admin,l=>l.Use(next=>c=> {c.Features.Set(new GatewayAdmin());return next(c);}));
     k.ListenUnixSocket(data);
 });
 if(!File.ReadAllText("/proc/cmdline").Split(' ').Contains("xur.installer=1"))
     builder.Services.AddHostedService(_=>new HttpRequestMetrics("gateway",VictoriaMetrics.Local(),applicationLog));
 var app=builder.Build();_=ApplicationIdentity.Id;var routes=new RouteTable(state);
+RequestTrace.MapPrivateEndpoints(app, context => context.Features.Get<GatewayAdmin>() != null);
 using var backend=new HttpClient(new SocketsHttpHandler {AllowAutoRedirect=false,UseCookies=false}) {Timeout=Timeout.InfiniteTimeSpan};
 app.MapGet("/health",(HttpContext c)=>c.Features.Get<GatewayAdmin>()!=null ? Results.Json(new {status="ok",id=ApplicationIdentity.Id}) : Results.NotFound());
 app.MapGet("/routes",(HttpContext c)=>c.Features.Get<GatewayAdmin>()!=null ? Results.Json(routes.Snapshot()) : Results.NotFound());

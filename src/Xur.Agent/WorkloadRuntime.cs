@@ -83,9 +83,9 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             try {all.Add(JsonSerializer.Deserialize<Workload>(File.ReadAllText(path))!);}catch(FileNotFoundException) { /* A completed stop removed its receipt during observation. */ }
         return all.ToArray();
     }
-    async Task<RuntimeObservation> ObserveUnlocked(bool profilesOnly=false)
+    async Task<RuntimeObservation> ObserveUnlocked(bool profilesOnly=false, GpuDevice[]? displayInventory=null)
     {
-        var gpus=await GpuInventory.Observe();var instances=new List<RuntimeInstance>();
+        var gpus=displayInventory??await GpuInventory.Observe();var instances=new List<RuntimeInstance>();
         foreach(var w in Definitions().Where(w=>!profilesOnly||!Persisted(w)).OrderBy(w=>w.Id,StringComparer.Ordinal))
             instances.Add(await Inspect(w) ?? new(w.Id,w.Fingerprint,"pending:"+w.Fingerprint,0,File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim(),"","pending",w.Gpus));
         var all=instances.ToArray();return new(Canonical.Hash(new {gpus,instances=all}),gpus,all);
@@ -105,6 +105,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         await StationSeats.SetIntent(workloads.Where(w=>w.Recipe.Kind=="Workstation").ToArray());
     }
     public Task<RuntimeObservation> Observe()=>ObserveUnlocked(profilesOnly:true);
+    public Task<RuntimeObservation> ObserveForDisplay(GpuDevice[] devices)=>ObserveUnlocked(profilesOnly:true,displayInventory:devices);
     public Task<RuntimeObservation> ObserveAll()=>ObserveUnlocked();
     public async Task<UnslothStatus> UnslothStatus()
     {

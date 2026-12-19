@@ -6,8 +6,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <base href="/" />
+    <link rel="preload" href="/fonts/IBMPlexSans.ttf" as="font" type="font/ttf" crossorigin="anonymous" />
     @if(ContextAccessor.HttpContext is {} context) { <meta name="xur-csrf" content="@Antiforgery.GetAndStoreTokens(context).RequestToken" /> }
-    <script src="/app-fetch.js"></script>
+    <script src="/@Assets["app-fetch.js"]"></script>
     <meta name="theme-color" content="#15191e" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Xur" />
@@ -15,10 +16,10 @@
     <link rel="icon" href="/icons/xur-icon-32.png" sizes="32x32" type="image/png" />
     <link rel="icon" href="/icons/xur-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/xur-icon-180.png" />
-    <link rel="stylesheet" href="/setup.css" />
-    <link rel="stylesheet" href="/profile-switcher.css" />
+    <link rel="stylesheet" href="/@Assets["setup.css"]" />
+    <link rel="stylesheet" href="/@Assets["profile-switcher.css"]" />
     <HeadOutlet />
 </head>
-<body data-enhance-nav="false"><Routes /><script src="/install-app.js" defer></script>
+<body data-enhance-nav="false"><Routes /><script src="/@Assets["install-app.js"]" defer></script>
 </body>
 </html>

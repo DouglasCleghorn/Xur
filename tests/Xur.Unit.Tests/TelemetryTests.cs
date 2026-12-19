@@ -35,6 +35,7 @@ static class TelemetryTests
     public static async Task Run(Action<bool,string> check,VictoriaMetrics? real=null)
     {
         await HttpRequestMetricsTests.Run(check,real);
+        if(real==null)await RequestTraceTests.Run(check);
         var handler=new Handler();using var http=new HttpClient(handler){BaseAddress=new Uri("http://metrics")};var store=real??new(http);
         var at=DateTimeOffset.UtcNow.AddHours(-1).AddTicks(1234);
         GpuReading[] readings=[new(at,0,1200.25,24576,23375.75,35.55,200,42,0,0,210,405,"P8"),new(at.AddSeconds(15)),new(at.AddSeconds(30),PowerWatts:135.1,FanRpm:1200,PerformanceState:"P2")];

@@ -23,6 +23,7 @@ if(args is ["--website-render",var websiteOutput]) { await ControlPanelRender.Ru
 if(args is ["--console-overlay-render",var overlayOutput]) { ConsoleKeyboardOverlayTests.Capture(overlayOutput);return; }
 var results = new List<string>();
 void Check(bool value,string name) { if(!value) throw new Exception(name); results.Add(name); }
+if(args is ["--nvml",var fixture]){await NvmlTests.Driver(fixture,Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="NVML",passed=results}));return;}
 if(args is ["--files"]){await FileEndpointTests.Run(Check);await FolderSizeCacheTests.Run(Check);ClientLibraryTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Files",passed=results}));return;}
 if(args is ["--update-schedule"]){await UpdateScheduleTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="UpdateSchedule",passed=results}));return;}
 if(args is ["--telemetry"]){await TelemetryTests.Run(Check);await ModelLabTests.Run(Check);await ModelLabApiTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Telemetry",passed=results}));return;}
@@ -279,6 +280,7 @@ var importedWorkload=new Workload("44","Model",importedRecipe,[],"workload-44");
 Check(importedWorkload.Fingerprint==(importedWorkload with{Recipe=importedRecipe with{Name="Renamed",SettingsSource="revision-b"}}).Fingerprint,"Refreshing unchanged upstream model settings preserves the runtime fingerprint");
 Check(importedWorkload.Fingerprint!=(importedWorkload with{Recipe=importedRecipe with{Files=[modelFile with{Asset=modelFile.Asset with{Sha256=new string('b',64)}}]}}).Fingerprint,"Changing actual model weights changes the runtime fingerprint");
 await GpuPowerTests.Run(Check);
+await NvmlTests.Discovery(Check);
 GpuTelemetryTests.Run(Check);
 await GpuInventoryTests.Run(Check);
 Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { suite="Unit", passed=results }));

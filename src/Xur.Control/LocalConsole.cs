@@ -500,13 +500,31 @@ public static class LocalConsole
         [MarshalAs(UnmanagedType.ByValArray,SizeConst=32)] public byte[] Characters;
         public uint InputSpeed,OutputSpeed;
     }
-    [DllImport("libc",EntryPoint="tcgetattr",SetLastError=true)] static extern int GetAttributes(int fd,out TerminalAttributes value);
-    [DllImport("libc",EntryPoint="tcsetattr",SetLastError=true)] static extern int SetAttributes(int fd,int when,ref TerminalAttributes value);
-    [DllImport("libc",EntryPoint="open",SetLastError=true)] static extern int Open(string path,int flags);
-    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)] static extern int ConsoleIoctl(int fd,nuint request,byte[] data);
-    [DllImport("libc",EntryPoint="klogctl",SetLastError=true)] static extern int KernelLog(int action,IntPtr buffer,int length);
+    [DllImport("libc",EntryPoint="tcgetattr",SetLastError=true)]
+    private static extern int InteropGetAttributes(int fd,out TerminalAttributes value);
+    static int GetAttributes(int fd,out TerminalAttributes value)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.tcgetattr"); return InteropGetAttributes(fd, out value); }
+    [DllImport("libc",EntryPoint="tcsetattr",SetLastError=true)]
+    private static extern int InteropSetAttributes(int fd,int when,ref TerminalAttributes value);
+    static int SetAttributes(int fd,int when,ref TerminalAttributes value)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.tcsetattr"); return InteropSetAttributes(fd, when, ref value); }
+    [DllImport("libc",EntryPoint="open",SetLastError=true)]
+    private static extern int InteropOpen(string path,int flags);
+    static int Open(string path,int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags); }
+    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)]
+    private static extern int InteropConsoleIoctl(int fd,nuint request,byte[] data);
+    static int ConsoleIoctl(int fd,nuint request,byte[] data)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ioctl"); return InteropConsoleIoctl(fd, request, data); }
+    [DllImport("libc",EntryPoint="klogctl",SetLastError=true)]
+    private static extern int InteropKernelLog(int action,IntPtr buffer,int length);
+    static int KernelLog(int action,IntPtr buffer,int length)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.klogctl"); return InteropKernelLog(action, buffer, length); }
     [StructLayout(LayoutKind.Sequential)] struct WindowSize { public ushort Rows,Columns,XPixel,YPixel; }
-    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)] static extern int Ioctl(int fd,nuint request,ref WindowSize size);
+    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)]
+    private static extern int InteropIoctl(int fd,nuint request,ref WindowSize size);
+    static int Ioctl(int fd,nuint request,ref WindowSize size)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ioctl"); return InteropIoctl(fd, request, ref size); }
 }
 
 public enum ConsoleKeyAction { None,Up,Down,Enter,Back,PageUp,PageDown,One,Two,Three,Four,Five,Six,Seven,Eight,Nine }

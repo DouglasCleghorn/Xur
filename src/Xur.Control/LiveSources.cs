@@ -58,7 +58,7 @@ public static class LiveSources
             await UpdateWindowNotice.Read(device, stop) ?? throw new IOException("Update status unavailable."));
         Agent("updates", 3, "/updates/progress");
         Agent("system", 5, "/system");
-        Agent("gpu-sample", 10, "/gpu-telemetry/sample");
+        Agent("gpu-sample", 10, "/gpu-telemetry/latest");
         Agent("jobs", 3, "/container-jobs");
         Agent("storage", 5, "/storage-usage");
         Agent("locations", 2, "/storage/locations");

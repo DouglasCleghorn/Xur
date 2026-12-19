@@ -3,4 +3,13 @@
 <PageTitle>Monitoring · Xur</PageTitle>
 <h1>Monitoring</h1>
 @if(Device.Installer) { <p>Monitoring is available after installation.</p> }
-else { <MonitoringLinks /><ResourceSummary /><RuntimeDashboard /> }
+else { <MonitoringLinks /><ResourceSummary Snapshot="snapshot" /><RuntimeDashboard Snapshot="snapshot" /> }
+
+@code {
+    SystemSnapshot? snapshot;
+    protected override async Task OnInitializedAsync()
+    {
+        if(Device.Installer)return;
+        try { snapshot=await Device.Agent.GetFromJsonAsync<SystemSnapshot>("/system"); } catch { }
+    }
+}

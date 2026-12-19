@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Http;
 namespace Xur.Domain;
 public static class StreamProxy
 {
-    static readonly HashSet<string> skip=new(StringComparer.OrdinalIgnoreCase) {"Host","Connection","Keep-Alive","Proxy-Authenticate","Proxy-Authorization","TE","Trailer","Transfer-Encoding","Upgrade","Cookie","Set-Cookie","Authorization"};
+    static readonly HashSet<string> skip=new(StringComparer.OrdinalIgnoreCase) {"Host","Server","Connection","Keep-Alive","Proxy-Authenticate","Proxy-Authorization","TE","Trailer","Transfer-Encoding","Upgrade","Cookie","Set-Cookie","Authorization"};
     public static async Task Forward(HttpContext ctx,HttpClient client,string url)
     {
         using var request=new HttpRequestMessage(new HttpMethod(ctx.Request.Method),url);

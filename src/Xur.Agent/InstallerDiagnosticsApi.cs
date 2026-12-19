@@ -32,6 +32,7 @@ public static class InstallerDiagnosticsApi
         var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions{Args=[]});
         builder.Logging.ClearProviders(); // Never log Authorization headers, requests or input text.
         builder.WebHost.ConfigureKestrel(k=>{
+            k.AddServerHeader = false;
             k.Limits.MaxRequestBodySize=4096;k.Limits.MaxConcurrentConnections=16;k.Limits.RequestHeadersTimeout=TimeSpan.FromSeconds(10);
             if(address==null)k.ListenAnyIP(port,o=>o.UseHttps(certificate));
             else k.Listen(address,port,o=>o.UseHttps(certificate));

@@ -1,5 +1,11 @@
 # Screenshot and artwork register
 
+- 2026-12-19. The control panel regression test on the working tree based on
+  `cd29e54` captured `.build/evidence/gpu-monitoring/{desktop,mobile}.png`.
+  These private images check the home page layout and navigation to Monitoring.
+  The profile names, workload, displays and PCI address are synthetic. Review
+  found no personal data or credentials. Keep the images local.
+
 - 2026-12-18. Private captures in `.build/evidence/storage-dashboard/file-picker-*.png`
   check the Files destination picker and SMB navigation at 320 to 1440 pixels.
   The first captures used `1a19378` as the base. We refreshed them against

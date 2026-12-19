@@ -36,6 +36,7 @@ public interface IWorkloadRuntime
     Task Prepare(Workload[] workloads)=>Task.CompletedTask;
     Task<RuntimeObservation> Observe();
     Task<RuntimeObservation> Observe(CancellationToken stop) => Observe().WaitAsync(stop);
+    Task<RuntimeObservation> ObserveForDisplay(CancellationToken stop) => Observe(stop);
     Task<RuntimeInstance> Start(Workload workload);
     Task Stop(RuntimeStop request);
 }

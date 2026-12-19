@@ -6,7 +6,10 @@ using Xur.Robot.Backups;
 
 var builder=WebApplication.CreateSlimBuilder(args);
 builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("XUR_BACKUP_LISTEN")??"http://0.0.0.0:7081");
-builder.WebHost.ConfigureKestrel(options=>options.Limits.MaxRequestBodySize=BackupProtocol.MaxFileBytes);
+builder.WebHost.ConfigureKestrel(options => {
+    options.AddServerHeader = false;
+    options.Limits.MaxRequestBodySize = BackupProtocol.MaxFileBytes;
+});
 var root=Environment.GetEnvironmentVariable("XUR_BACKUP_STATE")??"/backup";Directory.CreateDirectory(root);
 var secretPath=Environment.GetEnvironmentVariable("XUR_BACKUP_TOKEN_FILE")??"/run/secrets/backup-token";
 var secret=File.ReadAllText(secretPath).Trim();

@@ -27,7 +27,7 @@ else
         }
     </div>
     @if(status.Cards.Length==0 && status.CapturedAt!=null) { <p>No GPUs were detected. <a href="/diagnostics">Open Diagnostics</a></p> }
-    <script src="/gpus.js" defer></script>
+    <script src="/@Assets["gpus.js"]" defer></script>
 }
 @code {
     GpuStatusView? status;

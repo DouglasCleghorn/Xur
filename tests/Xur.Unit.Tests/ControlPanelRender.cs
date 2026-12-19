@@ -19,7 +19,9 @@ static class ControlPanelRender
         await using var agent=builder.Build();
         agent.MapGet("/system",()=>new SystemSnapshot(12,32L<<30,128L<<30,400L<<30,1000L<<30,1234,[]));
         var gpu=new GpuDevice("0000:01:00.0","NVIDIA","NVIDIA GeForce RTX 3090","nvidia","",24576,[],[]);
-        agent.MapGet("/gpu-telemetry",()=>new GpuTelemetrySnapshot(DateTimeOffset.UtcNow,Enumerable.Range(1,4).Select(n=>new GpuTelemetry(gpu with{Pci=$"0000:0{n}:00.0"},"test",new(DateTimeOffset.UtcNow,MemoryUsedMiB:n==4?null:n*4096,MemoryTotalMiB:24576),[],[])).ToArray()));
+        GpuTelemetrySnapshot Gpus()=>new(DateTimeOffset.UtcNow,Enumerable.Range(1,4).Select(n=>new GpuTelemetry(gpu with{Pci=$"0000:0{n}:00.0"},"test",new(DateTimeOffset.UtcNow,MemoryUsedMiB:n==4?null:n*4096,MemoryTotalMiB:24576),[],[])).ToArray());
+        agent.MapGet("/gpu-telemetry",Gpus);
+        agent.MapGet("/gpu-telemetry/latest",Gpus);
         bool storageUnavailable=false,modelsOnShare=false;
         agent.MapGet("/storage-usage",()=>new StorageUsageSnapshot(DateTimeOffset.UtcNow,false,
             [new("/dev/nvme0n1p2","btrfs",["/","/var","/sysroot","/etc/ostree/deploy/default/"+new string('a',64)],500L<<30,(modelsOnShare?400L:476L)<<30,(modelsOnShare?100L:24L)<<30),

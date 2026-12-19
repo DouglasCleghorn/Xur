@@ -109,6 +109,8 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
             " is missing during cleanup (errno "+error+"). "+statOutput+" Device access receipt retained; check Diagnostics and device permissions, then retry stop.");
     }
     [DllImport("libc",EntryPoint="access",SetLastError=true)]
-    static extern int Access(string path,int mode);
+    private static extern int InteropAccess(string path,int mode);
+    static int Access(string path,int mode)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.access"); return InteropAccess(path, mode); }
 
 }

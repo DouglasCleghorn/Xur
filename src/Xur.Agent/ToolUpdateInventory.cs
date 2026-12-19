@@ -6,8 +6,9 @@ public sealed class ToolUpdateInventory
 {
     readonly Func<string,string[],int,Task<ProcessResult>> run;
     readonly string root;
+    readonly bool useNvml;
     public ToolUpdateInventory(string? root=null,Func<string,string[],int,Task<ProcessResult>>? run=null)
-    {this.root=root??AppContext.BaseDirectory;this.run=run??((exe,args,timeout)=>Processes.Run(exe,args,timeout));}
+    {useNvml=run==null;this.root=root??AppContext.BaseDirectory;this.run=run??((exe,args,timeout)=>Processes.Run(exe,args,timeout));}
     async Task<ProcessResult> Probe(string command,string[] args,int seconds)
     {
         try{return await run(command,args,seconds);}
@@ -31,7 +32,9 @@ public sealed class ToolUpdateInventory
             var version=r.ExitCode==0?string.Join(", ",r.Output.Split('\n',StringSplitOptions.RemoveEmptyEntries).Distinct()):r.ExitCode==1?"Not installed":"Unavailable";
             if(id=="kernel")version=(await Probe("uname",["-r"],5)).Output.Trim();
             if(id=="tailscale"){var actual=await Probe("tailscale",["version"],5);if(actual.ExitCode==0)version=actual.Output.Split('\n')[0].Trim();}
-            if(id=="nvidia"){var actual=await Probe("nvidia-smi",["--query-gpu=driver_version","--format=csv,noheader,nounits"],5);if(actual.ExitCode==0)version=string.Join(", ",actual.Output.Split('\n',StringSplitOptions.RemoveEmptyEntries).Select(v=>v.Trim()).Distinct());}
+            if(id=="nvidia" && useNvml && Directory.Exists("/proc/driver/nvidia") && Nvml.Shared.DriverVersion() is {} driver)
+                version=driver;
+            else if(id=="nvidia" && (!useNvml || Directory.Exists("/proc/driver/nvidia"))){var actual=await Probe("nvidia-smi",["--query-gpu=driver_version","--format=csv,noheader,nounits"],5);if(actual.ExitCode==0)version=string.Join(", ",actual.StandardOutput.Split('\n',StringSplitOptions.RemoveEmptyEntries).Select(v=>v.Trim()).Distinct());}
             result.Add(new(id,name,version,"OS","Updated with the operating system; a reboot activates the staged deployment."));
         }
         return result.ToArray();

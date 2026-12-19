@@ -164,6 +164,33 @@ The initial page render and local console also read the Agent endpoint, so
 the request counts can differ. For full OS update status, compare Control's
 `GET /api/updates` with Agent's `GET /updates`.
 
+## On-demand request traces
+
+The [Diagnostics capture](../usage/diagnostics.md#trace-a-slow-page) attaches
+temporary .NET `ActivityListener` instances to Control, Agent and Gateway.
+Control coordinates the other listeners through the private Agent and Gateway
+admin sockets. Each service has its own timer and bounded in-memory buffer.
+The listeners copy a fixed set of fields from completed ASP.NET Core and
+HttpClient spans, retry delays, profile reads and GPU monitoring.
+W3C parent IDs connect the calls across processes. Capture controls require an
+authenticated administrator in the manager and CSRF validation on mutations.
+API keys cannot start or retrieve captures.
+
+`Xur.IO.Commands` times direct process launches, including shell invocations
+and streaming commands. Processes started inside an external script share the
+outer command's elapsed time. `Xur.IO.Native` times explicit P/Invokes, including
+NVML, SQLite and libc. These sources also record background calls without an
+HTTP parent. Standalone utilities and robot containers can have their own
+listeners and are outside the manager's three-service capture. Use fixed
+operation names and keep command lines, paths, SQL, parameters and return data
+out of activities. Native wrappers preserve the caller's saved error code.
+
+Control assembles one [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/)
+`ExportTraceServiceRequest` for download or explicit export. Each resource
+identifies its service as `xur-control`, `xur-agent` or `xur-gateway`.
+The diagnostic window is ephemeral. Numeric HTTP history continues to use
+the VictoriaMetrics histograms above.
+
 ## Migration and recovery
 
 The agent imports `gpu-history.json` once, verifies every retained GPU reading,

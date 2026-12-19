@@ -8,7 +8,9 @@ public static class GpuInventory
     static string Read(string p)=>File.Exists(p) ? File.ReadAllText(p).Trim() : "";
     public static async Task<GpuDevice[]> Observe(string sysRoot="/sys",string devRoot="/dev",bool probeRuntime=true)
     {
+        using var span = RequestTrace.Source.StartActivity("Read GPU inventory");
         var output=new List<GpuDevice>();
+        Task<ProcessResult>? cdiList = null;
         foreach(var dir in Directories(sysRoot+"/bus/pci/devices").Order(StringComparer.Ordinal))
         {
             if(!Read(dir+"/class").StartsWith("0x03"))continue;
@@ -22,12 +24,18 @@ public static class GpuInventory
             {
                 if(probeRuntime)try
                 {
-                    var r=await Processes.Run("nvidia-smi",["--id="+pci,"--query-gpu=uuid,name,memory.total","--format=csv,noheader,nounits"],10);
-                    var columns=r.Output.Trim().Split(',',StringSplitOptions.TrimEntries);
-                    if(r.ExitCode!=0 || columns.Length!=3 || !columns[0].StartsWith("GPU-"))throw new IOException();
-                    id=columns[0];name=columns[1];memory=long.Parse(columns[2],CultureInfo.InvariantCulture);
-                    var cdi=await Processes.Run("nvidia-ctk",["cdi","list"],10);
-                    if(cdi.ExitCode!=0 || !cdi.Output.Split('\n').Any(l=>l.Trim()=="nvidia.com/gpu="+id))problems.Add("NVIDIA CDI device is missing");
+                    if (Nvml.Shared.Identify(pci) is { } identity)
+                        (id,name,memory) = identity;
+                    else
+                    {
+                        var r=await Processes.Run("nvidia-smi",["--id="+pci,"--query-gpu=uuid,name,memory.total","--format=csv,noheader,nounits"],10);
+                        var columns=r.StandardOutput.Trim().Split(',',StringSplitOptions.TrimEntries);
+                        if(r.ExitCode!=0 || columns.Length!=3 || !columns[0].StartsWith("GPU-"))throw new IOException();
+                        id=columns[0];name=columns[1];memory=long.Parse(columns[2],CultureInfo.InvariantCulture);
+                    }
+                    cdiList ??= Processes.Run("nvidia-ctk",["cdi","list"],10);
+                    var cdi=await cdiList;
+                    if(cdi.ExitCode!=0 || !cdi.StandardOutput.Split('\n').Any(l=>l.Trim()=="nvidia.com/gpu="+id))problems.Add("NVIDIA CDI device is missing");
                 }catch {problems.Add("NVIDIA driver/runtime is unavailable");}
                 if(driver!="nvidia")problems.Add("NVIDIA driver is not bound");
             }

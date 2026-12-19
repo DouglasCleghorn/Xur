@@ -85,7 +85,7 @@ public sealed class T3Setup(WorkloadRuntime workloads):IDisposable
                 var command=T3CodeRuntime.Exec(container,["python3","-u","-c",script],interactive:true);
                 var info=new ProcessStartInfo(command[0]){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
                 foreach(var arg in command.Skip(1))info.ArgumentList.Add(arg);
-                var process=Process.Start(info)??throw new InvalidOperationException("Could not start T3 setup.");
+                var process=Xur.IO.PlatformTrace.Start(info);
                 var flow=new Flow(Guid.NewGuid().ToString("N"),request.Provider,request.Action,container,process);
                 flows.Add(flow.Id,flow);
                 _=Read(flow);

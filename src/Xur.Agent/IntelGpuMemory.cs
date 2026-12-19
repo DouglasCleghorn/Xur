@@ -60,5 +60,7 @@ public static class IntelGpuMemory
         return (long)total;
     }
     [DllImport("libc",EntryPoint="ioctl",SetLastError=true)]
-    static extern int Ioctl(int fd,nuint request,[In,Out] byte[] query);
+    private static extern int InteropIoctl(int fd,nuint request,[In,Out] byte[] query);
+    static int Ioctl(int fd,nuint request,byte[] query)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ioctl"); return InteropIoctl(fd, request, query); }
 }

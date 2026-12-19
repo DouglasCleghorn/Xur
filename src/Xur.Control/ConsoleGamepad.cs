@@ -271,8 +271,20 @@ internal sealed class ConsoleGamepadDevice:IConsoleGamepadDevice
     public void Dispose()=>handle.Dispose();
     [StructLayout(LayoutKind.Sequential)] struct InputEvent {public nint Seconds,Microseconds;public ushort Type,Code;public int Value;}
     [StructLayout(LayoutKind.Sequential)] struct Axis {public int Value,Minimum,Maximum,Fuzz,Flat,Resolution;}
-    [DllImport("libc",EntryPoint="open",SetLastError=true)] static extern int Open(string path,int flags);
-    [DllImport("libc",EntryPoint="read",SetLastError=true)] static extern nint NativeRead(int fd,out InputEvent value,nuint count);
-    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)] static extern int IoctlBytes(int fd,nuint request,byte[] value);
-    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)] static extern int IoctlAxis(int fd,nuint request,out Axis value);
+    [DllImport("libc",EntryPoint="open",SetLastError=true)]
+    private static extern int InteropOpen(string path,int flags);
+    static int Open(string path,int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags); }
+    [DllImport("libc",EntryPoint="read",SetLastError=true)]
+    private static extern nint InteropNativeRead(int fd,out InputEvent value,nuint count);
+    static nint NativeRead(int fd,out InputEvent value,nuint count)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.read"); return InteropNativeRead(fd, out value, count); }
+    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)]
+    private static extern int InteropIoctlBytes(int fd,nuint request,byte[] value);
+    static int IoctlBytes(int fd,nuint request,byte[] value)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ioctl"); return InteropIoctlBytes(fd, request, value); }
+    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)]
+    private static extern int InteropIoctlAxis(int fd,nuint request,out Axis value);
+    static int IoctlAxis(int fd,nuint request,out Axis value)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ioctl"); return InteropIoctlAxis(fd, request, out value); }
 }

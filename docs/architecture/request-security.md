@@ -7,6 +7,10 @@ host and port. Fetch Metadata rejects cross-origin and sibling-site subrequests;
 opaque (`null`) origins are rejected. The referrer policy is `same-origin` so local
 forms retain their real origin while external sites receive no referrer.
 
+All Xur Kestrel hosts disable the automatic `Server` header at the listener,
+including installer diagnostics and private sockets. The streaming and
+Unsloth proxies also discard any `Server` header supplied by a backend.
+
 Direct manager HTTPS uses HTTP/1.1 and HTTP/2 over TCP 8443 and advertises
 HTTP/3 over UDP 8443 through `Alt-Svc`. All three use the same certificate
 and authentication checks. Some clients require a trusted certificate for QUIC
@@ -80,9 +84,11 @@ temporary file in an owner-only directory during ETag calculation; the spool is 
 token and origin checks restrict access to the compression oracle (BREACH).
 
 Public, immutable-at-publication static assets contain no user data or credentials.
-.NET 11 `MapStaticAssets` serves their publish-time gzip/Brotli variants and
-content-based ETags, including `304` responses. Static endpoints remain inside the
-security middleware; no `ShortCircuit` bypass is used. The network-only service
+.NET 11 `MapStaticAssets` serves publish-time gzip/Brotli variants for manager
+scripts, styles and the local TrueType font. Shared styles and scripts use
+content-fingerprinted URLs with immutable caching. The font has a one-hour
+freshness lifetime. Stable URLs still support content-based ETags and `304`
+responses. Static endpoints remain inside the security middleware. The network-only service
 worker does not retain authenticated pages or API responses.
 
 ## Deliberate exceptions

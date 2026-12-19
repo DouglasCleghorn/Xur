@@ -23,6 +23,7 @@ foreach (var version in new[] { HttpVersion.Version11, HttpVersion.Version20, Ht
     };
     using var response = await client.SendAsync(request);
     response.EnsureSuccessStatusCode();
+    if (response.Headers.Contains("Server")) throw new Exception($"HTTP/{version} disclosed the server");
     if (response.Version != version) throw new Exception($"Expected HTTP/{version}, received {response.Version}");
     if (version.Major < 3 && (!response.Headers.TryGetValues("Alt-Svc", out var values) ||
         !values.Any(value => value.Contains("h3=\":19173\""))))

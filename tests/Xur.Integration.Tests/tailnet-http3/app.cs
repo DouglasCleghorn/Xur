@@ -186,6 +186,7 @@ async Task Test(string root, string scenario)
         async Task Check(string path, int expected, bool post = false)
         {
             using var response = post ? await client.PostAsync(path, null) : await client.GetAsync(path);
+            if (response.Headers.Contains("Server")) throw new Exception($"{mode} {path} disclosed the server");
             if (response.Version.Major != 3 || (int)response.StatusCode != expected)
                 throw new Exception($"{mode} {path} expected HTTP/3 {expected}, got HTTP/{response.Version} {(int)response.StatusCode}");
         }

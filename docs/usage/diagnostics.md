@@ -1,5 +1,52 @@
 # Diagnostics
 
+## Trace a slow page
+
+Open **Diagnostics → OpenTelemetry traces** in the installed manager and choose
+**Start capture**. Visit the slow page, then return to Diagnostics and choose
+**Stop capture**. You can also leave Diagnostics open in a second tab. Recording
+stops automatically after one minute.
+
+The summary lists the eight slowest manager requests, their HTTP status,
+the longest related agent or gateway request and time spent waiting to retry.
+It also counts commands and native calls for each request and shows the slowest
+of each. For example, `nvidia-smi` is a command and `nvmlDeviceGetPowerUsage`
+is a native driver call. The download includes background work during capture.
+Calls can overlap. If the server time is much shorter than the page load,
+check the browser's Network panel for connection setup, transfers and scripts.
+For longer-term trends, use **Monitoring → HTTP performance**.
+
+Choose **Download OTLP JSON** to save the trace locally. Capture is off by
+default. One capture covers all users on the appliance and stays in memory
+until you discard it, restart the manager or reach ten minutes from the start.
+Each service keeps up to 2,048 completed spans, including up to 1,536 native
+calls. Diagnostics flags missing
+services and dropped spans. Review the file before sharing it. It contains
+route templates, timings, trace IDs, response codes, native function names and
+selected command names. It excludes raw URLs, headers, cookies, bodies, call
+arguments and output. Unrecognized commands appear as **Run command**.
+
+### Optional collector
+
+To enable **Send to collector**, use `sudo systemctl edit xur-control.service`
+and configure an OTLP/HTTP JSON receiver. For a collector on the same machine,
+the drop-in can use the following settings.
+
+```ini
+[Service]
+Environment="OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces"
+```
+
+Restart the manager with `sudo systemctl restart xur-control.service` before
+starting a capture. The traces endpoint is the full URL. If you set only
+`OTEL_EXPORTER_OTLP_ENDPOINT`, Xur appends `/v1/traces`. Use HTTPS for remote
+collectors. URLs with credentials, query parameters or fragments are rejected.
+
+Xur sends a completed capture only when you choose **Send to collector**.
+The manager sends the same JSON as the download, without browser credentials,
+redirects or automatic retries. A failed send leaves the capture available
+until it expires. The collector controls retention of its copy.
+
 ## Display report
 
 Open **Diagnostics** in the web manager and choose **Download report** (JSON) or **Copy report**. The report

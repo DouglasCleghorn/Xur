@@ -18,8 +18,21 @@
  });
  window.xurLive?.watch('gpu-sample',sample=>{
   if(!sample){status.textContent='GPU usage unavailable. Last readings shown.';return;}
-  for(const row of document.querySelectorAll('[data-usage]'))if(!['storage','ram'].includes(row.dataset.usage))set(row.dataset.usage,null,null);
-  for(const gpu of sample.gpus){const r=gpu.reading;set(gpu.device.pci,r.memoryUsedMiB==null?null:r.memoryUsedMiB*1048576,r.memoryTotalMiB==null?null:r.memoryTotalMiB*1048576);}
-  status.textContent=sample.error||'Updated '+new Date().toLocaleTimeString();
+  if(!sample.capturedAt){status.textContent=sample.error||'Waiting for GPU readings…';return;}
+  const empty=document.querySelector('#gpu-empty'), template=document.querySelector('#gpu-usage-template');
+  const rows=new Map([...document.querySelectorAll('.control-vram [data-usage]')].map(row=>[row.dataset.usage,row]));
+  for(const {device,reading} of sample.gpus){
+   const row=rows.get(device.pci)||template.content.firstElementChild.cloneNode(true);
+   rows.delete(device.pci);
+   const name=device.displayName+' · '+device.pci,link=row.querySelector('a');
+   row.dataset.usage=device.pci;
+   link.textContent=name;link.href='/gpus#gpu-'+device.pci.replace(/[:.]/g,'-');
+   row.querySelector('meter').setAttribute('aria-label',name);
+   if(!row.isConnected)empty.before(row);
+   set(device.pci,reading.memoryUsedMiB==null?null:reading.memoryUsedMiB*1048576,reading.memoryTotalMiB==null?null:reading.memoryTotalMiB*1048576);
+  }
+  for(const row of rows.values())row.remove();
+  empty.hidden=sample.gpus.length>0;empty.textContent='No GPUs detected';
+  status.textContent=sample.error||'GPU sample at '+new Date(sample.capturedAt).toLocaleTimeString();
  });
 })();

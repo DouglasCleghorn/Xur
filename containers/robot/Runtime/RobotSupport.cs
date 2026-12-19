@@ -76,6 +76,7 @@ public static class Processes
     {
         var info=new ProcessStartInfo(executable){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var value in arguments)info.ArgumentList.Add(value);
+        using var span = Xur.IO.PlatformTrace.Command(info.FileName);
         using var process=Process.Start(info)??throw new IOException("Could not start the local robot tool.");
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation);deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
         var output=process.StandardOutput.ReadToEndAsync(deadline.Token);var error=process.StandardError.ReadToEndAsync(deadline.Token);
