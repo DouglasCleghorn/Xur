@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using System.Runtime.InteropServices;
 using Xur.Domain;
 namespace Xur.Agent;
 public static class GpuOwnership
@@ -44,20 +43,7 @@ public static class GpuOwnership
         var uid=fields.Groups[1].Value;if(uid=="0")return true;
         return uint.TryParse(uid,out var value)&&value<1000&&accountUid("nvidia-persistenced")==value;
     }
-    // Fedora's immutable system accounts can be supplied by NSS altfiles rather
-    // than /etc/passwd. Resolve the vendor account through libc's NSS lookup.
-    static uint? AccountUid(string name)
-    {
-        var buffer=Marshal.AllocHGlobal(65536);
-        try{return GetPassword(name,out var account,buffer,65536,out var found)==0&&found!=IntPtr.Zero?account.Uid:null;}
-        finally{Marshal.FreeHGlobal(buffer);}
-    }
-    [StructLayout(LayoutKind.Sequential)]struct PasswordEntry
-    {public IntPtr Name,Password;public uint Uid,Gid;public IntPtr Gecos,Home,Shell;}
-    [DllImport("libc",EntryPoint="getpwnam_r")]
-    private static extern int InteropGetPassword([MarshalAs(UnmanagedType.LPUTF8Str)]string name,out PasswordEntry account,IntPtr buffer,nuint length,out IntPtr found);
-    static int GetPassword(string name,out PasswordEntry account,IntPtr buffer,nuint length,out IntPtr found)
-    { using var trace = Xur.IO.PlatformTrace.Native("libc.getpwnam_r"); return InteropGetPassword(name, out account, buffer, length, out found); }
+    static uint? AccountUid(string name)=>HostAccount.Find(name)?.Uid;
     public static GpuOwner[] ObserveProcesses(HashSet<string> nodes,HashSet<int>? compute=null,string procRoot="/proc",bool includeIdentity=false,Func<string,uint?>? accountUid=null)
     {
         var owners=new List<GpuOwner>();compute??=[];

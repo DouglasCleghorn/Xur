@@ -49,12 +49,30 @@ public sealed class TimezoneSettings(string directory,Func<string,string[],int,T
         await gate.WaitAsync();try{SaveMode(true);}finally{gate.Release();}
         return await Refresh();
     }
+    const string Bus="org.freedesktop.timedate1",PathOnBus="/org/freedesktop/timedate1";
+    readonly DisplaySnapshot<string[]> inventory=new(TimeSpan.FromMinutes(30));
+    async Task<string[]> Zones()
+    {
+        if(runner==null)
+            try{return await SystemBus.Call(Bus,PathOnBus,Bus,"ListTimezones",static (m,_)=>m.GetBodyReader().ReadArrayOfString());}
+            catch(Exception e) when(SystemBus.Unavailable(e)){ }
+        var result=await run("timedatectl",["list-timezones"],10);
+        if(result.ExitCode!=0)throw new InvalidOperationException("Could not read system timezone settings.");
+        return result.StandardOutput.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+    }
+    async Task<string> Current()
+    {
+        if(runner==null)
+            try{return (await SystemBus.Get(Bus,PathOnBus,Bus,"Timezone")).GetString();}
+            catch(Exception e) when(SystemBus.Unavailable(e)){ }
+        var result=await run("timedatectl",["show","--property=Timezone","--value"],10);
+        if(result.ExitCode!=0)throw new InvalidOperationException("Could not read system timezone settings.");
+        return result.StandardOutput.Trim();
+    }
     public async Task<TimezoneStatus> Read()
     {
-        var zones=await run("timedatectl",["list-timezones"],10);
-        var current=await run("timedatectl",["show","--property=Timezone","--value"],10);
-        if(zones.ExitCode!=0||current.ExitCode!=0)throw new InvalidOperationException("Could not read system timezone settings.");
-        return new(current.Output.Trim(),zones.Output.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Append("UTC").Distinct().Order(StringComparer.Ordinal).ToArray(),Automatic,refreshedAt,error);
+        var zones=await inventory.Read(async ()=>(await Zones()).Append("UTC").Distinct().Order(StringComparer.Ordinal).ToArray());
+        return new(await Current(),zones,Automatic,refreshedAt,error);
     }
     public async Task<TimezoneStatus> Set(string zone)
     {

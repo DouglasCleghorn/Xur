@@ -34,6 +34,9 @@ public sealed partial class NetworkSettings(string directory="/run/xur",Func<str
     }
     public async Task<NetworkDevice[]> Devices()
     {
+        if(runner==null)
+            try{return await WiredDevices();}
+            catch(Exception e) when(SystemBus.Unavailable(e)){ }
         var devices=new List<NetworkDevice>();
         foreach(var line in Lines(await Nm("-t","-f","DEVICE,TYPE","device","status")))
         {
@@ -47,6 +50,10 @@ public sealed partial class NetworkSettings(string directory="/run/xur",Func<str
             var controller=uuid==null?"":await Nm("-g","connection.controller","connection","show","uuid",uuid);
             devices.Add(new(name,mac,values[1],addresses,uuid,v4,v6,controller is "" or "--"));
         }
+        return CheckDuplicates(devices);
+    }
+    static NetworkDevice[] CheckDuplicates(List<NetworkDevice> devices)
+    {
         var duplicate=devices.GroupBy(d=>d.MacAddress).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
         return devices.Select(d=>d with {Editable=d.Editable && !duplicate.Contains(d.MacAddress)}).ToArray();
     }

@@ -13,7 +13,7 @@ public sealed class StorageTrim(string directory,Func<string,string[],int,Task<P
     void Save(){Directory.CreateDirectory(directory);var path=Path.Combine(directory,"trim-history.json");File.WriteAllText(path+".tmp",JsonSerializer.Serialize(results.Values.OrderByDescending(r=>r.StartedAt).Take(100)));File.Move(path+".tmp",path,true);}
     public async Task<TrimStatus> Read(CancellationToken cancellation=default)
     {
-        var mounts=await StorageMounts.Read(runner,cancellation);
+        var mounts=await StorageMounts.ForDisplay(runner,cancellation);
         var timer=await run("systemctl",["show","fstrim.timer","--property=ActiveState,NextElapseUSecRealtime","--no-pager"],10);
         var last=await run("systemctl",["show","fstrim.service","--property=ExecMainExitTimestamp,Result","--no-pager"],10);
         lock(gate)return new(worker is {IsCompleted:false},timer.ExitCode==0?timer.Output.Trim():"Unavailable",last.ExitCode==0?last.Output.Trim():"No scheduled run reported",mounts,results.Values.OrderByDescending(r=>r.StartedAt).ToArray());

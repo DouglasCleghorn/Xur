@@ -7,7 +7,7 @@ namespace Xur.Agent;
 
 // Only fixed setup commands run, as the container's unprivileged user. Login
 // processes and one-time codes are memory-only and bound to an immutable container.
-public sealed class T3Setup(WorkloadRuntime workloads):IDisposable
+public sealed partial class T3Setup(WorkloadRuntime workloads):IDisposable
 {
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     static readonly string script=ReadScript();
@@ -40,6 +40,7 @@ public sealed class T3Setup(WorkloadRuntime workloads):IDisposable
         Flow? started=null;
         try
         {
+            if(request.Action is not ("status" or "connection-status"))accounts.Invalidate();
             if(request.FlowId!=null)
             {
                 if(!flows.TryGetValue(request.FlowId,out var flow)||flow.Provider!=request.Provider)throw new InvalidOperationException("This setup session expired. Start again.");

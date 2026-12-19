@@ -26,6 +26,20 @@ route templates, timings, trace IDs, response codes, native function names and
 selected command names. It excludes raw URLs, headers, cookies, bodies, call
 arguments and output. Unrecognized commands appear as **Run command**.
 
+In the download, look for **D-Bus** spans for systemd, NetworkManager and
+timezone reads, and **Tailscale LocalAPI status** for the local daemon.
+If the direct read is unavailable, a command such as `systemctl`, `nmcli`
+or `tailscale` can follow it. A command span covers the process and the
+time it spends waiting for children. It does not list the commands a
+provider runs inside its own container.
+
+Repeated page views can share recent results. The workload display keeps
+results for one second, mounted storage for two seconds, and the service
+list for up to three seconds. Systemd changes invalidate that list. Updates
+and local T3 provider status can reuse results for 15 seconds. Use the
+T3 setup refresh button to request a new check. Workload changes, device
+release and storage operations verify current state independently.
+
 ### Optional collector
 
 To enable **Send to collector**, use `sudo systemctl edit xur-control.service`

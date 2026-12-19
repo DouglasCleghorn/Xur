@@ -18,14 +18,13 @@ public sealed class T3NativeRuntime(string directory,T3Storage storage,Func<stri
     public async Task<RuntimeInstance?> Inspect(Workload w)
     {
         if(File.Exists(Marker)&&File.ReadAllText(Marker)!=w.Fingerprint)throw new InvalidOperationException("The native T3 service belongs to another installation.");
-        var result=await run("systemctl",["show",Unit,"--property=LoadState,ActiveState,MainPID,InvocationID,Description"],10);
-        var fields=result.Output.Split('\n').Where(l=>l.Contains('=')).Select(l=>l.Split('=',2)).ToDictionary(p=>p[0],p=>p[1]);
-        if(fields.GetValueOrDefault("LoadState")=="not-found")return null;
-        if(result.ExitCode!=0)
+        var fields=await SystemServices.Inspect(Unit,true,execute);
+        if(fields==null)
         {
             if(mode()=="Container"&&!File.Exists(Marker))return null;
             throw new IOException("Could not inspect the native T3 service.");
         }
+        if(fields.GetValueOrDefault("LoadState")=="not-found")return null;
         int.TryParse(fields.GetValueOrDefault("MainPID"),out var pid);
         var state=fields.GetValueOrDefault("ActiveState","");
         if(pid<=0&&state is not ("active" or "activating" or "deactivating"))return null;

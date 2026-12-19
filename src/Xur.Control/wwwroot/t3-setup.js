@@ -102,14 +102,28 @@
    actionError.textContent=e.message;actionError.hidden=false;card.querySelectorAll('button').forEach(b=>b.disabled=!running);}
  }
  cards.forEach(card=>card.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>action(card,b.dataset.action)));
- async function refresh(snapshot){
+ async function localStatuses(group,force){
+  if(!group.length)return;
+  const providers=group.map(c=>c.dataset.provider);
+  providers.forEach(p=>busy.add(p));
+  try{
+   const results=await api('setup',{action:'statuses',providers,refresh:force});
+   for(const card of group){
+    const name=card.dataset.provider;busy.delete(name);
+    if(running)render(card,results.find(s=>s.provider===name));
+   }
+  }catch(e){fail(e);}
+  finally{providers.forEach(p=>busy.delete(p));}
+ }
+ async function refresh(snapshot,force=false){
   try{
    const status=snapshot===undefined?await api('status'):snapshot;if(!status)throw Error('T3 status unavailable.');running=status.state==='Running';document.getElementById('t3-setup-stopped').hidden=running;
    page.querySelectorAll('.t3-provider-link').forEach(a=>{a.setAttribute('aria-disabled',String(!running));a.tabIndex=running?0:-1;if(running)a.href=providerUrl(a.dataset.instance);else a.removeAttribute('href');});
    if(!running){cards.forEach(c=>render(c,{state:'Stopped',message:'Enable T3 Code to continue.'}));return;}
    // gh auth status contacts GitHub. Recheck settled accounts only on request.
    const due=cards.filter(c=>c!==gh||!['Signed out','Signed in','Unverified','Cancelled','Failed'].includes(c.dataset.state));
-   await Promise.all(due.map(c=>action(c,'status',flows.has(c.dataset.provider)?{flowId:flows.get(c.dataset.provider)}:{})));
+   const local=due.filter(c=>c!==gh&&!flows.has(c.dataset.provider)&&!busy.has(c.dataset.provider));
+   await Promise.all([localStatuses(local,force),...due.filter(c=>!local.includes(c)).map(c=>action(c,'status',flows.has(c.dataset.provider)?{flowId:flows.get(c.dataset.provider)}:{}))]);
   }catch(e){running=false;cards.forEach(c=>render(c,{state:'Unavailable',message:'Check the T3 workload and retry.'}));fail(e);}
  }
  let pendingModels;
@@ -157,7 +171,7 @@
    const focus=new URL(location.href).searchParams.get('workload');if(focus){const index=data.models.findIndex(m=>m.workloadId===focus);if(index>=0)modelList.children[index]?.scrollIntoView({block:'nearest'});}
   }catch(e){previous='';modelList.replaceChildren();modelStatus.textContent=e.message;}finally{modelsBusy=false;flushModels();}
  }
- document.getElementById('t3-setup-refresh').onclick=()=>refresh();document.getElementById('t3-models-refresh').onclick=()=>{previous='';models();};
+ document.getElementById('t3-setup-refresh').onclick=()=>refresh(undefined,true);document.getElementById('t3-models-refresh').onclick=()=>{previous='';models();};
  if(window.xurLive){
   let latest;
   window.xurLive.watch('t3',async status=>{await refresh(status);if(latest)models(latest);});

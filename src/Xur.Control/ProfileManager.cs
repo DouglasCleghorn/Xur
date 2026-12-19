@@ -47,7 +47,8 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     public async Task<ProfileState> State(CancellationToken stop)
     {
         using var span = RequestTrace.Source.StartActivity("Read profile state");
-        await gate.WaitAsync(stop);try { return new(store.List<Profile>("profile").Select(StationNames).ToArray(),store.Get<Profile>("active","current") is {} active?StationNames(active):null,await runtime.ObserveForDisplay(stop),View(store.Get<Journal>("journal","current"))); }
+        var observation=await runtime.ObserveForDisplay(stop);
+        await gate.WaitAsync(stop);try { return new(store.List<Profile>("profile").Select(StationNames).ToArray(),store.Get<Profile>("active","current") is {} active?StationNames(active):null,observation,View(store.Get<Journal>("journal","current"))); }
         finally { gate.Release(); }
     }
     public async Task<Profile> Save(Profile profile)

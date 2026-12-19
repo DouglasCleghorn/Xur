@@ -96,6 +96,7 @@ ApiKeyTests.Run(Check);
 await StationDeviceAccessTests.Run(Check);
 await StationRecoveryTests.Run(Check);
 await EngineStartupTests.Run(Check);
+await HostObservationTests.Run(Check);
 ClientLibraryTests.Run(Check);
 await ModelImageUpdaterTests.Run(Check);
 await CachedEngineImagesTests.Run(Check);

@@ -76,17 +76,56 @@ public sealed class NetworkShares(string stateDirectory,string systemDirectory="
         return doc.RootElement.GetProperty("filesystems").EnumerateArray().Any(f=>f.GetProperty("fstype").GetString()=="cifs" && f.GetProperty("source").GetString()=="//"+connection.Server+"/"+connection.Share
             && (!writable || f.TryGetProperty("options",out var options) && options.GetString()?.Split(',') is {} flags && flags.Contains("rw") && flags.Contains("mfsymlinks")));
     }
+    // A single mount table read also sees connections with unavailable
+    // capacity. Writable and startup checks still examine live mount options.
+    internal static HashSet<(string Path,string Source)> CifsMounts(IEnumerable<string> lines)
+    {
+        var result=new HashSet<(string,string)>();
+        foreach(var line in lines)
+        {
+            var fields=line.Split(' ');
+            var split=Array.IndexOf(fields,"-");
+            if(split<6||fields.Length<split+4)throw new IOException("Invalid mount record.");
+            if(fields[split+1]=="cifs")result.Add((StorageMounts.Unescape(fields[4]),StorageMounts.Unescape(fields[split+2])));
+        }
+        return result;
+    }
+    async Task<SmbConnectionStatus[]> Connections(Configuration config)
+    {
+        if(config.Connections.Length==0)return [];
+        HashSet<(string Path,string Source)>? mounts=null;
+        if(runner==null)
+            try{mounts=CifsMounts(File.ReadLines("/proc/self/mountinfo"));}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){ }
+        var connections=new List<SmbConnectionStatus>();
+        foreach(var connection in config.Connections)
+        {
+            var path=MountPath(connection.Id);
+            try
+            {
+                var mounted=mounts?.Contains((path,"//"+connection.Server+"/"+connection.Share))??await Mounted(connection);
+                connections.Add(new(connection,path,mounted,mounted?null:"Not mounted. Connect or start an assigned workload."));
+            }
+            catch{connections.Add(new(connection,path,false,"Mount status unavailable."));}
+        }
+        return connections.ToArray();
+    }
+    internal async Task<(SmbConnectionStatus[] Connections,SmbHostedShare[] Hosted)> StorageStatus()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            var config=Read();
+            return (await Connections(config),config.Hosted);
+        }
+        finally{gate.Release();}
+    }
     public async Task<NetworkSharesStatus> Status()
     {
         await gate.WaitAsync();try
         {
-            var c=Read();var connections=new List<SmbConnectionStatus>();
-            foreach(var connection in c.Connections)
-            {
-                try{var mounted=await Mounted(connection);connections.Add(new(connection,MountPath(connection.Id),mounted,mounted?null:"Not mounted. Connect or start an assigned workload."));}
-                catch{connections.Add(new(connection,MountPath(connection.Id),false,"Mount status unavailable."));}
-            }
-            return new(c.Server,c.Hosted,connections.ToArray(),(await run("systemctl",["is-active",Service],5)).ExitCode==0,
+            var c=Read();
+            return new(c.Server,c.Hosted,await Connections(c),await SystemServices.Active(Service,runner),
                 (await run("podman",["image","exists",Image],10)).ExitCode==0,build is {IsCompleted:false},message);
         }finally{gate.Release();}
     }

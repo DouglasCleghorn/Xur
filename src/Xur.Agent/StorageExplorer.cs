@@ -7,7 +7,7 @@ public sealed class StorageExplorer
     {
         app.MapGet("/storage/mounts",async Task<IResult>(CancellationToken cancellation)=>{
             if(installer)return Results.Conflict();
-            try{return Results.Json(await StorageMounts.Read(cancellation:cancellation));}
+            try{return Results.Json(await StorageMounts.ForDisplay(cancellation:cancellation));}
             catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}
         });
         // Compatibility for older clients. Never retain file listings between requests.

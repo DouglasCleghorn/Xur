@@ -138,8 +138,8 @@ public sealed partial class DataStorage(string state,Func<string,string[],int,Ta
     }
     public async Task<DataStorageStatus> Status(CancellationToken cancellation=default)
     {
-        var config=Config();var mounts=await StorageMounts.Read(execute,cancellation);var network=await NetworkShares.Status();var rows=new List<DataStorageGroup>();
-        var shares=StorageShare.Build(network,mounts);
+        var config=Config();var mounts=await StorageMounts.ForDisplay(execute,cancellation);var network=await NetworkShares.StorageStatus();var rows=new List<DataStorageGroup>();
+        var shares=StorageShare.Build(network.Connections,network.Hosted,mounts);
         var containers=ContainerStatus(config,mounts);
         foreach(var group in groups)
         {

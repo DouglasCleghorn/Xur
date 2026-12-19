@@ -6,12 +6,18 @@ const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=re
  const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage();let instance='codex',multiple=false,limit=32768;const connections=[],errors=[];
+  const batches=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('http://t3-setup.test/**',route=>{
    const request=route.request(),url=new URL(request.url());
    if(url.pathname==='/api/t3-code/status')return route.fulfill({json:{state:'Running',installed:true,enabled:true}});
    if(url.pathname==='/api/t3-code/setup'){
-    const body=request.postDataJSON();return route.fulfill({json:{state:body.action==='status'?'Signed in':'Succeeded',message:'Fixture account',providerInstanceId:body.provider==='codex'?instance:null}});
+    const body=request.postDataJSON();
+    if(body.action==='statuses'){
+     batches.push(body.providers);
+     return route.fulfill({json:body.providers.map(provider=>({provider,state:'Signed in',message:'Fixture account',providerInstanceId:provider==='codex'?instance:null}))});
+    }
+    return route.fulfill({json:{state:body.action==='status'?'Signed in':'Succeeded',message:'Fixture account',providerInstanceId:body.provider==='codex'?instance:null}});
    }
    if(url.pathname==='/api/t3-code/models')return route.fulfill({json:{models:[{workloadId:'12',name:'Local model',engine:'llama.cpp',state:'Ready',profiles:['Coding'],modelIds:multiple?['model','second/model']:['model'],contextLimits:{model:limit,'second/model':16384}}],connections:[]}});
    if(url.pathname==='/api/t3-code/connect'){connections.push(request.postDataJSON());return route.fulfill({json:{id:'xur_fixture'}});}
@@ -23,6 +29,8 @@ const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=re
   await page.goto('http://t3-setup.test/');
   const card=page.locator('[data-provider="codex"]');
   await card.getByRole('button',{name:'Sign in again',exact:true}).waitFor();
+  assert.equal(batches.length,1);
+  assert.deepEqual(batches[0].sort(),['claude','codex','opencode']);
   assert.equal(new URL(await card.getByRole('link',{name:'Open Codex in T3'}).getAttribute('href')).searchParams.get('instanceId'),'codex');
   instance='personal_codex';
   await card.getByRole('button',{name:'Sign in again',exact:true}).click();

@@ -86,8 +86,10 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     async Task<RuntimeObservation> ObserveUnlocked(bool profilesOnly=false, GpuDevice[]? displayInventory=null)
     {
         var gpus=displayInventory??await GpuInventory.Observe();var instances=new List<RuntimeInstance>();
-        foreach(var w in Definitions().Where(w=>!profilesOnly||!Persisted(w)).OrderBy(w=>w.Id,StringComparer.Ordinal))
-            instances.Add(await Inspect(w) ?? new(w.Id,w.Fingerprint,"pending:"+w.Fingerprint,0,File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim(),"","pending",w.Gpus));
+        var workloads=Definitions().Where(w=>!profilesOnly||!Persisted(w)).OrderBy(w=>w.Id,StringComparer.Ordinal).ToArray();
+        var batch=displayInventory==null?null:await InspectContainers(workloads);
+        foreach(var w in workloads)
+            instances.Add(batch?.GetValueOrDefault(w.Id) ?? await Inspect(w) ?? Pending(w));
         var all=instances.ToArray();return new(Canonical.Hash(new {gpus,instances=all}),gpus,all);
     }
     public async Task<object> Graphics(string id)
@@ -105,7 +107,6 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         await StationSeats.SetIntent(workloads.Where(w=>w.Recipe.Kind=="Workstation").ToArray());
     }
     public Task<RuntimeObservation> Observe()=>ObserveUnlocked(profilesOnly:true);
-    public Task<RuntimeObservation> ObserveForDisplay(GpuDevice[] devices)=>ObserveUnlocked(profilesOnly:true,displayInventory:devices);
     public Task<RuntimeObservation> ObserveAll()=>ObserveUnlocked();
     public async Task<UnslothStatus> UnslothStatus()
     {
@@ -201,7 +202,12 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             await Task.Delay(25);
         }
         if(r.ExitCode!=0)throw new IOException("Container observation did not stabilize");
-        using var doc=JsonDocument.Parse(r.Output);var c=doc.RootElement[0];var labels=c.GetProperty("Config").GetProperty("Labels");
+        using var doc=JsonDocument.Parse(r.StandardOutput);
+        return ReadContainer(w,doc.RootElement[0],native);
+    }
+    RuntimeInstance ReadContainer(Workload w,JsonElement c,RuntimeInstance? native)
+    {
+        var labels=c.GetProperty("Config").GetProperty("Labels");
         if(labels.GetProperty("io.xur.fingerprint").GetString()!=w.Fingerprint)throw new InvalidOperationException("Container identity conflicts with its saved definition.");
         var ports=c.TryGetProperty("NetworkSettings",out var network) && network.ValueKind==JsonValueKind.Object && network.TryGetProperty("Ports",out var mappings) ? mappings : default;
         string endpoint="";
@@ -427,6 +433,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             {Directory.CreateDirectory(directory);await File.WriteAllTextAsync(Path.Combine(directory,w.Id+".error.log"),Redaction.Logs(error.Message));}
             throw;
         }
+        finally{display.Invalidate();}
     }
     static InvalidOperationException Failure(string stage,ProcessResult result)=>new(stage+": "+Redaction.Logs(result.Output.Length>8192 ? result.Output[^8192..] : result.Output).Trim());
     public Task Stop(RuntimeStop request)=>Stop(request,false);
@@ -436,6 +443,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         if(!ProfilePolicy.EntityIdentifier(request.Id))throw new InvalidOperationException("Invalid workload ID");
         await using var operation=await Stops.Enter();
 
+        try
         {
             var saved=Definitions().SingleOrDefault(w=>w.Id==request.Id);if(saved==null)return;
             // Old profile journals must never override a migrated service's intent.
@@ -475,6 +483,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             await Processes.Run("systemctl",["stop","xur-container-"+request.Id+".service"],20);
             File.Delete(ReceiptPath(request.Id));
         }
+        finally{display.Invalidate();}
     }
     async Task<string?> DownloadModel(ModelAsset? model)
     {

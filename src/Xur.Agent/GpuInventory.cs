@@ -79,7 +79,7 @@ public static class GpuInventory
             output.Add(new(id,driver=="hyperv_drm"?"Microsoft":"Display",name,driver,"",0,nodes,["Display adapter; no compute runtime"],cards,displays));
         }
         var devices=output.OrderBy(g=>g.Pci,StringComparer.Ordinal).ToArray();
-        return sysRoot=="/sys"&&devRoot=="/dev"?new GpuLabels().Assign(devices):devices;
+        return probeRuntime&&sysRoot=="/sys"&&devRoot=="/dev"?new GpuLabels().Assign(devices):devices;
     }
     public static async Task VerifyReleased(GpuDevice[] gpus)
     {

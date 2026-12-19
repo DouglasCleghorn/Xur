@@ -4,6 +4,8 @@
   <ItemGroup><ProjectReference Include="../Xur.Util.Core/Xur.Util.Core.csproj" /></ItemGroup>
   <ItemGroup>
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="*" />
+    <None Update="licenses/Tmds.DBus-COPYING" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../tools/Xur.Streaming/upstream-lock.json" Link="streaming-lock.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup><EmbeddedResource Include="../../os/containers/99-xur-docker-hub.conf" LogicalName="Xur.RegistryMirror" /></ItemGroup>

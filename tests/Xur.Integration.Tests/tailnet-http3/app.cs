@@ -41,7 +41,7 @@ async Task Test(string root, string scenario)
     File.WriteAllText(cli, """
         #!/bin/sh
         case "$*" in
-          'status --json') cat "$XUR_STATE/status" ;;
+          'status --json') exit 1 ;;
           'serve status --json') echo '{"TCP":{"443":{"HTTPS":true}},"Web":{"localhost:443":{"Handlers":{"/":{"Proxy":"unix:'"$XUR_RUN"'/serve.sock"}}}}}' ;;
           *) exit 1 ;;
         esac
@@ -68,6 +68,9 @@ async Task Test(string root, string scenario)
     var mode = "admin";
     int lookups = 0;
     var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    api.MapGet("/localapi/v0/status", (HttpRequest r) =>
+        r.Host.Host == "local-tailscaled.sock" && r.Query["peers"] == "false"
+            ? Results.Text(File.ReadAllText(status), "application/json") : Results.BadRequest());
     api.MapGet("/localapi/v0/cert/localhost", (HttpRequest r) =>
     {
         if (r.Host.Host != "local-tailscaled.sock" || r.Query["type"] != "pair") return Results.BadRequest();

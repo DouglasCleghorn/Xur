@@ -434,7 +434,7 @@ app.MapPost("/t3-code/enabled",(T3CodeEnabled request)=>{
 using var t3Setup=new T3Setup(workloads);
 app.MapPost("/t3-code/setup",async Task<IResult>(T3SetupRequest request)=>{
     if(installer)return Results.Conflict();
-    try{return Results.Json(await t3Setup.Execute(request));}
+    try{return request.Action=="statuses"?Results.Json(await t3Setup.Statuses(request)):Results.Json(await t3Setup.Execute(request));}
     catch(Exception e)when(e is InvalidOperationException or IOException or TimeoutException){return Results.Conflict(new{error=e is InvalidOperationException?e.Message:"T3 setup is unavailable. Check the workload and retry."});}
 });
 app.MapGet("/t3-code/status",async()=>installer?Results.Conflict():Results.Json(await t3Service.Status()));
