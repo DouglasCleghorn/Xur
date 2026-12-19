@@ -22,6 +22,13 @@ const assert=require('assert/strict');
   const logBody='Synthetic workload log line without credentials.\n'.repeat(6000);
   const wifiRequests=[];
   let windowNotice=null,noticeReads=0,networkRead=0,networkOutage=true;
+  let fileMove=null,fileReads=0,fileStarts=0;
+  const scanId='a'.repeat(32),sizeReads=[],sizeWaits=[];
+  let firstWait;
+  const watchingSize=new Promise(resolve=>firstWait=resolve);
+  let jobReads=0,prepares=0;
+  const containerJobs=[{kind:'container-prepare',id:'old',stage:'Ready',busy:false,updated:'2026-10-01T00:00:00Z'}];
+  const logReads=[];
   const setupReads=[];
   const library={capturedAt:null,scanning:true,avatarsPending:true,searched:[],warnings:[],
    models:[{name:'Fixture',path:'/models/fixture.gguf',format:'GGUF',files:1,bytes:42,source:'Test'}]};
@@ -35,6 +42,44 @@ const assert=require('assert/strict');
   agent=http.createServer(async(req,res)=>{
    if(settingsProbe)await settingsProbe(req.url);
    if(req.url==='/workloads'&&failWorkloads){res.statusCode=503;return res.end('{}');}
+   if(req.url==='/jobs?kind=container-prepare'){
+    jobReads++;res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify(containerJobs));
+   }
+   if(req.method==='POST'&&['/container-jobs','/t3-code/prepare'].includes(req.url)){
+    const job={kind:'container-prepare',id:'new'+(++prepares),stage:'Building',busy:true,updated:new Date().toISOString()};
+    containerJobs.unshift(job);res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify(job));
+   }
+   if(req.url.startsWith('/container-jobs')){
+    logReads.push(req.url);res.setHeader('Content-Type','application/json');
+    const id=new URL(req.url,'http://fixture').searchParams.get('id');
+    return res.end(JSON.stringify(containerJobs.filter(job=>job.id===id).map(job=>({...job,log:'Build output '+id}))));
+   }
+   if(req.url==='/container-volumes'){res.setHeader('Content-Type','application/json');return res.end('[]');}
+   if(req.url==='/jobs?kind=file-move'){
+    fileReads++;res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify(fileMove?[fileMove]:[]));
+   }
+   if(req.url.startsWith('/storage/files/move?')&&req.method==='POST'){
+    fileStarts++;
+    fileMove={kind:'file-move',id:'move1',name:'Weights',destination:'/share/Weights',verify:false,busy:true,stage:'Moving',progress:0.25,total:4,completed:1};
+    res.writeHead(202,{'Content-Type':'application/json'});
+    return res.end(JSON.stringify({ok:true,transfer:fileMove}));
+   }
+   if(req.url==='/storage/mounts'||req.url==='/files/roots'){
+    res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify(req.url==='/storage/mounts'&&!fileStarts?[{id:'a',path:'/data',source:'/dev/a',bytes:2**30,available:2**28,type:'ext4'}]:[]));
+   }
+   if(req.url.startsWith('/storage/files/size?')){
+    sizeReads.push(req.url);res.setHeader('Content-Type','application/json');
+    return res.end(JSON.stringify({scanning:true,scanId,bytes:null}));
+   }
+   if(req.url.startsWith('/files/size-')){
+    sizeWaits.push(req.url);res.setHeader('Content-Type','application/json');
+    if(sizeWaits.length===1){firstWait();return;} // Held until the first circuit drops.
+    return res.end(JSON.stringify({scanning:false,bytes:17*2**20}));
+   }
    if(req.url==='/models'){
     res.setHeader('Content-Type','application/json');
     return res.end(JSON.stringify(library));
@@ -140,11 +185,12 @@ const assert=require('assert/strict');
   assert.equal((await request.post(disconnect,{form:{circuitId:'invalid'}})).status(),400);
   assert.equal((await request.post(disconnect,{headers:{Origin:'https://evil.example'},form:{circuitId:'invalid'}})).status(),403);
   const tabs=[signup,await context.newPage()],reads=[],sockets=[];
-  await signup.addInitScript(()=>{
+  function trackManagerSocket(){
    window.WebSocket=class extends WebSocket {
     constructor(...args){super(...args);window.managerSocket=this;}
    };
-  });
+  }
+  await signup.addInitScript(trackManagerSocket);
   for(const tab of tabs){
    tab.on('request',req=>{if(/\/(updates\/notice|api\/monitoring\/http|api\/page-state)/.test(req.url()))reads.push(req.url());});
    tab.on('websocket',ws=>sockets.push(new URL(ws.url()).pathname));
@@ -174,6 +220,62 @@ const assert=require('assert/strict');
   await leaving.evaluate(()=>Blazor.disconnect());
   assert((await receipt).ok(),'The framework must be able to dispose a circuit on navigation');
   await leaving.close();
+  // Files wakes a shared idle feed on acceptance, including tabs that did not start the move.
+  const files=await context.newPage(),fileFetches=[];
+  await files.addInitScript(trackManagerSocket);
+  files.on('request',req=>{if(/\/api\/(jobs|storage\/files\/transfer)/.test(req.url()))fileFetches.push(req.url());});
+  await files.goto(tls+'/files');
+  await files.evaluate(()=>{window.stopFileWatch=xurLive.watch('file-moves',()=>window.fileSnapshot=true);});
+  await files.waitForFunction(()=>window.fileSnapshot);
+  await files.evaluate(()=>window.stopFileWatch());
+  await files.evaluate(()=>{xurLive.watch('size:../invalid',()=>window.badScan=true);});
+  await Promise.race([watchingSize,files.waitForTimeout(5000).then(()=>{throw Error('No live size subscription');})]);
+  assert.deepEqual(sizeWaits,['/files/size-results/'+scanId]);
+  assert.equal(fileReads,1);
+  assert.equal(await files.evaluate(async()=> (await xurFetch('/api/storage/files/move?id=a&path=Weights',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({destinationId:'b',destination:'/share/Weights',verify:false})
+  })).status),202);
+  const progress=files.locator('#file-move-progress');
+  await progress.getByText('25% · 1 of 4 files copied').waitFor({timeout:5000});
+  await files.evaluate(()=>window.managerSocket.close(4001,'test move connection loss'));
+  fileMove={...fileMove,progress:0.75,completed:3};
+  await files.waitForFunction(()=>window.managerSocket.readyState===WebSocket.OPEN);
+  await files.locator('#usage-list').getByText('17.0 MiB',{exact:true}).waitFor({timeout:5000});
+  assert.deepEqual(sizeWaits,Array(2).fill('/files/size-results/'+scanId),'Reconnect collects the same pending scan');
+  assert.equal(await files.evaluate(()=>window.badScan),undefined,'Invalid scan topics are ignored');
+  assert.equal(sizeReads.length,1,'The browser only requests the initial measurement');
+  await progress.getByText('75% · 3 of 4 files copied').waitFor({timeout:5000});
+  const readsAfterStart=fileReads;
+  fileMove={...fileMove,stage:'Complete',busy:false,progress:1,completed:4};
+  await progress.getByText('Moved to /share/Weights').waitFor({timeout:5000});
+  assert.equal(fileReads,readsAfterStart+1);
+  assert.deepEqual(fileFetches,[],'Blazor delivers file progress without browser status requests');
+  assert.equal(fileStarts,1);
+  assert.equal((await request.get(tls+'/api/storage/files/transfer')).status(),404);
+  await files.close();
+  // Containers subscribes to lightweight summaries shared by all visible tabs.
+  const containers=await context.newPage(),browserJobs=[];
+  containers.on('request',r=>{if(r.method()==='GET'&&/\/api\/(jobs|container-jobs)/.test(r.url()))browserJobs.push(new URL(r.url()).pathname+new URL(r.url()).search);});
+  await containers.goto(tls+'/containers');
+  await containers.getByText('Preparation history',{exact:true}).click();
+  const jobs=containers.locator('#container-jobs');
+  await jobs.getByText('Ready',{exact:true}).waitFor({timeout:5000});
+  await signup.evaluate(()=>{window.stopJobWatch=xurLive.watch('jobs',jobs=>window.jobSnapshot=jobs);});
+  await signup.waitForFunction(()=>window.jobSnapshot?.length===1);
+  assert.equal(jobReads,1);assert.deepEqual(logReads,[]);
+  await jobs.getByText('Logs',{exact:true}).click();
+  await jobs.getByText('Build output old').waitFor({timeout:5000});
+  assert.deepEqual(logReads,['/container-jobs?id=old']);
+  await containers.locator('#container-form [name=image]').fill('mirror.gcr.io/library/nginx');
+  await containers.getByRole('button',{name:'Prepare container',exact:true}).click();
+  await jobs.getByText('Building',{exact:true}).waitFor({timeout:5000});
+  assert(await containers.locator('#prepare-container').isDisabled());
+  assert.equal(jobReads,2,'Submitting a job wakes the shared reader immediately');
+  Object.assign(containerJobs[0],{stage:'Failed',busy:false});
+  await jobs.getByText('Failed',{exact:true}).waitFor({timeout:6000});
+  assert(await containers.locator('#prepare-container').isEnabled());
+  assert(await jobs.getByText('Build output old').isVisible(),'An unrelated job does not reset an open log');
+  const finishedReads=jobReads;
   // Both consumers share the models feed. Only the scan finishing reloads the page.
   const models=await context.newPage();
   let loads=0;
@@ -191,6 +293,16 @@ const assert=require('assert/strict');
   await models.locator('.model-icon img').waitFor({timeout:8000});
   assert.equal(loads,2,'The completed scan must refresh the model list exactly once');
   await models.close();
+  assert.equal(jobReads,finishedReads,'Completed container preparation stops reading the agent while the page remains open');
+  assert.deepEqual(logReads,['/container-jobs?id=old']);
+  assert.deepEqual(browserJobs,['/api/container-jobs?id=old'],'Only explicitly opened log details use browser GETs');
+  assert.equal(await containers.evaluate(async()=> (await xurFetch('/api/t3-code/prepare',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:'{}'
+  })).status),200);
+  await signup.waitForFunction(()=>window.jobSnapshot[0]?.id==='new2');
+  assert.equal(jobReads,finishedReads+1,'A T3 install also wakes the shared jobs feed');
+  await signup.evaluate(()=>window.stopJobWatch());
+  await containers.close();
   // Live telemetry sends deltas, then resets its cursor after an outage or range change.
   await signup.evaluate(()=>{
    window.historyFrames=[];

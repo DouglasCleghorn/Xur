@@ -68,32 +68,63 @@ public sealed class NetworkShares(string stateDirectory,string systemDirectory="
         if(r.ExitCode!=0 || !Regex.IsMatch(r.Output.Trim(),@"\A[a-zA-Z0-9\\_.-]+\.mount\z"))throw new InvalidOperationException("Could not name the SMB mount unit.");
         return r.Output.Trim();
     }
-    async Task<bool> Mounted(SmbConnection connection,bool writable=false)
+    internal readonly record struct MountState(bool Mounted,bool Writable,bool Links)
+    {
+        public static MountState FromOptions(string? options,bool readOnly=false)
+        {
+            var flags=options?.Split(',')??[];
+            return new(true,!readOnly&&flags.Contains("rw"),flags.Contains("mfsymlinks")||flags.Contains("symlink=mfsymlinks"));
+        }
+    }
+    async Task<MountState> InspectMount(SmbConnection connection)
     {
         var r=await run("findmnt",["--json","--mountpoint",MountPath(connection.Id),"--output","SOURCE,FSTYPE,OPTIONS"],10);
-        if(r.ExitCode!=0)return false;
+        if(r.ExitCode!=0)return default;
         using var doc=JsonDocument.Parse(r.StandardOutput);
-        return doc.RootElement.GetProperty("filesystems").EnumerateArray().Any(f=>f.GetProperty("fstype").GetString()=="cifs" && f.GetProperty("source").GetString()=="//"+connection.Server+"/"+connection.Share
-            && (!writable || f.TryGetProperty("options",out var options) && options.GetString()?.Split(',') is {} flags && flags.Contains("rw") && flags.Contains("mfsymlinks")));
+        foreach(var fs in doc.RootElement.GetProperty("filesystems").EnumerateArray())
+        {
+            if(fs.GetProperty("fstype").GetString()!="cifs"||fs.GetProperty("source").GetString()!="//"+connection.Server+"/"+connection.Share)continue;
+            return MountState.FromOptions(fs.TryGetProperty("options",out var options)?options.GetString():null);
+        }
+        return default;
+    }
+    SmbConnectionStatus ConnectionStatus(SmbConnection c,MountState mount)
+    {
+        return new(c,MountPath(c.Id),mount.Mounted,mount.Mounted?null:"Not mounted. Connect or start an assigned workload.",
+            NeedsReconnect:!c.ReadOnly&&mount.Writable&&!mount.Links);
+    }
+    // Only offer a reconnect for the saved connection that owns the failed
+    // destination. A CIFS mount managed elsewhere may support native links.
+    internal async Task<string?> LinkRecoveryConnection(StorageMount destination)
+    {
+        if(destination.Type!="cifs")return null;
+        await gate.WaitAsync();try
+        {
+            var c=Read().Connections.FirstOrDefault(c=>MountPath(c.Id)==destination.Path&&"//"+c.Server+"/"+c.Share==destination.Source);
+            return c!=null&&ConnectionStatus(c,await InspectMount(c)).NeedsReconnect?c.Id:null;
+        }finally{gate.Release();}
     }
     // A single mount table read also sees connections with unavailable
     // capacity. Writable and startup checks still examine live mount options.
-    internal static HashSet<(string Path,string Source)> CifsMounts(IEnumerable<string> lines)
+    internal static Dictionary<(string Path,string Source),MountState> CifsMounts(IEnumerable<string> lines)
     {
-        var result=new HashSet<(string,string)>();
+        var result=new Dictionary<(string,string),MountState>();
         foreach(var line in lines)
         {
             var fields=line.Split(' ');
             var split=Array.IndexOf(fields,"-");
             if(split<6||fields.Length<split+4)throw new IOException("Invalid mount record.");
-            if(fields[split+1]=="cifs")result.Add((StorageMounts.Unescape(fields[4]),StorageMounts.Unescape(fields[split+2])));
+            if(fields[split+1]!="cifs")continue;
+            var key=(StorageMounts.Unescape(fields[4]),StorageMounts.Unescape(fields[split+2]));
+            // The mount can be read-only even when the SMB superblock is writable.
+            result[key]=MountState.FromOptions(fields[split+3],fields[5].Split(',').Contains("ro"));
         }
         return result;
     }
     async Task<SmbConnectionStatus[]> Connections(Configuration config)
     {
         if(config.Connections.Length==0)return [];
-        HashSet<(string Path,string Source)>? mounts=null;
+        Dictionary<(string Path,string Source),MountState>? mounts=null;
         if(runner==null)
             try{mounts=CifsMounts(File.ReadLines("/proc/self/mountinfo"));}
             catch(Exception e) when(e is IOException or UnauthorizedAccessException){ }
@@ -103,8 +134,8 @@ public sealed class NetworkShares(string stateDirectory,string systemDirectory="
             var path=MountPath(connection.Id);
             try
             {
-                var mounted=mounts?.Contains((path,"//"+connection.Server+"/"+connection.Share))??await Mounted(connection);
-                connections.Add(new(connection,path,mounted,mounted?null:"Not mounted. Connect or start an assigned workload."));
+                var mount=mounts?.GetValueOrDefault((path,"//"+connection.Server+"/"+connection.Share))??await InspectMount(connection);
+                connections.Add(ConnectionStatus(connection,mount));
             }
             catch{connections.Add(new(connection,path,false,"Mount status unavailable."));}
         }
@@ -164,16 +195,39 @@ public sealed class NetworkShares(string stateDirectory,string systemDirectory="
             return connection;
         }finally{gate.Release();}
     }
+    string MountUnit(SmbConnection c,bool links=true)
+    {
+        var options=$"credentials={Credentials(c.Id)},vers=3,uid={c.Uid},gid={c.Gid},forceuid,forcegid,file_mode=0660,dir_mode=0770"
+            +(links?",mfsymlinks":"")+",nosuid,nodev,noexec"+(c.ReadOnly?",ro":",rw")+(c.Encrypt?",seal":"")+",context=system_u:object_r:container_file_t:s0";
+        // systemd values are not shell arguments. Validated remote names and generated paths
+        // cannot introduce new directives; percent specifiers must be escaped.
+        return $"[Unit]\nDescription=Xur SMB connection\nWants=network-online.target\nAfter=network-online.target\n[Mount]\nWhat=//{c.Server}/{c.Share}\nWhere={MountPath(c.Id)}\nType=cifs\nOptions={options}\nTimeoutSec=30\n";
+    }
+    // Upgrade only the previous Xur-generated unit. Leave active mounts,
+    // custom units and the enabled/disabled state of each automount alone.
+    internal async Task UpgradeMountUnits()
+    {
+        var changed=false;
+        try
+        {
+            foreach(var c in Read().Connections)
+            {
+                var path=Path.Combine(systemDirectory,await Unit(c.Id));
+                if(!File.Exists(path)||new FileInfo(path).LinkTarget!=null)continue;
+                if(File.ReadAllText(path)!=MountUnit(c,links:false))continue;
+                Write(path,MountUnit(c));
+                changed=true;
+            }
+        }
+        finally{if(changed)await Require("systemctl",["daemon-reload"]);}
+    }
     async Task ConfigureMount(SmbConnection c)
     {
         Directory.CreateDirectory(mountRoot);
         File.SetUnixFileMode(mountRoot,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute|UnixFileMode.GroupRead|UnixFileMode.GroupExecute|UnixFileMode.OtherRead|UnixFileMode.OtherExecute);
         if(!Directory.Exists(MountPath(c.Id)))Directory.CreateDirectory(MountPath(c.Id),UnixFileMode.None);
         var unit=await Unit(c.Id);
-        var options=$"credentials={Credentials(c.Id)},vers=3,uid={c.Uid},gid={c.Gid},forceuid,forcegid,file_mode=0660,dir_mode=0770,mfsymlinks,nosuid,nodev,noexec"+(c.ReadOnly?",ro":",rw")+(c.Encrypt?",seal":"")+",context=system_u:object_r:container_file_t:s0";
-        // systemd values are not shell arguments. Validated remote names and generated paths
-        // cannot introduce new directives; percent specifiers must be escaped.
-        Write(Path.Combine(systemDirectory,unit),$"[Unit]\nDescription=Xur SMB connection\nWants=network-online.target\nAfter=network-online.target\n[Mount]\nWhat=//{c.Server}/{c.Share}\nWhere={MountPath(c.Id)}\nType=cifs\nOptions={options}\nTimeoutSec=30\n");
+        Write(Path.Combine(systemDirectory,unit),MountUnit(c));
         Write(Path.Combine(systemDirectory,unit.Replace(".mount",".automount")),$"[Unit]\nDescription=Xur SMB on-demand connection\n[Automount]\nWhere={MountPath(c.Id)}\nDirectoryMode=0000\n[Install]\nWantedBy=multi-user.target\n");
         await Require("systemctl",["daemon-reload"]);
         await Require("systemctl",["enable","--now",unit.Replace(".mount",".automount")]);
@@ -211,7 +265,8 @@ public sealed class NetworkShares(string stateDirectory,string systemDirectory="
             "--volume",Credentials(c.Id)+":/run/smb-auth:ro",Image,"smbclient","//"+c.Server+"/"+c.Share,
             "--authentication-file=/run/smb-auth","--option=client min protocol=SMB3_00",
             "--option=client smb encrypt="+(c.Encrypt?"required":"if_required"),"--timeout=8","--command=quit"],20);
-        if(!await Mounted(c,writable))throw new InvalidOperationException(writable?"The model share must be mounted read/write with mfsymlinks from the configured server. Disconnect and reconnect the share before selecting it for model storage.":"The expected SMB filesystem is not mounted. Workload startup is blocked.");
+        var mount=await InspectMount(c);
+        if(!mount.Mounted||writable&&(!mount.Writable||!mount.Links))throw new InvalidOperationException(writable?"The model share must be mounted read/write with mfsymlinks from the configured server. Disconnect and reconnect the share before selecting it for model storage.":"The expected SMB filesystem is not mounted. Workload startup is blocked.");
         await Require("stat",["--file-system","--",MountPath(c.Id)],10);
     }
     public async Task<string> RequireStorage(string id)

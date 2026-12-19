@@ -27,7 +27,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(state)
         if path == "/api/updates":
             return self.send(dict(automatic=False))
-        if path == "/api/container-jobs":
+        if path == "/api/jobs":
             return self.send([dict(id="fixture-install", stage=state["installStage"])] if state["installStage"] else [])
         if path == "/api/t3-code/storage":
             return self.send(state["storage"])

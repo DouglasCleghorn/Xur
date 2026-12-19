@@ -14,8 +14,8 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
     public sealed record Frame(object? Value, bool Failed = false);
     readonly Dictionary<string, Topic> topics = new(StringComparer.Ordinal);
 
-    public void Add(string name, TimeSpan period, Func<CancellationToken, Task<object?>> read) =>
-        topics.Add(name, new Topic(name, period, read, log));
+    public void Add(string name, TimeSpan period, Func<CancellationToken, Task<object?>> read, Func<object?,bool>? idle = null) =>
+        topics.Add(name, new Topic(name, period, read, log, idle));
 
     public bool Contains(string name) => topics.ContainsKey(name);
 
@@ -26,7 +26,7 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
 
     public IAsyncEnumerable<Frame> Watch(string name, CancellationToken stop) => topics[name].Watch(stop);
 
-    sealed class Topic(string name, TimeSpan period, Func<CancellationToken, Task<object?>> read, ILogger log)
+    sealed class Topic(string name, TimeSpan period, Func<CancellationToken, Task<object?>> read, ILogger log, Func<object?,bool>? idle)
     {
         readonly HashSet<ChannelWriter<Frame>> viewers = [];
         CancellationTokenSource? source;
@@ -117,11 +117,15 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
                         signal = refresh = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
                     Frame frame;
+                    var delay = period;
                     byte[]? digest = null;
                     string? failure = null;
                     try
                     {
                         var value = await read(run.Token);
+                        // Some jobs can only start through a manager action. After
+                        // a successful idle snapshot, wait for that action's Refresh.
+                        if (idle?.Invoke(value) == true) delay = Timeout.InfiniteTimeSpan;
                         digest = Digest(value);
                         frame = new(value);
                     }
@@ -145,7 +149,7 @@ public sealed class LiveFeed(ILogger<LiveFeed> log)
                     }
                     if (failure != null) log.LogWarning("Live read failed for {Topic} ({Reason})", name, failure);
                     using var timer = new Timer(static state => ((TaskCompletionSource)state!).TrySetResult(),
-                        signal, period, Timeout.InfiniteTimeSpan);
+                        signal, delay, Timeout.InfiniteTimeSpan);
                     await signal.Task;
                 }
             }

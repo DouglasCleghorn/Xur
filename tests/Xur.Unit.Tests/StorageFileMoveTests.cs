@@ -26,8 +26,9 @@ static class StorageFileMoveTests
         foreach(var path in new[]{home,home+"/",home+"2/file","/escape",home+"/a/../file",home+"//file","/","./file","../other","file\0"})
             check(await Reject(()=>Task.FromResult(StationFiles.MoveDestination(home,path))),"Invalid destination stays outside the file utility");
 
-        Task Move(string path,string target,Action<string>? step=null,Func<string,Task>? flush=null,StorageMount? to=null,CancellationToken token=default)=>
-            StorageFileMove.Run(local,path,to??remote,target,flush??(_=>Task.CompletedTask),(stage,_,_)=>step?.Invoke(stage),token);
+        var progress=new List<StorageFileMove.Progress>();
+        Task Move(string path,string target,Action<string>? step=null,Func<string,Task>? flush=null,StorageMount? to=null,bool verify=true,CancellationToken token=default)=>
+            StorageFileMove.Run(local,path,to??remote,target,flush??(_=>Task.CompletedTask),p=>{progress.Add(p);step?.Invoke(p.Step);},verify,token);
         var folder=Directory.CreateDirectory(home+"/Folder/Space & folders").FullName;
         Directory.CreateDirectory(home+"/Folder/empty");
         Directory.CreateDirectory(share+"/archive");
@@ -45,8 +46,19 @@ static class StorageFileMoveTests
         check(!Directory.Exists(home+"/Folder")&&Directory.Exists(share+"/archive/renamed/empty")&&
             File.ReadAllText(share+"/archive/renamed/.hidden")=="contents"&&
             File.ReadAllBytes(share+"/archive/renamed/Space & folders/测试").SequenceEqual(data),"Moving a folder preserves empty directories, hidden files and all bytes");
-        await StorageFileMove.Run(remote,"archive/renamed",local,"back",_=>Task.CompletedTask,(_,_,_)=>{},default);
-        check(Directory.Exists(home+"/back/empty")&&!Directory.Exists(share+"/archive/renamed"),"An SMB folder can move back to a local drive");
+        check(progress.Select(p=>p.Stage).Distinct().SequenceEqual(["Moving","Finishing"])&&
+            progress.Zip(progress.Skip(1)).All(pair=>pair.First.Fraction<=pair.Second.Fraction)&&
+            progress.Any(p=>p is {Step:"Verifying",Completed:0,Fraction:>0 and <=0.5})&&
+            progress.Last() is {Stage:"Finishing",Completed:2,Total:2,Fraction:1},
+            "Copy and read-back produce one monotonic progress display and only verified files count as completed");
+        progress.Clear();
+        await StorageFileMove.Run(remote,"archive/renamed",local,"back",_=>Task.CompletedTask,progress.Add,verify:false,default);
+        check(Directory.Exists(home+"/back/empty")&&!Directory.Exists(share+"/archive/renamed")&&
+            File.ReadAllBytes(home+"/back/Space & folders/测试").SequenceEqual(data),"An SMB folder can move back to a local drive without checksums");
+        check(progress.Select(p=>p.Step).Distinct().SequenceEqual(["Copying","Finishing"])&&
+            progress.Zip(progress.Skip(1)).All(pair=>pair.First.Fraction<=pair.Second.Fraction)&&
+            progress.Last() is {Stage:"Finishing",Completed:2,Total:2,Fraction:1},
+            "Single-pass progress counts copied files and finishes without a verification step");
 
         File.WriteAllText(home+"/source","original");
         File.WriteAllText(share+"/taken","existing");
@@ -66,12 +78,19 @@ static class StorageFileMoveTests
         check(await Reject(()=>Move("source","target",stage=>{if(stage=="Finishing")File.WriteAllText(share+"/target","race");}))&&
             File.ReadAllText(share+"/target")=="race"&&File.Exists(home+"/source"),"A late destination collision cannot be overwritten");
         check(await Reject(()=>Move("source","corrupt",stage=>{
-            if(stage=="Verifying")File.WriteAllText(Directory.GetDirectories(share,".xur-move-*").Single()+"/data","different bytes!");
-        }))&&!File.Exists(share+"/corrupt")&&File.Exists(home+"/source"),"Verification reads the closed copy again and rejects corrupt data");
+            if(stage=="Verifying")File.WriteAllText(Directory.GetDirectories(share,".xur-move-*").Single()+"/data",new string('!',"original changed".Length));
+        }))&&!File.Exists(share+"/corrupt")&&File.ReadAllText(home+"/source")=="original changed","Verification rejects same-length corruption in the closed copy before removing the source");
         using var stop=new CancellationTokenSource();
         check(await Reject(()=>Move("source","cancelled",stage=>{if(stage=="Verifying")stop.Cancel();},token:stop.Token))&&
             !File.Exists(share+"/cancelled")&&!Directory.EnumerateDirectories(share,".xur-move-*").Any(),"Cancellation leaves the source and clears known staging data");
-        check(await Reject(()=>Move("source","unsynced",flush:_=>throw new IOException("flush failed")))&&
+        using var stopCopy=new CancellationTokenSource();
+        check(await Reject(()=>Move("source","cancelled",stage=>{if(stage=="Copying")stopCopy.Cancel();},verify:false,token:stopCopy.Token))&&
+            !File.Exists(share+"/cancelled")&&!Directory.EnumerateDirectories(share,".xur-move-*").Any(),"Cancellation clears staging data without checksums");
+        check(await Reject(()=>Move("source","truncated",stage=>{
+            if(stage=="Finishing")File.WriteAllText(Directory.GetDirectories(share,".xur-move-*").Single()+"/data","");
+        },verify:false))&&!File.Exists(share+"/truncated")&&File.ReadAllText(home+"/source")=="original changed",
+            "A truncated destination cannot be published even without checksum verification");
+        check(await Reject(()=>Move("source","unsynced",flush:_=>throw new IOException("flush failed"),verify:false))&&
             File.Exists(home+"/source")&&File.Exists(share+"/unsynced"),"A failed flush retains the original and the published copy");
         check(await Reject(()=>Move("source","replaced",flush:_=>{File.AppendAllText(share+"/replaced","!");return Task.CompletedTask;}))&&
             File.Exists(home+"/source"),"A changed destination blocks source removal");
@@ -85,6 +104,16 @@ static class StorageFileMoveTests
             "Rewriting the published file with the same size and restored timestamp keeps the original");
         await Move("source","copied",to:remote with{Type="xfs"});
         check(!File.Exists(home+"/source")&&File.ReadAllText(share+"/copied")=="original changed","Local-to-local moves use verified bytes");
+        var emptyModified=DateTime.UnixEpoch.AddDays(20000);
+        var mode=UnixFileMode.UserRead|UnixFileMode.GroupRead;
+        File.WriteAllBytes(home+"/empty",[]);
+        File.SetUnixFileMode(home+"/empty",mode);
+        File.SetLastWriteTimeUtc(home+"/empty",emptyModified);
+        progress.Clear();
+        await Move("empty","empty",to:remote with{Type="xfs"},verify:false);
+        check(progress.Last() is {Completed:1,Total:1,Fraction:1}&&new FileInfo(share+"/empty").Length==0&&
+            File.GetLastWriteTimeUtc(share+"/empty")==emptyModified&&File.GetUnixFileMode(share+"/empty")==mode,
+            "A single-pass local move preserves permissions and timestamps and counts an empty file");
 
         var reached=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -97,16 +126,16 @@ static class StorageFileMoveTests
         });
         var runtime=new WorkloadRuntime(root+"/runtime",new RecipeCatalog("catalog"),dataStorage:storage);
         File.WriteAllText(home+"/busy","ready");
-        var job=await runtime.MoveFile(local,"busy",remote,"result",timeout.Token);
+        var job=await runtime.MoveFile(local,"busy",remote,"result",verify:false,timeout.Token);
         await reached.Task.WaitAsync(timeout.Token);
         try
         {
-            check(job.Busy&&runtime.StorageMoveBusy&&runtime.FileTransfer?.Id==job.Id&&File.Exists(home+"/busy"),"The transfer stays visible and holds the storage slot until the flush finishes");
-            check(await Reject(()=>runtime.MoveFile(local,"busy",remote,"duplicate",timeout.Token)),"A second move cannot start while the first is still copying");
+            check(job.Busy&&!job.Verify&&runtime.StorageMoveBusy&&runtime.FileTransfer?.Id==job.Id&&File.Exists(home+"/busy"),"The transfer stays visible and holds the storage slot until the flush finishes");
+            check(await Reject(()=>runtime.MoveFile(local,"busy",remote,"duplicate",verify:true,timeout.Token)),"A second move cannot start while the first is still copying");
         }
         finally{finish.TrySetResult();}
         while(runtime.StorageMoveBusy)await Task.Delay(10,timeout.Token);
-        check(runtime.FileTransfer is {Busy:false,Stage:"Complete"}&&!File.Exists(home+"/busy")&&File.ReadAllText(share+"/result")=="ready","The completed background job reports success after cleanup");
+        check(runtime.FileTransfer is {Busy:false,Stage:"Complete",Completed:1,Total:1,Progress:1,Verify:false}&&!File.Exists(home+"/busy")&&File.ReadAllText(share+"/result")=="ready","The completed background job preserves the verification setting and copied file count");
     }
 
     static async Task CheckLinks(string home,string share,StorageMount local,StorageMount remote,Action<bool,string> check)
@@ -133,7 +162,7 @@ static class StorageFileMoveTests
         File.CreateSymbolicLink(runs+"/via-parent","../runs/checkpoint");
         File.CreateSymbolicLink(runs+"/outside-via-link","../alias/../checkpoint");
         var moved=share+"/archive/renamed";
-        await StorageFileMove.Run(local,"runs",remote,"archive/renamed",_=>Task.CompletedTask,(_,_,_)=>{},default);
+        await StorageFileMove.Run(local,"runs",remote,"archive/renamed",_=>Task.CompletedTask,_=>{},verify:false,default);
         var at=moved+"/venv/bin";
         check(!Directory.Exists(runs)&&Link(moved+"/venv/lib64")=="lib"&&Link(at+"/python")=="python3"&&
             Link(at+"/python3")=="/usr/bin/python3"&&Link(at+"/latest")=="../../checkpoint",
@@ -145,11 +174,11 @@ static class StorageFileMoveTests
             "External links keep pointing at the original drive even when the destination has a matching name");
         check(Link(moved+"/missing")=="./unavailable/模型"&&Link(moved+"/loop")=="loop"&&Link(moved+"/via-link")=="venv/lib64/../tool"&&
             Link(moved+"/outside-via-link")==home+"/alias/../checkpoint","Missing, cyclic and chained links are not followed or normalized through another link");
-        await StorageFileMove.Run(remote,"archive/renamed",local,"returned",_=>Task.CompletedTask,(_,_,_)=>{},default);
+        await StorageFileMove.Run(remote,"archive/renamed",local,"returned",_=>Task.CompletedTask,_=>{},verify:true,default);
         check(!Directory.Exists(moved)&&File.ReadAllText(home+"/returned/venv/bin/absolute")=="inside"&&
             Link(home+"/returned/venv/bin/external")==home+"/checkpoint","Links survive a round trip through the share");
         File.CreateSymbolicLink(home+"/just-link","checkpoint");
-        await StorageFileMove.Run(local,"just-link",remote,"just-link",_=>Task.CompletedTask,(_,_,_)=>{},default);
+        await StorageFileMove.Run(local,"just-link",remote,"just-link",_=>Task.CompletedTask,_=>{},verify:true,default);
         check(Link(home+"/just-link")==null&&Link(share+"/just-link")==home+"/checkpoint"&&File.ReadAllText(home+"/checkpoint")=="outside",
             "Moving a standalone link changes only the link");
 
@@ -165,7 +194,7 @@ static class StorageFileMoveTests
                     File.Delete(path);
                     File.CreateSymbolicLink(path,source?"different":"replaced");
                     return Task.CompletedTask;
-                },(_,_,_)=>{},default);
+                },_=>{},verify:false,default);
                 throw new Exception("Unexpected success after changing a symbolic link.");
             }
             catch(IOException){}

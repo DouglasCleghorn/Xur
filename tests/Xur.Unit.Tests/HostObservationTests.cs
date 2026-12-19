@@ -83,7 +83,16 @@ static class HostObservationTests
             "Mount escapes are decoded once and remote storage stays on the timeout-bounded path");
         var smb = NetworkShares.CifsMounts([@"44 1 0:12 / /remote\040folder rw shared:1 - cifs //fixture/shared\040folder rw",
             "45 1 0:13 / /other rw - nfs fixture:/other rw"]);
-        check(smb.SetEquals([("/remote folder", "//fixture/shared folder")]), "SMB display matches decoded sources and mountpoints without probing remote files");
+        check(smb.Count == 1 && smb[("/remote folder", "//fixture/shared folder")] is { Mounted: true, Writable: true, Links: false },
+            "SMB display matches decoded sources and mountpoints without probing remote files");
+        var options = NetworkShares.CifsMounts([
+            "44 1 0:12 / /one rw - cifs //fixture/a rw,vers=3,mfsymlinks",
+            "45 1 0:13 / /two ro,nosuid - cifs //fixture/b rw,symlink=mfsymlinks",
+            "46 1 0:14 / /three rw - cifs //fixture/c ro,username=mfsymlinks"]);
+        check(options[("/one", "//fixture/a")] is { Writable: true, Links: true } &&
+            options[("/two", "//fixture/b")] is { Writable: false, Links: true } &&
+            options[("/three", "//fixture/c")] is { Writable: false, Links: false },
+            "The shared mount table tracks both symlink option formats and read-only mounts or superblocks");
 
         var fields = new Dictionary<string,VariantValue> { ["method"] = VariantValue.String("auto"),
             ["dns"] = VariantValue.Array(new uint[] { BitConverter.ToUInt32(new byte[] { 192,0,2,1 }) }) };

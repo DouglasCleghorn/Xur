@@ -7,7 +7,7 @@ public record SmbHostRequest(string Name,string Path,string Username,string Pass
 public record SmbShareAccess(string Id,string[] AllowedClients);
 public record SmbServerSettings(string Address="",bool Enabled=false);
 public record SmbAction(string Id,string Action);
-public record SmbConnectionStatus(SmbConnection Connection,string Path,bool Mounted,string? Error);
+public record SmbConnectionStatus(SmbConnection Connection,string Path,bool Mounted,string? Error,bool NeedsReconnect=false);
 public record NetworkSharesStatus(SmbServerSettings Server,SmbHostedShare[] Hosted,SmbConnectionStatus[] Connections,bool ServerRunning,bool RuntimeReady,bool Busy,string? Message);
 public record NetworkShareMount(string ConnectionId,bool ReadOnly=true)
 {

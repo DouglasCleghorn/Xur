@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using TeeForge.Broadcasting;
 using TeeForge.Hashing;
 
@@ -7,14 +8,25 @@ public sealed class SourceReadException(string message, Exception inner) : IOExc
 
 public sealed record TransferReceipt(long Bytes, string Sha256);
 
-/// <summary>Copy and hash the same bytes in one pass, without taking ownership of caller streams.</summary>
+/// <summary>Bounded transfers that leave caller streams open.</summary>
 public static class StreamTransfer
 {
+    /// <summary>Copy exactly the expected byte count without computing a digest.</summary>
+    public static async Task CopyExactly(Stream source, Stream destination, long length, CancellationToken cancellationToken,
+        Action<long>? progress = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        using var bounded = new BoundedReadStream(source, length, null, progress);
+        await bounded.CopyToAsync(destination, cancellationToken);
+        if (bounded.BytesRead != length) throw new EndOfStreamException("The source ended before the expected length.");
+    }
+
     public static async Task<TransferReceipt> Copy(Stream source, Stream destination, long limit,
-        TimeSpan? idleTimeout = null, CancellationToken cancellationToken = default, uint? expectedCrc32 = null)
+        TimeSpan? idleTimeout = null, CancellationToken cancellationToken = default, uint? expectedCrc32 = null,
+        Action<long>? progress = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(limit);
-        using var bounded = new BoundedReadStream(source, limit, idleTimeout);
+        using var bounded = new BoundedReadStream(source, limit, idleTimeout, progress);
         TeeHashResults hashes;
         try
         {
@@ -38,7 +50,15 @@ public static class StreamTransfer
         return new(bounded.BytesRead, hashes[TeeHashAlgorithm.SHA256].Hex.ToLowerInvariant());
     }
 
-    sealed class BoundedReadStream(Stream inner, long limit, TimeSpan? idleTimeout) : Stream
+    public static async Task<bool> Verify(Stream copy, TransferReceipt expected, CancellationToken cancellationToken,
+        Action<long>? progress = null)
+    {
+        using var input = new BoundedReadStream(copy, expected.Bytes, null, progress);
+        var hash = await SHA256.HashDataAsync(input, cancellationToken);
+        return input.BytesRead == expected.Bytes && Convert.ToHexStringLower(hash) == expected.Sha256;
+    }
+
+    sealed class BoundedReadStream(Stream inner, long limit, TimeSpan? idleTimeout, Action<long>? progress) : Stream
     {
         public long BytesRead { get; private set; }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
@@ -47,16 +67,17 @@ public static class StreamTransfer
             // Read one extra byte to detect overlong chunked responses instead of silently truncating.
             var remaining = limit - BytesRead;
             var allowed = remaining < buffer.Length ? (int)remaining + 1 : buffer.Length;
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            if (idleTimeout is { } timeout) deadline.CancelAfter(timeout);
+            using var deadline = idleTimeout.HasValue ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+            if (idleTimeout is { } timeout) deadline!.CancelAfter(timeout);
             int count;
-            try { count = await inner.ReadAsync(buffer[..allowed], deadline.Token); }
+            try { count = await inner.ReadAsync(buffer[..allowed], deadline?.Token ?? cancellationToken); }
             catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested)
             { throw new SourceReadException("Source read timed out", error); }
             catch (Exception error) when (error is IOException or HttpRequestException)
             { throw new SourceReadException("Source read failed", error); }
             BytesRead += count;
-            if (BytesRead > limit) throw new InvalidDataException("Download exceeds allowed size");
+            if (BytesRead > limit) throw new InvalidDataException("Transfer exceeds allowed size");
+            if (count != 0) progress?.Invoke(BytesRead);
             return count;
         }
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token) => ReadAsync(buffer.AsMemory(offset, count), token).AsTask();
