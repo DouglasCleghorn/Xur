@@ -51,10 +51,11 @@ static class StorageFileMoveTests
         File.WriteAllText(home+"/source","original");
         File.WriteAllText(share+"/taken","existing");
         Directory.CreateSymbolicLink(share+"/link",home);
-        Directory.CreateSymbolicLink(home+"/back/link",share);
         check(await Reject(()=>Move("source","taken"))&&File.ReadAllText(share+"/taken")=="existing","A transfer never overwrites a destination");
+        Directory.CreateSymbolicLink(home+"/alias",home);
         check(await Reject(()=>Move("source","link/escape"))&&!File.Exists(home+"/escape")&&
-            await Reject(()=>Move("back","with-link"))&&!Directory.Exists(share+"/with-link"),"Cross-drive transfers reject directory links on either side");
+            await Reject(()=>Move("alias/source","escaped"))&&!File.Exists(share+"/escaped"),"A link can never act as a source or destination parent");
+        await CheckLinks(home,share,local,remote,check);
         check(await Reject(()=>Move("source","target",to:remote with{ReadOnly=true}))&&
             await Reject(()=>Move("source","target",to:remote with{MountId=remote.MountId+1}))&&
             await Reject(()=>Move("source","target",to:remote with{Available=1})),"Read-only, replaced and full destinations cannot receive a move");
@@ -106,5 +107,70 @@ static class StorageFileMoveTests
         finally{finish.TrySetResult();}
         while(runtime.StorageMoveBusy)await Task.Delay(10,timeout.Token);
         check(runtime.FileTransfer is {Busy:false,Stage:"Complete"}&&!File.Exists(home+"/busy")&&File.ReadAllText(share+"/result")=="ready","The completed background job reports success after cleanup");
+    }
+
+    static async Task CheckLinks(string home,string share,StorageMount local,StorageMount remote,Action<bool,string> check)
+    {
+        static string? Link(string path)=>new FileInfo(path).LinkTarget;
+        var runs=Directory.CreateDirectory(home+"/runs").FullName;
+        var bin=Directory.CreateDirectory(runs+"/venv/bin").FullName;
+        Directory.CreateDirectory(runs+"/venv/lib");
+        File.WriteAllText(runs+"/checkpoint","inside");
+        File.WriteAllText(home+"/checkpoint","outside");
+        File.WriteAllText(share+"/archive/checkpoint","different");
+        Directory.CreateSymbolicLink(runs+"/venv/lib64","lib");
+        File.CreateSymbolicLink(bin+"/python","python3");
+        File.CreateSymbolicLink(bin+"/python3","/usr/bin/python3");
+        File.CreateSymbolicLink(bin+"/latest","../../checkpoint");
+        File.CreateSymbolicLink(bin+"/absolute",runs+"/checkpoint");
+        Directory.CreateSymbolicLink(bin+"/root",runs);
+        File.CreateSymbolicLink(bin+"/external","../../../checkpoint");
+        File.CreateSymbolicLink(runs+"/sibling",runs+"-other/checkpoint");
+        File.CreateSymbolicLink(runs+"/missing","./unavailable/模型");
+        File.CreateSymbolicLink(runs+"/loop","loop");
+        File.CreateSymbolicLink(runs+"/via-link","venv/lib64/../tool");
+        File.CreateSymbolicLink(runs+"/via-folder","venv/../../checkpoint");
+        File.CreateSymbolicLink(runs+"/via-parent","../runs/checkpoint");
+        File.CreateSymbolicLink(runs+"/outside-via-link","../alias/../checkpoint");
+        var moved=share+"/archive/renamed";
+        await StorageFileMove.Run(local,"runs",remote,"archive/renamed",_=>Task.CompletedTask,(_,_,_)=>{},default);
+        var at=moved+"/venv/bin";
+        check(!Directory.Exists(runs)&&Link(moved+"/venv/lib64")=="lib"&&Link(at+"/python")=="python3"&&
+            Link(at+"/python3")=="/usr/bin/python3"&&Link(at+"/latest")=="../../checkpoint",
+            "Virtual environment and internal relative links move as links without copying the interpreter");
+        check(Link(at+"/absolute")=="../../checkpoint"&&Link(at+"/root")=="../.."&&File.ReadAllText(at+"/absolute")=="inside"&&
+            Link(moved+"/via-parent")=="checkpoint","Links pointing back into the moved folder follow its new name");
+        check(Link(at+"/external")==home+"/checkpoint"&&File.ReadAllText(at+"/external")=="outside"&&
+            Link(moved+"/sibling")==runs+"-other/checkpoint"&&Link(moved+"/via-folder")==home+"/checkpoint",
+            "External links keep pointing at the original drive even when the destination has a matching name");
+        check(Link(moved+"/missing")=="./unavailable/模型"&&Link(moved+"/loop")=="loop"&&Link(moved+"/via-link")=="venv/lib64/../tool"&&
+            Link(moved+"/outside-via-link")==home+"/alias/../checkpoint","Missing, cyclic and chained links are not followed or normalized through another link");
+        await StorageFileMove.Run(remote,"archive/renamed",local,"returned",_=>Task.CompletedTask,(_,_,_)=>{},default);
+        check(!Directory.Exists(moved)&&File.ReadAllText(home+"/returned/venv/bin/absolute")=="inside"&&
+            Link(home+"/returned/venv/bin/external")==home+"/checkpoint","Links survive a round trip through the share");
+        File.CreateSymbolicLink(home+"/just-link","checkpoint");
+        await StorageFileMove.Run(local,"just-link",remote,"just-link",_=>Task.CompletedTask,(_,_,_)=>{},default);
+        check(Link(home+"/just-link")==null&&Link(share+"/just-link")==home+"/checkpoint"&&File.ReadAllText(home+"/checkpoint")=="outside",
+            "Moving a standalone link changes only the link");
+
+        var changed=Directory.CreateDirectory(home+"/changing").FullName;
+        File.CreateSymbolicLink(changed+"/pick","../checkpoint");
+        foreach(var source in new[]{true,false})
+        {
+            var name=source?"source-swap":"destination-swap";
+            try
+            {
+                await StorageFileMove.Run(local,"changing",remote,name,_=>{
+                    var path=(source?changed:share+"/"+name)+"/pick";
+                    File.Delete(path);
+                    File.CreateSymbolicLink(path,source?"different":"replaced");
+                    return Task.CompletedTask;
+                },(_,_,_)=>{},default);
+                throw new Exception("Unexpected success after changing a symbolic link.");
+            }
+            catch(IOException){}
+            check(Link(changed+"/pick")=="different"&&File.ReadAllText(home+"/checkpoint")=="outside",
+                "A changed "+(source?"source":"destination")+" link stops source removal without affecting its target");
+        }
     }
 }

@@ -65,16 +65,34 @@ alone and choose **Move here**. Xur never overwrites an existing item.
 Workstation files stay inside that user's home.
 
 In **Storage files**, choose a different writable local drive or mounted SMB
-share to transfer an ordinary file or folder. Xur checks the copy of every
-file, publishes the verified copy and flushes the destination before removing
-the originals. The transfer continues after the dialog closes. Return to
+share to transfer a file, folder or symbolic link. Xur checks every copied
+file and link, publishes the verified copy and flushes the destination before
+removing the originals. The transfer continues after the dialog closes. Return to
 **Files** to see an active transfer. If cleanup is interrupted, check both
 locations before retrying. A crash can leave a hidden partial copy.
 
-Cross-drive moves skip no entries. They stop if the selection contains a
-symbolic link, nested mount or special file. SMB uses the share's permissions.
+Cross-drive moves stop if the selection contains a nested mount or special
+file. SMB uses the share's permissions.
 An ordinary move does not update saved profile paths. Use **Change drive** for
 managed models and training data.
+
+### Symbolic links between drives
+
+Xur moves each link without following it. Moving a link on its own leaves
+the target in place. When you move a folder, Xur uses the paths in that folder to
+decide which links need updating.
+
+- **Inside the folder**, relative links stay relative. An absolute link to
+  a file inside the folder becomes relative so it still works after a rename.
+- **Outside the folder**, a relative link such as `../shared/model.pt` becomes
+  an absolute path on Xur. Existing external absolute paths stay as written.
+  The original location must remain available. Other SMB clients may not
+  understand Xur paths or the share's link format.
+
+Xur leaves missing targets and link chains unresolved. It creates and checks
+the links before copying file contents. If the destination cannot store a
+link, the move stops and names the affected link. The source stays in place.
+Moves within the same mount retain the original link text.
 
 ## Sizes and downloads
 

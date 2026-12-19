@@ -74,14 +74,55 @@ internal static class StorageFileMove
     static bool SameChangeTime(DirectoryTree.Metadata a,DirectoryTree.Metadata b)=>
         a.ChangedSeconds==b.ChangedSeconds&&a.ChangedNanoseconds==b.ChangedNanoseconds;
 
-    static void CheckTree(DirectoryTree root,SafeFileHandle parent,string name,List<DataStorage.Node> expected,bool original)
+    // Only collapse ".." through directories we pinned or scanned. In
+    // particular, "alias/.." may mean something very different from ".".
+    // Preserve the suffix after a link or missing component verbatim.
+    static string MovedLink(string source,string relative,string target,HashSet<string> folders)
+    {
+        var parent=Path.GetDirectoryName(Path.Combine(source,relative))!;
+        bool Inside(string path)=>path==source||path.StartsWith(source+"/",StringComparison.Ordinal);
+        bool KnownFolder(string path)=>Inside(path)
+            ?folders.Contains(path==source?"":path[(source.Length+1)..])
+            :source.StartsWith(path+"/",StringComparison.Ordinal);
+
+        var absolute=Path.IsPathRooted(target);
+        var directory=absolute?"/":parent;
+        var stayedInside=Inside(directory);
+        var visited=stayedInside;
+        var offset=0;
+        while(offset<target.Length)
+        {
+            var end=target.IndexOf('/',offset);
+            if(end<0)end=target.Length;
+            var part=target[offset..end];
+            if(part=="..")directory=Path.GetDirectoryName(directory)??"/";
+            else if(part is not ("" or "."))
+            {
+                var next=Path.Combine(directory,part);
+                if(!KnownFolder(next))break;
+                directory=next;
+            }
+            offset=Math.Min(end+1,target.Length);
+            stayedInside&=Inside(directory);
+            visited|=Inside(directory);
+        }
+        if(stayedInside||absolute&&!visited)return target;
+        // Internal links travel with the folder. An external relative link
+        // needs the original Xur path once its containing folder has moved.
+        var prefix=Inside(directory)?Path.GetRelativePath(parent,directory):directory;
+        var rest=target[offset..];
+        var moved=rest.Length==0?prefix:prefix=="."?rest:Path.Combine(prefix,rest);
+        return target.EndsWith('/')&&!moved.EndsWith('/')?moved+"/":moved;
+    }
+
+    static void CheckTree(DirectoryTree root,SafeFileHandle parent,string name,IReadOnlyList<DataStorage.Node> expected,bool original)
     {
         var remaining=expected.Count;
         var actual=DataStorage.ReadNodes(root,parent,name,ref remaining,forceSync:true);
-        if(remaining!=0||actual.Zip(expected).Any(p=>p.First.Relative!=p.Second.Relative||
+        if(remaining!=0||actual.Zip(expected).Any(p=>p.First.Relative!=p.Second.Relative||p.First.Link!=p.Second.Link||
             !p.First.Stat.SameFile(p.Second.Stat)||p.First.Stat.Kind!=p.Second.Stat.Kind||
-            p.First.Stat.Kind=="file"&&!p.First.Stat.Unchanged(p.Second.Stat)||
-            (original||p.First.Stat.Kind=="file")&&!SameChangeTime(p.First.Stat,p.Second.Stat)))
+            p.First.Stat.Kind!="folder"&&!p.First.Stat.Unchanged(p.Second.Stat)||
+            (original||p.First.Stat.Kind!="folder")&&!SameChangeTime(p.First.Stat,p.Second.Stat)))
             throw new IOException("The source or destination changed during the move.");
     }
 
@@ -103,9 +144,11 @@ internal static class StorageFileMove
         // A recently renamed SMB file can still have the old ctime in the
         // client's attribute cache. Take every snapshot from the server.
         var nodes=DataStorage.ReadNodes(source,src,item,ref budget,forceSync:true);
-        var files=nodes.Where(n=>n.Stat.Kind=="file").ToArray();
-        if(to.UsageAvailable&&files.Sum(n=>checked((long)n.Stat.Size))>to.Available)
+        var files=nodes.Count(n=>n.Stat.Kind=="file");
+        if(to.UsageAvailable&&nodes.Where(n=>n.Stat.Kind=="file").Sum(n=>checked((long)n.Stat.Size))>to.Available)
             throw new IOException("There is not enough space in the destination folder.");
+        var folders=nodes.Where(n=>n.Stat.Kind=="folder").Select(n=>n.Relative).ToHashSet(StringComparer.Ordinal);
+        var sourcePath=Path.Combine(from.Path,path);
         // A bind alias can point back inside the source through a different mount.
         var parentIdentity=DirectoryTree.Inspect(dst);
         if(nodes.Any(n=>n.Stat.DeviceMajor==parentIdentity.DeviceMajor&&n.Stat.DeviceMinor==parentIdentity.DeviceMinor&&n.Stat.Inode==parentIdentity.Inode))
@@ -114,24 +157,51 @@ internal static class StorageFileMove
         var staging=".xur-move-"+Guid.NewGuid().ToString("N")+".partial";
         DirectoryTree.CreateDirectory(dst,staging,0x1c0);
         using var stage=DirectoryTree.Child(dst,staging,true);
-        var created=new List<DataStorage.Node>();
+        var created=new DataStorage.Node[nodes.Count];
         var published=false;
         var completed=0;
         try
         {
-            foreach(var node in nodes)
+            // Recreate links before copying large files. A filesystem that
+            // cannot store a link exactly must fail with the source intact.
+            for(int i=0;i<nodes.Count;i++)
             {
                 token.ThrowIfCancellationRequested();
+                var node=nodes[i];
+                if(node.Stat.Kind=="file")continue;
                 var (parent,leaf)=DirectoryTree.Parent(stage,Path.Combine("data",node.Relative));
                 using(parent)
                 {
                     if(node.Stat.Kind=="folder")
                     {
                         DirectoryTree.CreateDirectory(parent,leaf,0x1c0);
-                        created.Add(new(node.Relative,DirectoryTree.Inspect(parent,leaf),null));
+                        created[i]=new(node.Relative,DirectoryTree.Inspect(parent,leaf),null);
                         continue;
                     }
-                    report("Copying",completed,files.Length);
+                    var link=MovedLink(sourcePath,node.Relative,node.Link!,folders);
+                    try
+                    {
+                        DirectoryTree.CreateLink(parent,leaf,link);
+                        var stat=DirectoryTree.Inspect(parent,leaf,forceSync:true);
+                        created[i]=new(node.Relative,stat,link);
+                        if(!destination.Within(stat)||stat.Kind!="link"||DirectoryTree.ReadLink(parent,leaf)!=link)
+                            throw new IOException("The copied link differs from the requested target.");
+                    }
+                    catch(IOException e)
+                    {
+                        throw new IOException($"The destination could not preserve the symbolic link “{Path.Combine(item,node.Relative)}”. {e.Message}",e);
+                    }
+                }
+            }
+            for(int i=0;i<nodes.Count;i++)
+            {
+                var node=nodes[i];
+                if(node.Stat.Kind!="file")continue;
+                token.ThrowIfCancellationRequested();
+                var (parent,leaf)=DirectoryTree.Parent(stage,Path.Combine("data",node.Relative));
+                using(parent)
+                {
+                    report("Copying",completed,files);
                     var (inputParent,inputName)=DirectoryTree.Parent(src,Path.Combine(item,node.Relative));
                     using var handle=inputParent;
                     using var input=DirectoryTree.Child(handle,inputName);
@@ -142,15 +212,15 @@ internal static class StorageFileMove
                     await using(var output=new FileStream(DirectoryTree.ChildPath(parent,leaf),new FileStreamOptions{
                         Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite}))
                     {
-                        created.Add(new(node.Relative,DirectoryTree.Inspect(output.SafeFileHandle),null));
+                        created[i]=new(node.Relative,DirectoryTree.Inspect(output.SafeFileHandle),null);
                         receipt=await StreamTransfer.Copy(original,output,checked((long)node.Stat.Size),cancellationToken:token);
                         output.Flush(true);
                     }
                     // SMB can finalize write timestamps on close. Reopen the exact
                     // inode and verify the bytes and metadata that readers see.
-                    report("Verifying",completed,files.Length);
+                    report("Verifying",completed,files);
                     using var reopened=DirectoryTree.Child(parent,leaf);
-                    DirectoryTree.Verify(created[^1].Stat,reopened);
+                    DirectoryTree.Verify(created[i].Stat,reopened);
                     DirectoryTree.PrepareForSeeking(reopened);
                     await using var copy=new FileStream(reopened,FileAccess.Read);
                     var before=DirectoryTree.Inspect(copy.SafeFileHandle,forceSync:true);
@@ -163,18 +233,24 @@ internal static class StorageFileMove
                         SetMetadata(copy.SafeFileHandle,node.Stat);
                         verified=DirectoryTree.Inspect(copy.SafeFileHandle);
                     }
-                    created[^1]=new(node.Relative,verified,null);
+                    created[i]=new(node.Relative,verified,null);
                     completed++;
                 }
             }
             // Set folder timestamps and permissions only after their children exist.
-            foreach(var node in nodes.AsEnumerable().Reverse().Where(n=>n.Stat.Kind=="folder"))
+            for(int i=nodes.Count-1;i>=0;i--)
             {
+                var node=nodes[i];
+                if(node.Stat.Kind!="folder")continue;
                 var (parent,leaf)=DirectoryTree.Parent(stage,Path.Combine("data",node.Relative));
                 using(parent)
-                using(var folder=DirectoryTree.Child(parent,leaf,true))SetMetadata(folder,node.Stat);
+                using(var folder=DirectoryTree.Child(parent,leaf,true))
+                {
+                    DirectoryTree.Verify(created[i].Stat,folder);
+                    SetMetadata(folder,node.Stat);
+                }
             }
-            report("Finishing",completed,files.Length);
+            report("Finishing",completed,files);
             CheckParent(from,path,src);
             CheckParent(to,target,dst);
             CheckTree(source,src,item,nodes,true);
@@ -185,11 +261,11 @@ internal static class StorageFileMove
             // A rename changes the top-level inode's ctime. Capture that change
             // before flushing so a subsequent same-size rewrite with a restored
             // mtime cannot authorize deleting the original.
-            if(created[0].Stat.Kind=="file")
+            if(created[0].Stat.Kind!="folder")
             {
                 var renamed=DirectoryTree.Inspect(dst,name,forceSync:true);
                 if(!created[0].Stat.Unchanged(renamed))throw new IOException("The destination changed during the move.");
-                created[0]=new("",renamed,null);
+                created[0]=created[0] with{Stat=renamed};
             }
             await flush(to.Path);
             CheckParent(from,path,src);
@@ -210,6 +286,7 @@ internal static class StorageFileMove
             {
                 if(!published)foreach(var entry in created.AsEnumerable().Reverse())
                 {
+                    if(entry==null)continue;
                     var (parent,leaf)=DirectoryTree.Parent(stage,Path.Combine("data",entry.Relative));
                     using(parent)
                         if(entry.Stat.SameFile(DirectoryTree.Inspect(parent,leaf)))
