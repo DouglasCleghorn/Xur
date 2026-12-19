@@ -10,6 +10,17 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
     Func<string,string[],int,Task<ProcessResult>>? runner=null,string bootFile="/proc/sys/kernel/random/boot_id")
 {
     record Grant(string Device,string Identity,string? Previous,string? PreviousMask=null,string? GrantedMask=null);
+    internal static string Identity(string path)
+    {
+        var metadata=Xur.Util.Linux.Inspect(path)??throw new FileNotFoundException("Device disappeared.",path);
+        return $"{metadata.SpecialMajor:x}:{metadata.SpecialMinor:x}:{metadata.Inode}";
+    }
+    async Task<ProcessResult> Inspect(string path)
+    {
+        if(runner!=null)return await Run("stat",["--format=%t:%T:%i",path]);
+        try{return new(0,Identity(path));}
+        catch(IOException error){return new(1,error.Message);}
+    }
     record Receipt(string Boot,int Uid,Grant[] Grants);
     Task<ProcessResult> Run(string exe,string[] args)=>runner!=null?runner(exe,args,10):Processes.Run(exe,args,10);
     async Task<string> Checked(string exe,string[] args)
@@ -44,7 +55,7 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
         if(receipt.Uid!=uid)throw new InvalidOperationException("Workstation device access belongs to another user; stop it first.");
         foreach(var device in nodes)
         {
-            var identity=await Checked("stat",["--format=%t:%T:%i",device]);
+            var identity=runner==null?Identity(device):await Checked("stat",["--format=%t:%T:%i",device]);
             var acl=await Checked("getfacl",["--numeric","--omit-header",device]);
             var entries=Entries(acl);
             var mask=entries.FirstOrDefault(l=>l.StartsWith("mask::"))?[6..];
@@ -71,7 +82,7 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
         var receipt=JsonSerializer.Deserialize<Receipt>(File.ReadAllText(path))!;
         if(receipt.Boot==File.ReadAllText(bootFile).Trim())foreach(var grant in receipt.Grants)
         {
-            var stat=await Run("stat",["--format=%t:%T:%i",grant.Device]);
+            var stat=await Inspect(grant.Device);
             if(stat.ExitCode!=0)
             {
                 // Linux access(F_OK) checks the target without opening the device.
@@ -109,6 +120,8 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
             " is missing during cleanup (errno "+error+"). "+statOutput+" Device access receipt retained; check Diagnostics and device permissions, then retry stop.");
     }
     [DllImport("libc",EntryPoint="access",SetLastError=true)]
-    static extern int Access(string path,int mode);
+    private static extern int InteropAccess(string path,int mode);
+    static int Access(string path,int mode)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.access"); return InteropAccess(path, mode); }
 
 }

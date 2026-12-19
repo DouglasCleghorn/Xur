@@ -1,7 +1,6 @@
-@inject Appliance Device
 @inject ProfileManager Profiles
 
-@if(snapshot is not { } system)
+@if(Snapshot is not { } system)
 {
     <p>Loading system status…</p>
 }
@@ -27,9 +26,10 @@ else
         @foreach(var service in system.Services.Where(s=>!s.Managed && s.State=="active")) { <p>@service.Description <span class="pill">@service.State</span></p> }
     </details></section>
 }
-<script src="/dashboard.js" defer></script>
+<script src="/@Assets["dashboard.js"]" defer></script>
 @code {
-    SystemSnapshot? snapshot;ProfileState? profiles;
+    [Parameter] public SystemSnapshot? Snapshot {get;set;}
+    ProfileState? profiles;
     static string GiB(long bytes)=>(bytes/1073741824d).ToString("N1");
-    protected override async Task OnInitializedAsync() { try { profiles=await Profiles.State(); } catch { } try { snapshot=await Device.Agent.GetFromJsonAsync<SystemSnapshot>("/system"); } catch { } }
+    protected override async Task OnInitializedAsync() { try { profiles=await Profiles.State(); } catch { } }
 }

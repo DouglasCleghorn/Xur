@@ -11,8 +11,9 @@ public record ShareCapacity(long Bytes,long Used,long Available)
 // these readings separate from the filesystems used for the local totals.
 public record StorageShare(string Id,string Name,string Path,StorageShareKind Kind,ShareCapacity? Space)
 {
-    public static StorageShare[] Build(NetworkSharesStatus status,StorageMount[] mounts)=>
-        [..status.Connections.Select(c=>For(c,mounts)),..status.Hosted.Select(h=>For(h,mounts))];
+    public static StorageShare[] Build(NetworkSharesStatus status,StorageMount[] mounts)=>Build(status.Connections,status.Hosted,mounts);
+    public static StorageShare[] Build(SmbConnectionStatus[] connections,SmbHostedShare[] hosted,StorageMount[] mounts)=>
+        [..connections.Select(c=>For(c,mounts)),..hosted.Select(h=>For(h,mounts))];
 
     static ShareCapacity? Capacity(StorageMount? m)=>
         m is {UsageAvailable:true,Bytes:>0,Used:>=0,Available:>=0} && m.Used<=m.Bytes-m.Available?new(m.Bytes,m.Used,m.Available):null;

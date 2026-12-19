@@ -1,9 +1,9 @@
 @inject Appliance Device
 <HeadContent>
-    <link rel="stylesheet" href="/storage.css" />
-    @if(Active=="models") { <link rel="stylesheet" href="/models.css" /> }
-    @if(Active=="shares") { <link rel="stylesheet" href="/network-shares.css" /> }
-    @if(Active=="files") { <link rel="stylesheet" href="/files.css" /> }
+    <link rel="stylesheet" href="/@Assets["storage.css"]" />
+    @if(Active=="models") { <link rel="stylesheet" href="/@Assets["models.css"]" /> }
+    @if(Active=="shares") { <link rel="stylesheet" href="/@Assets["network-shares.css"]" /> }
+    @if(Active=="files") { <link rel="stylesheet" href="/@Assets["files.css"]" /> }
 </HeadContent>
 <div class="page-heading storage-heading">
     <h1>Storage manager</h1>
@@ -20,7 +20,7 @@
             </a>
         }
     </div>
-    <script src="/storage-tabs.js" defer></script>
+    <script src="/@Assets["storage-tabs.js"]" defer></script>
 }
 @code {
     [Parameter,EditorRequired] public string Active {get;set;}=null!;

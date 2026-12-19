@@ -60,7 +60,7 @@
         <datalist id="timezones">@foreach(var zone in timezone.Zones) { <option value="@zone"></option> }</datalist>
         <button>Save timezone</button>
     </form>
-    <script src="/timezone-settings.js" defer></script>
+    <script src="/@Assets["timezone-settings.js"]" defer></script>
     <p class="secondary-text">Workstations and containers use this setting. Unload and reload running workloads to apply it everywhere.</p>
 } else { <p role="alert">Could not read the timezone. <a href="/settings">Refresh</a></p> }
 @if(TimezoneSaved) { <p role="status">Timezone saved.</p> }
@@ -115,7 +115,7 @@
 <p>Paste the contributor’s public key from a trusted source. Builds signed by this key can run privileged code on this computer. Never paste a private key. HTTP or verified HTTPS servers are supported.</p>
 </fieldset>
 <button disabled="@application.Busy">Save channel</button></form>
-<script src="/update-channel.js" defer></script>
+<script src="/@Assets["update-channel.js"]" defer></script>
 <p>Nightly builds come from each main-branch commit after approval. Stable builds come from the release branch. Saving changes the source; install its latest build from Updates. Switching to Stable may install an older compatible version.</p>
 <p class="secondary-text">The local server and public key are kept when switching channels. Stable and Nightly always use Xur’s official signing key. All channels verify signatures, file hashes and compatibility.</p>
 </section>
@@ -131,5 +131,15 @@
     [SupplyParameterFromQuery] public bool NtpSaved {get;set;}
     [SupplyParameterFromQuery] public bool TimezoneSaved {get;set;}
     [SupplyParameterFromQuery] public string? Error {get;set;}
-    protected override async Task OnInitializedAsync() {if(!Device.Installer){try{application=await Device.Agent.GetFromJsonAsync<ApplicationUpdateStatus>("/application-updates");}catch{}try{diagnosticSsh=await Device.Agent.GetFromJsonAsync<DiagnosticSshStatus>("/diagnostics/ssh");}catch{}}try{hfConfigured=(await Device.Agent.GetFromJsonAsync<System.Text.Json.JsonElement>("/huggingface")).GetProperty("configured").GetBoolean();}catch{}try{timezone=await Device.Agent.GetFromJsonAsync<TimezoneStatus>("/timezone");}catch{}try{ntp=await Device.Agent.GetFromJsonAsync<NtpStatus>("/ntp");}catch{}}
+    protected override async Task OnInitializedAsync()
+    {
+        async Task Application(){try{application=await Device.Agent.GetFromJsonAsync<ApplicationUpdateStatus>("/application-updates");}catch{}}
+        async Task Ssh(){try{diagnosticSsh=await Device.Agent.GetFromJsonAsync<DiagnosticSshStatus>("/diagnostics/ssh");}catch{}}
+        async Task HuggingFace(){try{hfConfigured=(await Device.Agent.GetFromJsonAsync<System.Text.Json.JsonElement>("/huggingface")).GetProperty("configured").GetBoolean();}catch{}}
+        async Task Timezone(){try{timezone=await Device.Agent.GetFromJsonAsync<TimezoneStatus>("/timezone");}catch{}}
+        async Task Ntp(){try{ntp=await Device.Agent.GetFromJsonAsync<NtpStatus>("/ntp");}catch{}}
+        var common=Task.WhenAll(HuggingFace(),Timezone(),Ntp());
+        if(Device.Installer)await common;
+        else await Task.WhenAll(common,Application(),Ssh());
+    }
 }

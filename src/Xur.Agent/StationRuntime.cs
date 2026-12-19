@@ -17,9 +17,8 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
     }
     public async Task<RuntimeInstance?> Inspect(Workload w)
     {
-        var r=await Processes.Run("systemctl",["show",Unit(w),"--property=LoadState,ActiveState,MainPID,InvocationID"],10);
-        if(r.ExitCode!=0)return null;
-        var fields=r.Output.Split('\n').Where(l=>l.Contains('=')).Select(l=>l.Split('=',2)).ToDictionary(p=>p[0],p=>p[1]);
+        var fields=await SystemServices.Inspect(Unit(w),false);
+        if(fields==null)return null;
         if(fields.GetValueOrDefault("LoadState")=="not-found")return null;
         int.TryParse(fields.GetValueOrDefault("MainPID"),out var pid);
         var invocation=fields.GetValueOrDefault("InvocationID","");if(invocation.Length==0)return null;
@@ -40,13 +39,14 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
             await units.Retire(Unit(w));
             if(consoles!=null)await consoles.Release(gpu.Pci);
             foreach(var manager in new[]{"plasmalogin.service","sddm.service","gdm.service"})
-                if((await Processes.Run("systemctl",["is-active",manager],10)).ExitCode==0)throw new InvalidOperationException("Another display manager already owns the local seat.");
-            if((await Processes.Run("id",["-u",user],10)).ExitCode==0 && (await Processes.Run("pgrep",["-u",user],10)).ExitCode!=1)throw new InvalidOperationException("The selected user already has an active session. Sign out before loading this workstation.");
+                if(await SystemServices.Active(manager))throw new InvalidOperationException("Another display manager already owns the local seat.");
+            if(HostAccount.Find(user) is {} previous && previous.Processes().Count>0)throw new InvalidOperationException("The selected user already has an active session. Sign out before loading this workstation.");
             var account=await accounts.Prepare(w);home=account.Home;
             new StationNetworkPolicy().Apply(w.Id,user);
-            var uid=await Run("id",["-u",user]);
-            await new StationDeviceAccess().GrantAccess(w.Id,int.Parse(uid),gpu);
-            await StationSeats.Register(w,gpu,int.Parse(uid));
+            var uid=account.Uid;
+            if(HostAccount.Require(user).Uid!=uid)throw new InvalidOperationException("Workstation user identity changed.");
+            await new StationDeviceAccess().GrantAccess(w.Id,uid,gpu);
+            await StationSeats.Register(w,gpu,uid);
             var allocation=StationSeats.Status().Single(a=>a.WorkloadId==w.Id);
             if(allocation.Problems.Any(p=>!p.Contains("disconnected")))throw new InvalidOperationException(string.Join(" ",allocation.Problems));
             // Write user configuration as that user, so symlinks in their home
@@ -60,19 +60,20 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
             if(headless)await StationVirtualDisplay.Prepare(user);
             await Run("systemctl",["daemon-reload"]);
             await Processes.Run("systemctl",["reset-failed",Unit(w)],10);
-            await Run("systemd-run",SessionArguments(w,gpu,int.Parse(uid),home));
+            await Run("systemd-run",SessionArguments(w,gpu,uid,home));
         }
         if(existing?.State=="running")await StationPower.Apply(user,headless);
         for(var n=0;n<90;n++)
         {
             var instance=await Inspect(w);
             if(instance?.State!="running")throw new InvalidOperationException("The workstation exited. Open its logs for details.");
-            if(headless && (await Processes.Run("pgrep",["-u",user,"-x","kwin_wayland"],5)).ExitCode==0)
+            var identity=HostAccount.Require(user);
+            var processes=identity.Processes();
+            if(headless && processes.Contains("kwin_wayland"))
             {
-                var uid=await Run("id",["-u",user]);
-                if(!await StationVirtualDisplay.TryStart(w.Id,user,uid)){await Task.Delay(1000);continue;}
+                if(!await StationVirtualDisplay.TryStart(w.Id,user,identity.Uid.ToString())){await Task.Delay(1000);continue;}
             }
-            if((await Processes.Run("pgrep",["-u",user,"-x","plasmashell"],10)).ExitCode==0 && (await Processes.Run("pgrep",["-u",user,"-x","kwin_wayland"],10)).ExitCode==0 && (await Processes.Run("pgrep",["-u",user,"-x","ksplashqml"],10)).ExitCode==1)
+            if(processes.Contains("plasmashell") && processes.Contains("kwin_wayland") && !processes.Contains("ksplashqml"))
             {
                 await StationStreaming.Start(w,gpu);
                 return instance;
@@ -87,12 +88,12 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
         await StationStreaming.Stop(w.Id);
         await StationVirtualDisplay.Stop(w.Id);
         await Processes.Run("systemctl",["stop",Unit(w)],45);
-        if((await Processes.Run("id",["-u",user],10)).ExitCode!=0){new StationNetworkPolicy().Remove(w.Id);await StationSeats.Remove(w.Id);return;}
+        if(HostAccount.Find(user) is not {} identity){new StationNetworkPolicy().Remove(w.Id);await StationSeats.Remove(w.Id);return;}
         await Processes.Run("loginctl",["terminate-user",user],30);
         await Processes.Run("pkill",["-KILL","-u",user],10);
         for(var n=0;n<30;n++)
         {
-            if((await Processes.Run("pgrep",["-u",user],10)).ExitCode==1)break;
+            if(identity.Processes().Count==0)break;
             if(n==29)throw new InvalidOperationException("Desktop processes have not stopped.");
             await Task.Delay(500);
         }
@@ -100,7 +101,7 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
         await StationSeats.Remove(w.Id);
         const string legacy="/etc/plasmalogin.conf.d/90-xur-workstation.conf";
         if(File.Exists(legacy)&&File.ReadAllText(legacy).Contains("User="+user+"\n"))FileCleanup.DeleteIfPresent(legacy);
-        var uid=await Run("id",["-u",user]);
+        var uid=identity.Uid;
         FileCleanup.DeleteIfPresent("/run/systemd/system/user-"+uid+".slice.d/50-xur.conf");
         // set-property persists its live cgroup updates in this higher-priority
         // runtime directory. Remove only the two properties managed by Xur.

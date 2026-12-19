@@ -120,6 +120,7 @@ async Task StartHost()
     var unslothSocket=Path.Combine(appliance.RunDirectory,"unsloth.sock");File.Delete(unslothSocket);
     using var tailnetHttp3 = new TailnetHttp3(appliance, applicationLog);
     builder.WebHost.ConfigureKestrel(k => {
+        k.AddServerHeader = false;
         if (!appliance.Installer)
         {
             k.ListenAnyIP(appliance.Port);
@@ -484,6 +485,7 @@ async Task StartHost()
         live.Register(appliance,profileManager,unslothServe,studioSession);
         app.RefreshAfterChanges(live);
         app.MapHttpPerformance(httpStore,httpMetrics,live:live);
+        app.MapTraceDiagnostics(appliance.Agent, gatewayClient);
     }
     app.MapProfiles(appliance,profileManager,catalog);
     app.MapNetworkShares(appliance);

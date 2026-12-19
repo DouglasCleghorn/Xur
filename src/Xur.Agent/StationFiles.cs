@@ -153,7 +153,7 @@ public static class StationFiles
         cancellation.ThrowIfCancellationRequested();
         var info=new ProcessStartInfo("runuser"){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var arg in new[]{"-u",root.User,"--",StationUtility.ExecutablePath,"files",mode,"--",root.Home,path,query})info.ArgumentList.Add(arg);
-        return new Reader(Process.Start(info)!,mode=="delete"?TimeSpan.FromMinutes(2):TimeSpan.FromSeconds(20));
+        return new Reader(Xur.IO.PlatformTrace.Start(info),mode=="delete"?TimeSpan.FromMinutes(2):TimeSpan.FromSeconds(20));
     }
     sealed class Reader(Process process,TimeSpan headerTimeout):IAsyncDisposable
     {

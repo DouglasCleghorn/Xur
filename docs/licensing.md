@@ -12,6 +12,9 @@ packages, container images, games or downloaded model weights.
 
 Existing notices include:
 
+- The agent uses Tmds.DBus.Protocol under its MIT license. The upstream
+  copyright and license notices ship in `agent/licenses/Tmds.DBus-COPYING`.
+
 - Microsoft's MsQuic transport is MIT licensed. The manager includes the
   matching upstream `LICENSE`, `THIRD-PARTY-NOTICES` and distribution metadata
   under `control/licenses/msquic/`.

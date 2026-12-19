@@ -23,8 +23,10 @@ driver write fails, Xur still tries the other cards, reports the failed cards,
 and retries their saved settings during reconciliation. Type changes apply to
 currently detected adjustable cards; newly installed cards need another save.
 
-NVIDIA uses `nvidia-smi` to query the PCI device's UUID, limit, default and bounds,
-then writes by UUID and verifies the reported limit. AMD uses GPU-local `hwmon` `power1_cap` with reported bounds and a default.
+Xur reads NVIDIA UUIDs, limits, defaults and bounds through NVML, with
+`nvidia-smi` as a fallback. It rechecks the device before a change, writes by
+UUID with `nvidia-smi` and verifies the reported limit. AMD uses GPU-local
+`hwmon` `power1_cap` with reported bounds and a default.
 Intel i915/xe uses the card’s sustained PL1 control, `power1_max`, and
 `power1_rated_max` for its default. Xur accepts at least 1 W and limits Intel
 requests to the rated default; it does not invent driver-reported bounds or

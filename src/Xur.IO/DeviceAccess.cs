@@ -18,5 +18,8 @@ public static partial class DeviceAccess
             using var handle=new SafeFileHandle(fd,true);
         }
     }
-    [LibraryImport("libc",EntryPoint="open",SetLastError=true,StringMarshalling=StringMarshalling.Utf8)] private static partial int Open(string path,int flags);
+    [LibraryImport("libc",EntryPoint="open",SetLastError=true,StringMarshalling=StringMarshalling.Utf8)]
+    private static partial int InteropOpen(string path,int flags);
+    private static int Open(string path,int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags); }
 }

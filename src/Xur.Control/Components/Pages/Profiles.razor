@@ -75,7 +75,7 @@ else
         <h2 id="delete-profile-heading">Delete profile?</h2><p>The saved profile will be removed. Downloaded models and workstation files will stay.</p>
         <div class="actions"><button type="button" class="secondary" id="cancel-profile-delete" autofocus>Cancel</button><button class="danger">Delete profile</button></div></form>
     </dialog>
-    <script src="/profile-list.js" defer></script>
+    <script src="/@Assets["profile-list.js"]" defer></script>
 }
 @code {
     [SupplyParameterFromQuery] public string? Error {get;set;}
@@ -85,5 +85,11 @@ else
     bool Busy=>state?.Operation?.Stage is "Applying" or "Cancelling" or "Failed";
     Workload? Definition(string id)=>state?.Active?.Workloads.FirstOrDefault(w=>w.Id==id) ?? state?.Profiles.SelectMany(p=>p.Workloads).FirstOrDefault(w=>w.Id==id);
     string WorkloadName(string id)=>Definition(id) is {} w ? ProfileDisplay.Name(w) : "Workload "+id;
-    protected override async Task OnInitializedAsync() { if(!Device.Installer)try {state=await Manager.State();accounts=await Device.Agent.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [];}catch{} }
+    protected override async Task OnInitializedAsync()
+    {
+        if(Device.Installer)return;
+        async Task ReadProfiles(){try{state=await Manager.State();}catch{}}
+        async Task ReadAccounts(){try{accounts=await Device.Agent.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [];}catch{}}
+        await Task.WhenAll(ReadProfiles(),ReadAccounts());
+    }
 }

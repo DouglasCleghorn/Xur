@@ -55,6 +55,7 @@ static class InstallerDiagnosticsTests
                 {
                     var body=await result.Content.ReadAsStringAsync();check(result.IsSuccessStatusCode&&body.Contains("uptimeSeconds")&&body.Contains("bootId")&&!body.Contains(key),"Authenticated status exposes boot identity and uptime without API key");
                     check(result.Headers.CacheControl?.NoStore==true,"Diagnostic responses cannot be cached");
+                    check(!result.Headers.Contains("Server"),"Diagnostic HTTPS omits the server header");
                 }
                 var menu=await client.GetStringAsync("/v1/console");using(var parsed=JsonDocument.Parse(menu))check(!menu.Contains("private-password")&&!menu.Contains("hidden")&&parsed.RootElement.GetProperty("screen").GetString()=="setup-confirm","Structured menu JSON remains valid and redacts credentials");
                 var logs=await client.GetStringAsync("/v1/logs");check(logs.Contains("Boot log line")&&!logs.Contains("private-password"),"Diagnostic logs redact secrets");

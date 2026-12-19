@@ -46,7 +46,9 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     public Task<ProfileState> State()=>State(default);
     public async Task<ProfileState> State(CancellationToken stop)
     {
-        await gate.WaitAsync(stop);try { return new(store.List<Profile>("profile").Select(StationNames).ToArray(),store.Get<Profile>("active","current") is {} active?StationNames(active):null,await runtime.Observe(stop),View(store.Get<Journal>("journal","current"))); }
+        using var span = RequestTrace.Source.StartActivity("Read profile state");
+        var observation=await runtime.ObserveForDisplay(stop);
+        await gate.WaitAsync(stop);try { return new(store.List<Profile>("profile").Select(StationNames).ToArray(),store.Get<Profile>("active","current") is {} active?StationNames(active):null,observation,View(store.Get<Journal>("journal","current"))); }
         finally { gate.Release(); }
     }
     public async Task<Profile> Save(Profile profile)
@@ -280,6 +282,14 @@ public sealed class AgentWorkloadRuntime(HttpClient client):IWorkloadRuntime
     public async Task Prepare(Workload[] workloads)=>await Ensure(await client.PostAsJsonAsync("/workloads/prepare",workloads));
     public Task<RuntimeObservation> Observe()=>Observe(default);
     public async Task<RuntimeObservation> Observe(CancellationToken stop)=>await client.GetFromJsonAsync<RuntimeObservation>("/workloads",stop) ?? throw new IOException();
+    public async Task<RuntimeObservation> ObserveForDisplay(CancellationToken stop)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/workloads");
+        request.Headers.Add("X-Xur-GPU-Inventory", "snapshot");
+        using var response = await client.SendAsync(request, stop);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<RuntimeObservation>(stop) ?? throw new IOException();
+    }
     public async Task<RuntimeInstance> Start(Workload w)
     {var r=await client.PostAsJsonAsync("/workloads/start",new RuntimeStart(w));await Ensure(r);return (await r.Content.ReadFromJsonAsync<RuntimeInstance>())!;}
     public async Task Stop(RuntimeStop request)=>await Ensure(await client.PostAsJsonAsync("/workloads/stop",request));

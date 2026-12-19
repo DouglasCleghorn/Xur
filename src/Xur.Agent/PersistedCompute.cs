@@ -163,8 +163,7 @@ public sealed class PersistedCompute
                 using(operation)
                 try
                 {
-                    var observed=await runtime.Observe();
-                    var instance=observed.Instances.SingleOrDefault(i=>i.Id==service.Workload.Id);
+                    var instance=await runtime.ObserveInstance(service.Workload.Id);
                     operation.Token.ThrowIfCancellationRequested();
                     if(!service.Enabled)
                     {
@@ -200,6 +199,7 @@ public sealed class PersistedCompute
 public sealed class PersistedRuntime(WorkloadRuntime runtime):IWorkloadRuntime
 {
     public Task<RuntimeObservation> Observe()=>runtime.ObserveAll();
+    public Task<RuntimeInstance?> ObserveInstance(string id)=>runtime.ObserveInstance(id);
     public Task<RuntimeInstance> Start(Workload workload)=>runtime.StartPersisted(workload,CancellationToken.None);
     public Task Stop(RuntimeStop request)=>runtime.StopPersisted(request);
 }

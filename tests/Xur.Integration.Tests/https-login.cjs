@@ -7,10 +7,12 @@ const assert=require('assert/strict');
  // Keep the switcher socket below the Unix path length limit in worktrees.
  const root=fs.mkdtempSync(path.resolve('.build/h-'));
  fs.mkdirSync(path.join(root,"bin"));fs.writeFileSync(path.join(root,"bin/tailscale"),"#!/bin/sh\necho '{\"BackendState\":\"NeedsLogin\"}'\n",{mode:0o700});
- let process,browser,agent;const tls='https://127.0.0.1:19063',plain='http://127.0.0.1:18700';
+ let process,browser,agent,collector,settingsProbe,failWorkloads=false;
+ const exports=[],tls='https://127.0.0.1:19063',plain='http://127.0.0.1:18700';
  const local=(socket,url,headers={})=>new Promise((resolve,reject)=>{http.get({socketPath:path.join(root,socket),path:url,headers},r=>{let body='';r.on('data',x=>body+=x);r.on('end',()=>resolve({status:r.statusCode,body,headers:r.headers}));}).on('error',reject);});
  const start=async(request)=>{
-  process=spawn(path.resolve(global.process.env.XUR_CONTROL_BINARY||'.build/context/publish/control/Xur.Control'),[],{env:{...global.process.env,XUR_MODE:'Installed',XUR_STATE:root,PATH:path.join(root,'bin')+':'+global.process.env.PATH,XUR_RUN:root,XUR_PORT:'18700',XUR_CONSOLE:'stdio'},stdio:['pipe','ignore','ignore'],detached:true});
+  const endpoint='http://127.0.0.1:'+collector.address().port+'/v1/traces';
+  process=spawn(path.resolve(global.process.env.XUR_CONTROL_BINARY||'.build/context/publish/control/Xur.Control'),[],{env:{...global.process.env,OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:endpoint,XUR_MODE:'Installed',XUR_STATE:root,PATH:path.join(root,'bin')+':'+global.process.env.PATH,XUR_RUN:root,XUR_PORT:'18700',XUR_CONSOLE:'stdio'},stdio:['pipe','ignore','ignore'],detached:true});
   for(let n=0;n<100;n++){try{if((await request.get(tls+'/health')).ok())return;}catch{}await new Promise(r=>setTimeout(r,100));}
   throw Error('HTTPS host did not start');
  };
@@ -30,7 +32,16 @@ const assert=require('assert/strict');
   const setupReads=[];
   const library={capturedAt:null,scanning:true,avatarsPending:true,searched:[],warnings:[],
    models:[{name:'Fixture',path:'/models/fixture.gguf',format:'GGUF',files:1,bytes:42,source:'Test'}]};
+  collector=http.createServer(async(req,res)=>{
+   let body='';for await(const chunk of req)body+=chunk;
+   exports.push({url:req.url,headers:req.headers,body});
+   if(exports.length===1){res.statusCode=307;res.setHeader('Location','/redirect');return res.end();}
+   res.setHeader('Content-Type','application/json');res.end('{}');
+  });
+  await new Promise(resolve=>collector.listen(0,'127.0.0.1',resolve));
   agent=http.createServer(async(req,res)=>{
+   if(settingsProbe)await settingsProbe(req.url);
+   if(req.url==='/workloads'&&failWorkloads){res.statusCode=503;return res.end('{}');}
    if(req.url==='/jobs?kind=container-prepare'){
     jobReads++;res.setHeader('Content-Type','application/json');
     return res.end(JSON.stringify(containerJobs));
@@ -115,6 +126,8 @@ const assert=require('assert/strict');
   const redirect=await request.get(plain+'/login',{maxRedirects:0});assert.equal(redirect.status(),308);assert.equal(redirect.headers().location,tls+'/login');
   const rejected=await request.post(plain+'/api/auth/login',{data:{username:'owner',password:'not-a-real-password'},maxRedirects:0});assert.equal(rejected.status(),426);
   const serve=await local('serve.sock','/login');assert.equal(serve.status,200);assert(serve.headers['set-cookie'].some(x=>x.includes('secure')));
+  for(const headers of [redirect.headers(),rejected.headers(),serve.headers,(await local('control.sock','/local/status')).headers])
+   assert.equal(headers.server,undefined,'Manager responses must omit Server on every listener');
   assert.equal((await local('serve.sock','/local/login')).status,404);
   const proxyHeaders={Origin:'https://xur.example.ts.net','X-Forwarded-Host':'xur.example.ts.net','Sec-Fetch-Site':'same-origin'};
   assert.equal((await local('serve.sock','/health',proxyHeaders)).status,200,'Private Serve socket restores the original host');
@@ -413,6 +426,7 @@ const assert=require('assert/strict');
   const wifiIdentity={interface:'wlan0',macAddress:'02:00:00:00:00:30'};
   const wifiConnect={...wifiIdentity,ssid:'Example Home',bssid:'02:00:00:00:00:20',keyManagement:'wpa-psk',password:'  fixture password '};
   const anonymous=await browser.newContext({ignoreHTTPSErrors:true});
+  assert.equal((await anonymous.request.post(tls+'/diagnostics/traces/start')).status(),401);
   for(const action of ['scan','connect','enable']){
    const data=action==='scan'?wifiIdentity:action==='connect'?wifiConnect:{};
    const before=wifiRequests.length;
@@ -452,9 +466,72 @@ const assert=require('assert/strict');
   const cancel=await request.post(tls+'/profiles/cancel',{headers,form:{operationId:'stale-operation'},maxRedirects:0});assert.equal(cancel.status(),302);assert(cancel.headers().location.startsWith('/profiles?error='));
   const css=await request.get(tls+'/setup.css',{headers:{'Accept-Encoding':'br'}});assert.equal(css.status(),200);assert.equal(css.headers()['content-encoding'],'br');assert(css.headers().etag);assert.notEqual(css.headers()['cache-control'],'no-store');
   const cssCached=await request.get(tls+'/setup.css',{headers:{'Accept-Encoding':'br','If-None-Match':css.headers().etag}});assert.equal(cssCached.status(),304);
+  const stylesheet=await page.locator('link[rel=stylesheet][href*="setup."]').first().getAttribute('href');
+  assert.match(stylesheet,/^\/setup\.[\w-]+\.css$/);
+  assert.match((await request.get(tls+stylesheet)).headers()['cache-control'],/immutable/);
+  const font=await request.get(tls+'/fonts/IBMPlexSans.ttf',{headers:{'Accept-Encoding':'br'}});
+  assert.equal(font.headers()['content-encoding'],'br');assert.match(font.headers()['cache-control'],/max-age=3600/);
+  for(const result of [css,cssCached,font,first,cross])assert.equal(result.headers().server,undefined);
+  // Hold each Settings read until all five have arrived. The deadline only
+  // releases hung requests, so this does not depend on a page timing budget.
+  const pending=new Set(['/application-updates','/diagnostics/ssh','/huggingface','/timezone','/ntp']);
+  let release;
+  const barrier=new Promise(resolve=>release=resolve);
+  settingsProbe=url=>{
+   if(!pending.delete(url))return;
+   if(!pending.size)release();
+   return barrier;
+  };
+  const deadline=setTimeout(()=>release([...pending]),5000);
+  const settings=await request.get(tls+'/settings');
+  clearTimeout(deadline);settingsProbe=null;
+  assert.equal(settings.status(),200);
+  assert.equal(pending.size,0,'Settings reads all five agent endpoints');
+  assert.equal(await barrier,undefined,'Settings should issue independent reads concurrently');
   const keyResponse=await request.post(tls+'/api/api-keys',{headers,data:{name:'security test',scope:'diagnostics',days:1}});assert.equal(keyResponse.status(),201);assert.equal(keyResponse.headers()['content-encoding'],undefined);
   const issued=await keyResponse.json();const api=await request.get(tls+'/api/status',{headers:{Authorization:'Bearer '+issued.token}});assert.equal(api.status(),200);
   assert.equal((await request.get(tls+'/api/status',{headers:{Authorization:'Bearer '+issued.token,Origin:'https://evil.example'}})).status(),403);
+  const traceUrl=tls+'/diagnostics/traces';
+  assert.equal((await request.post(traceUrl+'/start')).status(),400);
+  assert.equal((await request.post(traceUrl+'/start',{headers:{...headers,Origin:'https://evil.example'}})).status(),403);
+  assert.equal((await request.get(traceUrl,{headers:{Authorization:'Bearer '+issued.token}})).status(),403);
+  assert.equal((await (await request.get(traceUrl)).json()).id,null);
+  const diagnostics=await context.newPage();
+  await diagnostics.goto(tls+'/diagnostics');
+  await diagnostics.click('#trace-start');
+  await diagnostics.waitForSelector('#trace-stop');
+  assert.equal((await request.post(traceUrl+'/start',{headers})).status(),409);
+  failWorkloads=true;
+  assert.equal((await request.get(tls+'/profiles?token=private-query')).status(),200);
+  failWorkloads=false;
+  await diagnostics.click('#trace-stop');
+  await diagnostics.waitForSelector('#trace-results');
+  assert.match(await diagnostics.locator('#trace-list').innerText(),/GET \/profiles .*2 retries/);
+  assert.match(await diagnostics.locator('#trace-warning').textContent(),/agent/);
+  const download=tls+await diagnostics.locator('#trace-download').getAttribute('href');
+  const result=await request.get(download);
+  assert.equal(result.status(),200);assert.match(result.headers()['cache-control'],/no-store/);
+  const body=await result.text();
+  assert(!body.includes('private-query')&&!body.includes(issued.token)&&!body.includes(csrf));
+  const spans=JSON.parse(body).resourceSpans.flatMap(service=>service.scopeSpans.flatMap(scope=>scope.spans));
+  const profile=spans.find(s=>s.name==='GET /profiles');
+  assert.equal(profile.kind,2);assert.match(profile.traceId,/^[a-f0-9]{32}$/);
+  assert(spans.some(s=>s.name==='Read profile state'&&s.parentSpanId===profile.spanId));
+  assert.equal(exports.length,0);
+  await diagnostics.click('#trace-send');
+  await diagnostics.getByText(/did not confirm receipt/).waitFor();
+  assert.equal(exports.length,1);assert.equal((await (await request.get(download)).text()),body);
+  await diagnostics.click('#trace-send');
+  await diagnostics.getByText(/collector received/).waitFor();
+  assert.equal(exports.length,2);
+  for(const upload of exports){
+   assert.equal(upload.url,'/v1/traces');assert.equal(upload.body,body);
+   assert.equal(upload.headers['content-type'],'application/json');
+   assert(!upload.headers.cookie&&!upload.headers.authorization);
+  }
+  await diagnostics.click('#trace-clear');await diagnostics.waitForSelector('#trace-start');
+  assert.equal((await request.get(download)).status(),404);
+  await diagnostics.close();
   const cached=await page.evaluate(async()=>{const a=await window.xurFetch('/api/status');const b=await window.xurFetch('/api/status');return {first:await a.json(),next:await b.json(),status:b.status};});assert.equal(cached.status,200);assert.deepEqual(cached.first,cached.next);
   let samples=0;await page.route('**/api/network-usage*',async route=>{
    const since=new URL(route.request().url()).searchParams.get('since');samples++;const at=samples===1?'2026-09-19T00:00:00Z':'2026-09-19T00:00:05Z';
@@ -481,5 +558,5 @@ const assert=require('assert/strict');
   assert.equal(passwordSaves,explicitSave?1:0,'Returning through an external link never submits credentials again');
   await returnPage.close();
   console.log(JSON.stringify({suite:'HttpsLogin',result:'Passed',httpRedirect:true,plaintextMutationsDenied:true,oldFormSurvivesRestart:true,secureCookies:true,staleFormRecovery:true,privateServeSocket:true,loginSurvivesRestart:true,externalLinkPersistence:true,legacyStrictCookieRecovery:true,cancelRedirect:true,validatedCompression:true,conditionalPolling:true,liveNotice:true,sharedAgentReads:true,circuitReconnect:true,circuitLogout:true,circuitRestart:true,circuitIsolation:true,liveDeltas:true,privateSetup:true,privateLargeResponseSpool:true,precompressedStaticAssets:true,crossOriginDenied:true}));
- }finally{await stop();agent?.closeAllConnections();if(agent)await new Promise(resolve=>agent.close(resolve));await browser?.close();fs.rmSync(root,{recursive:true,force:true});}
+ }finally{await stop();agent?.closeAllConnections();if(agent)await new Promise(resolve=>agent.close(resolve));collector?.closeAllConnections();collector?.close();await browser?.close();fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e.message);process.exitCode=1;});

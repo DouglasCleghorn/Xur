@@ -13,7 +13,7 @@ public sealed class DiagnosticSsh(string runDirectory,string systemDirectory="/r
     public async Task<bool> ObserveEnabled()
     {
         if(!File.Exists(Override))return Enabled=false;
-        return Enabled=(await Run("systemctl",["is-active","sshd.service"],5)).ExitCode==0;
+        return Enabled=await SystemServices.Active("sshd.service",runner);
     }
     Task<ProcessResult> Run(string exe,string[] args,int timeout=10)=>runner!=null?runner(exe,args,timeout):Processes.Run(exe,args,timeout);
     async Task Require(string exe,string[] args,int timeout=10)

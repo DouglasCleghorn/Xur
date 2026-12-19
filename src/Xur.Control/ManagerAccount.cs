@@ -91,7 +91,16 @@ public sealed class ManagerAccountStore
         try { if(SyncDirectory(fd)!=0)throw new IOException("Could not sync account directory"); }
         finally { CloseDirectory(fd); }
     }
-    [DllImport("libc",EntryPoint="open",SetLastError=true)] static extern int OpenDirectory(string path,int flags);
-    [DllImport("libc",EntryPoint="fsync",SetLastError=true)] static extern int SyncDirectory(int fd);
-    [DllImport("libc",EntryPoint="close")] static extern int CloseDirectory(int fd);
+    [DllImport("libc",EntryPoint="open",SetLastError=true)]
+    private static extern int InteropOpenDirectory(string path,int flags);
+    static int OpenDirectory(string path,int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpenDirectory(path, flags); }
+    [DllImport("libc",EntryPoint="fsync",SetLastError=true)]
+    private static extern int InteropSyncDirectory(int fd);
+    static int SyncDirectory(int fd)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fsync"); return InteropSyncDirectory(fd); }
+    [DllImport("libc",EntryPoint="close")]
+    private static extern int InteropCloseDirectory(int fd);
+    static int CloseDirectory(int fd)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.close"); return InteropCloseDirectory(fd); }
 }

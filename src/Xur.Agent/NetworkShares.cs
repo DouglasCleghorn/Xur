@@ -68,7 +68,14 @@ public sealed class NetworkShares(string stateDirectory,string systemDirectory="
         if(r.ExitCode!=0 || !Regex.IsMatch(r.Output.Trim(),@"\A[a-zA-Z0-9\\_.-]+\.mount\z"))throw new InvalidOperationException("Could not name the SMB mount unit.");
         return r.Output.Trim();
     }
-    readonly record struct MountState(bool Mounted,bool Writable,bool Links);
+    internal readonly record struct MountState(bool Mounted,bool Writable,bool Links)
+    {
+        public static MountState FromOptions(string? options,bool readOnly=false)
+        {
+            var flags=options?.Split(',')??[];
+            return new(true,!readOnly&&flags.Contains("rw"),flags.Contains("mfsymlinks")||flags.Contains("symlink=mfsymlinks"));
+        }
+    }
     async Task<MountState> InspectMount(SmbConnection connection)
     {
         var r=await run("findmnt",["--json","--mountpoint",MountPath(connection.Id),"--output","SOURCE,FSTYPE,OPTIONS"],10);
@@ -77,14 +84,12 @@ public sealed class NetworkShares(string stateDirectory,string systemDirectory="
         foreach(var fs in doc.RootElement.GetProperty("filesystems").EnumerateArray())
         {
             if(fs.GetProperty("fstype").GetString()!="cifs"||fs.GetProperty("source").GetString()!="//"+connection.Server+"/"+connection.Share)continue;
-            var flags=fs.TryGetProperty("options",out var options)?options.GetString()?.Split(',')??[]:[];
-            return new(true,flags.Contains("rw"),flags.Contains("mfsymlinks")||flags.Contains("symlink=mfsymlinks"));
+            return MountState.FromOptions(fs.TryGetProperty("options",out var options)?options.GetString():null);
         }
         return default;
     }
-    async Task<SmbConnectionStatus> ConnectionStatus(SmbConnection c)
+    SmbConnectionStatus ConnectionStatus(SmbConnection c,MountState mount)
     {
-        var mount=await InspectMount(c);
         return new(c,MountPath(c.Id),mount.Mounted,mount.Mounted?null:"Not mounted. Connect or start an assigned workload.",
             NeedsReconnect:!c.ReadOnly&&mount.Writable&&!mount.Links);
     }
@@ -96,20 +101,62 @@ public sealed class NetworkShares(string stateDirectory,string systemDirectory="
         await gate.WaitAsync();try
         {
             var c=Read().Connections.FirstOrDefault(c=>MountPath(c.Id)==destination.Path&&"//"+c.Server+"/"+c.Share==destination.Source);
-            return c!=null&&(await ConnectionStatus(c)).NeedsReconnect?c.Id:null;
+            return c!=null&&ConnectionStatus(c,await InspectMount(c)).NeedsReconnect?c.Id:null;
         }finally{gate.Release();}
+    }
+    // A single mount table read also sees connections with unavailable
+    // capacity. Writable and startup checks still examine live mount options.
+    internal static Dictionary<(string Path,string Source),MountState> CifsMounts(IEnumerable<string> lines)
+    {
+        var result=new Dictionary<(string,string),MountState>();
+        foreach(var line in lines)
+        {
+            var fields=line.Split(' ');
+            var split=Array.IndexOf(fields,"-");
+            if(split<6||fields.Length<split+4)throw new IOException("Invalid mount record.");
+            if(fields[split+1]!="cifs")continue;
+            var key=(StorageMounts.Unescape(fields[4]),StorageMounts.Unescape(fields[split+2]));
+            // The mount can be read-only even when the SMB superblock is writable.
+            result[key]=MountState.FromOptions(fields[split+3],fields[5].Split(',').Contains("ro"));
+        }
+        return result;
+    }
+    async Task<SmbConnectionStatus[]> Connections(Configuration config)
+    {
+        if(config.Connections.Length==0)return [];
+        Dictionary<(string Path,string Source),MountState>? mounts=null;
+        if(runner==null)
+            try{mounts=CifsMounts(File.ReadLines("/proc/self/mountinfo"));}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){ }
+        var connections=new List<SmbConnectionStatus>();
+        foreach(var connection in config.Connections)
+        {
+            var path=MountPath(connection.Id);
+            try
+            {
+                var mount=mounts?.GetValueOrDefault((path,"//"+connection.Server+"/"+connection.Share))??await InspectMount(connection);
+                connections.Add(ConnectionStatus(connection,mount));
+            }
+            catch{connections.Add(new(connection,path,false,"Mount status unavailable."));}
+        }
+        return connections.ToArray();
+    }
+    internal async Task<(SmbConnectionStatus[] Connections,SmbHostedShare[] Hosted)> StorageStatus()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            var config=Read();
+            return (await Connections(config),config.Hosted);
+        }
+        finally{gate.Release();}
     }
     public async Task<NetworkSharesStatus> Status()
     {
         await gate.WaitAsync();try
         {
-            var c=Read();var connections=new List<SmbConnectionStatus>();
-            foreach(var connection in c.Connections)
-            {
-                try{connections.Add(await ConnectionStatus(connection));}
-                catch{connections.Add(new(connection,MountPath(connection.Id),false,"Mount status unavailable."));}
-            }
-            return new(c.Server,c.Hosted,connections.ToArray(),(await run("systemctl",["is-active",Service],5)).ExitCode==0,
+            var c=Read();
+            return new(c.Server,c.Hosted,await Connections(c),await SystemServices.Active(Service,runner),
                 (await run("podman",["image","exists",Image],10)).ExitCode==0,build is {IsCompleted:false},message);
         }finally{gate.Release();}
     }

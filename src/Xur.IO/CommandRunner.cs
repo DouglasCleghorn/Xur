@@ -7,14 +7,21 @@ public sealed record CommandResult(int ExitCode, byte[] Output, byte[] Error);
 /// <summary>Capture stdout separately from stderr and bound the command and its pipe reads.</summary>
 public static class CommandRunner
 {
+    static Process Start(ProcessStartInfo info, Activity? span)
+    {
+        try { return Process.Start(info) ?? throw new IOException("Could not start " + info.FileName); }
+        catch { span?.SetStatus(ActivityStatusCode.Error); throw; }
+    }
+
     public static async Task<int> RunLogged(string executable, IEnumerable<string> arguments, Stream log,
         int seconds = 30, CancellationToken cancellationToken = default)
     {
+        using var span = PlatformTrace.Command(executable);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
         var info = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
-        using var process = Process.Start(info) ?? throw new IOException("Could not start " + executable);
+        using var process = Start(info, span);
         using var gate = new SemaphoreSlim(1);
         async Task Pump(Stream source)
         {
@@ -42,17 +49,20 @@ public static class CommandRunner
         }
         catch
         {
+            span?.SetStatus(ActivityStatusCode.Error);
             deadline.Cancel();
             if (!process.HasExited) process.Kill(true);
             await process.WaitForExitAsync(CancellationToken.None);
             try { await pipes; } catch { }
             throw;
         }
+        if (process.ExitCode != 0) span?.SetStatus(ActivityStatusCode.Error);
         return process.ExitCode;
     }
     public static async Task<CommandResult> Run(string executable, IEnumerable<string> arguments,
         int seconds = 30, CancellationToken cancellationToken = default, byte[]? input = null)
     {
+        using var span = PlatformTrace.Command(executable);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
         var info = new ProcessStartInfo(executable)
@@ -61,7 +71,7 @@ public static class CommandRunner
             RedirectStandardInput = input is not null
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
-        using var process = Process.Start(info) ?? throw new IOException("Could not start " + executable);
+        using var process = Start(info, span);
         using var output = new MemoryStream();
         using var error = new MemoryStream();
         var readOutput = process.StandardOutput.BaseStream.CopyToAsync(output, deadline.Token);
@@ -78,11 +88,13 @@ public static class CommandRunner
         }
         catch
         {
+            span?.SetStatus(ActivityStatusCode.Error);
             if (!process.HasExited) process.Kill(entireProcessTree: true);
             await process.WaitForExitAsync(CancellationToken.None);
             try { await Task.WhenAll(readOutput, readError); } catch { }
             throw;
         }
+        if (process.ExitCode != 0) span?.SetStatus(ActivityStatusCode.Error);
         return new(process.ExitCode, output.ToArray(), error.ToArray());
     }
 }

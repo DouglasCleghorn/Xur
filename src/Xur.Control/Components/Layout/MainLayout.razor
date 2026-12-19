@@ -24,18 +24,18 @@
         {
             @if(Context != null)
             {
-                <script src="/live.js"></script>
+                <script src="/@Assets["live.js"]"></script>
                 <script src="/@Assets["_framework/blazor.web.js"]" autostart="false"></script>
                 <p id="components-reconnect-modal" role="status" hidden>Reconnecting to Xur…</p>
                 <LivePanel @rendermode="RenderMode.InteractiveServer" />
-                <script src="/update-window.js" defer></script>
+                <script src="/@Assets["update-window.js"]" defer></script>
             }
             else { <UpdateWindowNotice /> }
         }
         @Body
     </main>
 </div>
-@if(!Device.Installer) { <ProfileSwitcher /><script src="/profile-switcher.js" defer></script> }
+@if(!Device.Installer) { <ProfileSwitcher /><script src="/@Assets["profile-switcher.js"]" defer></script> }
 
 @code {
     [CascadingParameter] HttpContext? Context { get; set; }

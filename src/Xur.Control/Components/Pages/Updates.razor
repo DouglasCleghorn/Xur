@@ -7,7 +7,7 @@
     @foreach(var result in operation.Results) { <p><strong>@result.Name:</strong> @result.Message</p> }
     </section>
 }
-@if(!Device.Installer) { <script src="/application-updates.js" data-all="@(all?.Busy==true?Canonical.Hash(all):null)" defer></script> }
+@if(!Device.Installer) { <script src="/@Assets["application-updates.js"]" data-all="@(all?.Busy==true?Canonical.Hash(all):null)" defer></script> }
 
 @if(Device.Installer) { <p>Updates are available after installation.</p> }
 @if(!Device.Installer && application!=null)
@@ -113,9 +113,10 @@ else if(state!=null)
     protected override async Task OnInitializedAsync()
     {
         if(Device.Installer)return;
-        try {all=await Device.Agent.GetFromJsonAsync<UpdateAllStatus>("/update-all");}catch{}
-        try {application=await Device.Agent.GetFromJsonAsync<ApplicationUpdateStatus>("/application-updates");}catch{}
-        try {state=await Device.Agent.GetFromJsonAsync<OsUpdateStatus>("/updates");}catch{}
-        try {tools=await Device.Agent.GetFromJsonAsync<ToolUpdateInfo[]>("/tool-updates");}catch{}
+        async Task ReadAll(){try{all=await Device.Agent.GetFromJsonAsync<UpdateAllStatus>("/update-all");}catch{}}
+        async Task Application(){try{application=await Device.Agent.GetFromJsonAsync<ApplicationUpdateStatus>("/application-updates");}catch{}}
+        async Task Os(){try{state=await Device.Agent.GetFromJsonAsync<OsUpdateStatus>("/updates");}catch{}}
+        async Task Tools(){try{tools=await Device.Agent.GetFromJsonAsync<ToolUpdateInfo[]>("/tool-updates");}catch{}}
+        await Task.WhenAll(ReadAll(),Application(),Os(),Tools());
     }
 }

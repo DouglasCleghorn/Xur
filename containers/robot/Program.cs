@@ -1,5 +1,6 @@
 using Xur.Robot;
 var builder=WebApplication.CreateSlimBuilder(args);
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 builder.Services.ConfigureHttpJsonOptions(options=>options.SerializerOptions.TypeInfoResolverChain.Insert(0,RobotJson.Default));
 builder.Services.AddSignalR(options=>options.MaximumReceiveMessageSize=16*1024).AddJsonProtocol(options=>options.PayloadSerializerOptions.TypeInfoResolverChain.Insert(0,RobotJson.Default));
 var socket=Environment.GetEnvironmentVariable("XUR_ROBOT_SOCKET")??"/run/xur/robot-web/app.sock";

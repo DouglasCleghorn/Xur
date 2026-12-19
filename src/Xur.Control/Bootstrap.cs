@@ -160,10 +160,17 @@ public sealed class Appliance
     public string BootId { get; } = File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
     readonly Func<string,string[],int,Task<ProcessResult>>? commandRunner;
     readonly Func<NetworkAdapter[]>? networkObserver;
+    readonly HttpClient? tailscaled;
     public Appliance(Func<string,string[],int,Task<ProcessResult>>? commandRunner=null,Func<NetworkAdapter[]>? networkObserver=null)
     {
         this.commandRunner=commandRunner;this.networkObserver=networkObserver;
         Agent = LocalClient.Create(Path.Combine(RunDirectory,"agent.sock"));
+        var socket=Environment.GetEnvironmentVariable("XUR_TAILSCALED_SOCKET");
+        if(commandRunner==null && (socket!=null || RunDirectory=="/run/xur"))
+        {
+            tailscaled=Xur.IO.HttpClients.Unix(socket??"/run/tailscale/tailscaled.sock",TimeSpan.FromSeconds(3));
+            tailscaled.BaseAddress=new Uri("http://local-tailscaled.sock/");
+        }
         var adminFile = Path.Combine(StateDirectory, "administrator.json");
         if(File.Exists(adminFile))
             try { using var doc=JsonDocument.Parse(File.ReadAllText(adminFile)); ConfirmedAdministrator=doc.RootElement.GetProperty("login").GetString(); } catch { }
@@ -192,18 +199,35 @@ public sealed class Appliance
     { try { return await Agent.GetFromJsonAsync<JsonElement>("/status"); } catch { return null; } }
     public async Task<Inventory?> Inventory()
     { try { return await Agent.GetFromJsonAsync<Inventory>("/disks"); } catch { return null; } }
+    async Task<JsonDocument> TailscaleStatus()
+    {
+        if(tailscaled!=null)
+        {
+            using var span=RequestTrace.Source.StartActivity("Tailscale LocalAPI status");
+            try
+            {
+                var status=JsonDocument.Parse(await tailscaled.GetStringAsync("/localapi/v0/status?peers=false"));
+                if(status.RootElement.ValueKind==JsonValueKind.Object && status.RootElement.TryGetProperty("BackendState",out _))return status;
+                status.Dispose();
+            }
+            catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException)
+            {span?.SetStatus(ActivityStatusCode.Error);}
+        }
+        var result=await Command("tailscale",["status","--json"],10);
+        if(result.ExitCode!=0)throw new IOException("Tailscale status is unavailable.");
+        return JsonDocument.Parse(result.StandardOutput);
+    }
     public async Task RefreshTailscale()
     {
         if(Installer){TailscaleState="Available after installation";TailUrl="";TailIdentity="";TailServeReady=false;TailServeStatus="Available after installation";return;}
         try
         {
-            var result = await Command("tailscale",["status","--json"],10);
-            if (result.ExitCode != 0) { TailscaleState="Unavailable"; TailUrl=""; TailIdentity=""; TailServeReady=false;nextServeCheck=default;TailServeStatus="Not connected";return; }
-            using var doc = JsonDocument.Parse(result.Output); var root = doc.RootElement;
+            using var doc = await TailscaleStatus(); var root = doc.RootElement;
             TailscaleState = root.GetProperty("BackendState").GetString() ?? "Unknown";
             if (TailscaleState != "Running") { TailUrl=""; TailIdentity=""; TailServeReady=false;nextServeCheck=default;TailServeStatus="Not connected";return; }
             TailLoginUrl = "";
             var self = root.GetProperty("Self");
+            TailIdentity = "";
             var dns = self.GetProperty("DNSName").GetString()?.TrimEnd('.') ?? "";
             var url = Uri.CheckHostName(dns) == UriHostNameType.Dns ? "https://" + dns + "/" : "";
             if (url != TailUrl) TailServeReady = false;
@@ -288,7 +312,7 @@ public sealed class Appliance
                 // The claim is kept in memory for the authenticated page and local console only.
                 var info = new ProcessStartInfo("tailscale") { RedirectStandardOutput = true, RedirectStandardError = true };
                 foreach (var arg in new[]{"up","--qr","--qr-format=small","--hostname="+hostname,"--accept-dns=false"}) info.ArgumentList.Add(arg);
-                using var process = Process.Start(info) ?? throw new IOException();
+                using var process = Xur.IO.PlatformTrace.Start(info);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
                 async Task Relay(StreamReader input)
                 {

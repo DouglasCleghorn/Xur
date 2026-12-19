@@ -30,3 +30,77 @@
  });
  refresh.addEventListener('click',load);load();
 })();
+
+(() => {
+    const panel = document.getElementById('request-traces');
+    if (!panel) return;
+    const field = name => panel.querySelector('#trace-' + name);
+    const base = '/diagnostics/traces';
+    let id, timer, expiry, busy = false;
+    function show(state) {
+        clearTimeout(expiry);
+        id = state.id;
+        const results = state.summary;
+        field('start').hidden = !!id;
+        field('stop').hidden = !id || !!results;
+        field('download').hidden = field('clear').hidden = !results;
+        field('send').hidden = !results || !state.collector;
+        field('status').textContent = !id ? 'Capture is off.' : results
+            ? 'Capture complete · ' + results.count + ' spans'
+            : 'Recording · ' + state.secondsLeft + ' seconds left';
+        const warnings = [];
+        if (state.unavailable?.length) warnings.push('No spans available from ' + state.unavailable.join(' or ') + '.');
+        if (results?.dropped) warnings.push(results.dropped + ' spans dropped because the capture buffer filled.');
+        field('warning').hidden = !warnings.length;
+        field('warning').textContent = warnings.join(' ');
+        field('results').hidden = !results?.slowest.length;
+        field('list').replaceChildren();
+        if (results) {
+            expiry = setTimeout(() => update(), state.expiresInSeconds * 1000 + 500);
+            field('download').href = base + '/' + id + '/download';
+            for (const row of results.slowest) {
+                const item = document.createElement('li'), route = document.createElement('code');
+                route.textContent = row.name;
+                item.append(route, ' · HTTP ' + row.statusCode + ' · ' + Math.round(row.milliseconds) + ' ms');
+                if (row.dependency) item.append(' · ' + row.dependency + ' (' + Math.round(row.dependencyMs) + ' ms)');
+                for (const [op, label] of [[row.commands, 'command'], [row.native, 'native call']]) {
+                    if (!op) continue;
+                    const duration = op.milliseconds < 1 ? '<1' : Math.round(op.milliseconds);
+                    item.append(' · ' + op.count + ' ' + label + (op.count === 1 ? ' ' : 's, longest ') +
+                        op.service + ' ' + op.name + ' (' + duration + ' ms)');
+                }
+                if (row.retries) item.append(' · ' + row.retries + (row.retries === 1 ? ' retry' : ' retries') +
+                    ' (' + Math.round(row.retryMs) + ' ms waiting)');
+                field('list').append(item);
+            }
+        } else if (id) timer = setTimeout(() => update(), Math.min(5000, Math.max(500, state.secondsLeft * 1000)));
+    }
+    async function update(action) {
+        if (busy) return;
+        busy = true;
+        clearTimeout(timer);
+        const buttons = panel.querySelectorAll('button');
+        buttons.forEach(button => button.disabled = true);
+        const message = field('message');
+        message.textContent = action === 'send' ? 'Sending trace…' : '';
+        try {
+            const url = action ? base + '/' + (action === 'start' ? '' : id + '/') + action : base;
+            const response = await window.xurFetch(url, {method:action ? 'POST' : 'GET'});
+            if (response.status === 409) {
+                show(await (await window.xurFetch(base)).json());
+                message.textContent = 'Capture changed or expired. Review the current status.';
+            } else if (!response.ok) {
+                message.textContent = (await response.json()).error || 'Could not update capture. Refresh Diagnostics to retry.';
+            } else if (action === 'send') {
+                message.textContent = 'The collector received the trace.';
+            } else show(await response.json());
+        } catch {
+            message.textContent = 'Could not reach the capture service. Refresh Diagnostics to retry.';
+        } finally {
+            busy = false;
+            buttons.forEach(button => button.disabled = false);
+        }
+    }
+    for (const action of ['start','stop','send','clear']) field(action).addEventListener('click', () => update(action));
+    update();
+})();

@@ -596,21 +596,38 @@ def configure_mcp(connection):
     atomic(directory / "connection.json", json.dumps(connection))
 
 
+def account_status(provider):
+    state, message = account(provider)
+    identifier = None
+    if provider == "codex":
+        try:
+            identifier = codex_subscription()
+        except SetupError as error:
+            message += " " + str(error)
+    return dict(state=state, message=message, provider=provider, providerInstanceId=identifier)
+
+
+def local_status(provider):
+    if provider not in ("codex", "claude", "opencode"):
+        raise SetupError("Unknown local provider.")
+    try:
+        return account_status(provider)
+    except Exception:
+        return dict(state="Failed", message="Could not check the local harness.", provider=provider)
+
+
 def main():
     payload = json.loads(sys.stdin.buffer.readline(65537))
     action, provider = payload["action"], payload.get("provider", "")
     if action == "mcp-connect":
         configure_mcp(payload["mcp"])
         emit("Succeeded", "Xur MCP connected. Start a new T3 thread to load its tools.")
+    elif action == "statuses":
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            print(json.dumps(list(pool.map(local_status, payload["providers"]))), flush=True)
     elif action == "status":
-        state, message = account(provider)
-        identifier = None
-        if provider == "codex":
-            try:
-                identifier = codex_subscription()
-            except SetupError as error:
-                message += " " + str(error)
-        emit(state, message, providerInstanceId=identifier)
+        emit(**account_status(provider))
     elif action == "install":
         install(provider)
     elif action in ("login", "login-browser"):

@@ -223,18 +223,55 @@ public sealed partial class DirectoryTree : IDisposable
         public readonly bool Unchanged(Metadata other) => SameFile(other) && Size == other.Size && ModifiedSeconds == other.ModifiedSeconds && ModifiedNanoseconds == other.ModifiedNanoseconds;
     }
     [LibraryImport("libc", EntryPoint = "syscall", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial nint Openat2(nint number, SafeFileHandle parent, string path, ref OpenHow how, nuint size);
-    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int OpenNative(string path, int flags);
-    [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Statx(SafeFileHandle fd, string path, int flags, uint mask, out Metadata metadata);
+    private static partial nint InteropOpenat2(nint number, SafeFileHandle parent, string path, ref OpenHow how, nuint size);
+    private static nint Openat2(nint number, SafeFileHandle parent, string path, ref OpenHow how, nuint size)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.openat2"); return InteropOpenat2(number, parent, path, ref how, size); }
+    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int InteropOpenNative(string path, int flags);
+    private static int OpenNative(string path, int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpenNative(path, flags); }
+    [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int InteropStatx(SafeFileHandle fd, string path, int flags, uint mask, out Metadata metadata);
+    private static int Statx(SafeFileHandle fd, string path, int flags, uint mask, out Metadata metadata)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.statx"); return InteropStatx(fd, path, flags, mask, out metadata); }
     [LibraryImport("libc", EntryPoint = "fgetxattr", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial nint Fgetxattr(SafeFileHandle fd, string name, [Out] byte[] value, nuint size);
-    [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)] private static partial int Fcntl(SafeFileHandle fd, int operation, int minimum);
-    [LibraryImport("libc", EntryPoint = "fdopendir", SetLastError = true)] private static partial IntPtr Fdopendir(int fd);
-    [LibraryImport("libc", EntryPoint = "readdir64", SetLastError = true)] private static partial IntPtr Readdir(IntPtr directory);
-    [LibraryImport("libc", EntryPoint = "closedir")] private static partial int Closedir(IntPtr directory);
-    [LibraryImport("libc", EntryPoint = "unlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Unlinkat(SafeFileHandle fd, string name, int flags);
-    [LibraryImport("libc", EntryPoint = "mkdirat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Mkdirat(SafeFileHandle fd, string name, uint mode);
-    [LibraryImport("libc", EntryPoint = "readlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial nint Readlinkat(SafeFileHandle fd, string name, [Out] byte[] bytes, nuint size);
-    [LibraryImport("libc", EntryPoint = "symlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Symlinkat(string target, SafeFileHandle fd, string name);
-    [LibraryImport("libc", EntryPoint = "renameat2", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Renameat2(SafeFileHandle source, string name, SafeFileHandle destination, string target, uint flags);
+    private static partial nint InteropFgetxattr(SafeFileHandle fd, string name, [Out] byte[] value, nuint size);
+    private static nint Fgetxattr(SafeFileHandle fd, string name, byte[] value, nuint size)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fgetxattr"); return InteropFgetxattr(fd, name, value, size); }
+    [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+    private static partial int InteropFcntl(SafeFileHandle fd, int operation, int minimum);
+    private static int Fcntl(SafeFileHandle fd, int operation, int minimum)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fcntl"); return InteropFcntl(fd, operation, minimum); }
+    [LibraryImport("libc", EntryPoint = "fdopendir", SetLastError = true)]
+    private static partial IntPtr InteropFdopendir(int fd);
+    private static IntPtr Fdopendir(int fd)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.fdopendir"); return InteropFdopendir(fd); }
+    [LibraryImport("libc", EntryPoint = "readdir64", SetLastError = true)]
+    private static partial IntPtr InteropReaddir(IntPtr directory);
+    private static IntPtr Readdir(IntPtr directory)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.readdir64"); return InteropReaddir(directory); }
+    [LibraryImport("libc", EntryPoint = "closedir")]
+    private static partial int InteropClosedir(IntPtr directory);
+    private static int Closedir(IntPtr directory)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.closedir"); return InteropClosedir(directory); }
+    [LibraryImport("libc", EntryPoint = "unlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int InteropUnlinkat(SafeFileHandle fd, string name, int flags);
+    private static int Unlinkat(SafeFileHandle fd, string name, int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.unlinkat"); return InteropUnlinkat(fd, name, flags); }
+    [LibraryImport("libc", EntryPoint = "mkdirat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int InteropMkdirat(SafeFileHandle fd, string name, uint mode);
+    private static int Mkdirat(SafeFileHandle fd, string name, uint mode)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.mkdirat"); return InteropMkdirat(fd, name, mode); }
+    [LibraryImport("libc", EntryPoint = "readlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint InteropReadlinkat(SafeFileHandle fd, string name, [Out] byte[] bytes, nuint size);
+    private static nint Readlinkat(SafeFileHandle fd, string name, byte[] bytes, nuint size)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.readlinkat"); return InteropReadlinkat(fd, name, bytes, size); }
+    [LibraryImport("libc", EntryPoint = "symlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int InteropSymlinkat(string target, SafeFileHandle fd, string name);
+    private static int Symlinkat(string target, SafeFileHandle fd, string name)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.symlinkat"); return InteropSymlinkat(target, fd, name); }
+    [LibraryImport("libc", EntryPoint = "renameat2", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int InteropRenameat2(SafeFileHandle source, string name, SafeFileHandle destination, string target, uint flags);
+    private static int Renameat2(SafeFileHandle source, string name, SafeFileHandle destination, string target, uint flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.renameat2"); return InteropRenameat2(source, name, destination, target, flags); }
 }

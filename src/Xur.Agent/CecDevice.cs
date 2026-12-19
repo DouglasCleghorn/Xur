@@ -74,6 +74,12 @@ public sealed class CecDevice:ICecDevice
         if((message[50]&1)==0)throw new InvalidOperationException("The TV did not acknowledge the CEC power command. Enable CEC on the TV and check the connection.");
     }
     public void Dispose()=>handle.Dispose();
-    [DllImport("libc",EntryPoint="open",SetLastError=true)]static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)]string path,int flags);
-    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)]static extern int Ioctl(SafeFileHandle fd,uint request,[In,Out]byte[] data);
+    [DllImport("libc",EntryPoint="open",SetLastError=true)]
+    private static extern int InteropOpen([MarshalAs(UnmanagedType.LPUTF8Str)]string path,int flags);
+    static int Open(string path,int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags); }
+    [DllImport("libc",EntryPoint="ioctl",SetLastError=true)]
+    private static extern int InteropIoctl(SafeFileHandle fd,uint request,[In,Out]byte[] data);
+    static int Ioctl(SafeFileHandle fd,uint request,byte[] data)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ioctl"); return InteropIoctl(fd, request, data); }
 }

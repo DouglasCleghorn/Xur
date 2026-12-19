@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 
 namespace Xur.IO;
@@ -6,6 +7,7 @@ namespace Xur.IO;
 public sealed class HttpRetryHandler(HttpMessageHandler inner, int retries = 2,
     TimeSpan? baseDelay = null, TimeSpan? maximumWait = null) : DelegatingHandler(inner)
 {
+    static readonly ActivitySource Traces = new("Xur.IO.HttpRetryHandler");
     readonly TimeSpan delay = baseDelay ?? TimeSpan.FromMilliseconds(200);
     readonly TimeSpan waitLimit = maximumWait ?? TimeSpan.FromSeconds(2);
 
@@ -42,6 +44,7 @@ public sealed class HttpRetryHandler(HttpMessageHandler inner, int retries = 2,
                 return response;
             }
             response?.Dispose();
+            using var backoff = Traces.StartActivity("HTTP retry wait");
             await Task.Delay(pause < TimeSpan.Zero ? TimeSpan.Zero : pause, cancellationToken);
         }
     }

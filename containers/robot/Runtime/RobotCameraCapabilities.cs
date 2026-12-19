@@ -40,6 +40,7 @@ public sealed class RobotCameraCapabilities
     {
         var info=new ProcessStartInfo(executable){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var argument in arguments)info.ArgumentList.Add(argument);
+        using var span = Xur.IO.PlatformTrace.Command(info.FileName);
         using var process=Process.Start(info)??throw new IOException("Could not start v4l2-ctl.");
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
         // Drain both pipes, retaining only enough to identify/report truncation.

@@ -3,6 +3,7 @@ FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /source
 COPY global.json Directory.Build.props ./
+COPY src/Xur.IO/PlatformTrace.cs src/Xur.IO/PlatformTrace.cs
 COPY containers/robot/Xur.Robot.csproj containers/robot/packages.lock.json containers/robot/libman.json containers/robot/
 COPY containers/robot-cluster/Shared/ containers/robot-cluster/Shared/
 RUN dotnet restore containers/robot/Xur.Robot.csproj --locked-mode -r linux-x64

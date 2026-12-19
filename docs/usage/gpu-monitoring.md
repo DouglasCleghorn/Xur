@@ -21,8 +21,18 @@ when its tab is hidden; collection continues. Identity uses
 PCI or VMBus/sysfs paths, never a transient GPU index. A changed device list causes
 a page refresh; reading/assignment changes update in place.
 
-NVIDIA uses the real `nvidia-smi --query --xml-format` output. AMD/Intel and other
-DRM devices expose available values through native sysfs/hwmon attributes. Values
+Pages share the latest sample. The agent refreshes hardware inventory about once
+a minute and can serve the previous inventory for up to two minutes during a
+refresh. It checks topology every five minutes, sooner if a card changes or
+the last check failed. Benchmarks take fresh sensor readings. Workload planning,
+assignment and release checks query the current hardware.
+
+For NVIDIA, the agent opens the driver's [NVML library](https://docs.nvidia.com/deploy/nvml-api/latest/nvml-api-reference.html)
+on demand and reuses handles by PCI address. It checks the UUID before reading
+an identified card and discards handles on device loss. If native readings fail,
+one `nvidia-smi --query --xml-format` call covers all affected cards in a sample.
+Detailed NVLink checks and diagnostic probes still use `nvidia-smi`.
+AMD, Intel and other DRM devices expose available values through sysfs/hwmon. Values
 that the driver does not report remain null/Not reported, including virtual
 adapters with no dedicated-memory or power sensor. NVIDIA process memory comes
 from vendor output; DRM process ownership also inspects real open device nodes.
@@ -30,8 +40,9 @@ Only process names from `/proc/<pid>/comm` are displayed, never command argument
 
 `GET /api/gpus?minutes=15|60|1440` is authenticated. Installer mode disables it.
 
-Tests cover NVIDIA XML variants, native sensor unit conversion, missing values,
-and stable PCI matching with fixtures. Installed VM tests cover actual DRM
+Tests use a simulated NVML library to check handle reuse, memory layouts, fresh
+sensor readings, process lists and fallback. Other fixtures cover NVIDIA XML
+variants, sensor unit conversion and missing values. Installed VM tests cover actual DRM
 inventory, workstation assignment, history sampling, authentication, and responsive
 layouts. Four-card chart screenshots are explicitly browser-only layout fixtures;
 they are not physical GPU measurement evidence.

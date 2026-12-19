@@ -75,8 +75,8 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
         {
             Workload? w;try{w=JsonSerializer.Deserialize<Workload>(await File.ReadAllTextAsync(p));}catch{continue;}
             if(w?.Recipe.Kind!="Workstation")continue;
-            var state=await RunProcess("systemctl",["show","xur-station-"+w.Id+".service","--property=ActiveState","--value"],5);
-            if(state.ExitCode==0 && state.Output.Trim() is "active" or "activating" or "deactivating")foreach(var pci in w.Gpus)result.Add(pci);
+            var state=await SystemServices.State("xur-station-"+w.Id+".service",runner);
+            if(state is "active" or "activating" or "deactivating")foreach(var pci in w.Gpus)result.Add(pci);
         }
         return result;
     }
@@ -86,8 +86,8 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
         {
             handingOff.Add(pci);
             var r=await RunProcess("systemctl",["stop",Unit(pci)],20);
-            var state=await RunProcess("systemctl",["show",Unit(pci),"--property=ActiveState","--value"],5);
-            if(state.ExitCode==0 && state.Output.Trim() is not ("inactive" or "failed" or ""))throw new InvalidOperationException("The display console has not released the selected GPU.");
+            var state=await SystemServices.State(Unit(pci),runner);
+            if(state is not ("inactive" or "failed" or ""))throw new InvalidOperationException("The display console has not released the selected GPU.");
         }finally{gate.Release();}
     }
     public async Task FinishHandoff(string pci)
@@ -103,10 +103,8 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
             var gpus=observer!=null?await observer():await GpuInventory.Observe(probeRuntime:false);var desktops=await DesktopCards();
             var wanted=gpus.Where(g=>!desktops.Contains(g.Pci)&&(g.Cards?.Length??0)>0&&(g.Displays?.Length??0)>0).ToArray();
             foreach(var pci in recovery.Keys.Where(p=>!wanted.Any(g=>g.Pci==p)).ToArray())recovery.Remove(pci);
-            var units=await RunProcess("systemctl",["list-units","--all","--plain","--no-legend","xur-console-*.service"],5);
-            foreach(var line in units.Output.Split('\n',StringSplitOptions.RemoveEmptyEntries))
+            foreach(var unit in await SystemServices.Consoles(runner))
             {
-                var unit=line.Split(' ',StringSplitOptions.RemoveEmptyEntries)[0];
                 if(unit.StartsWith("xur-console-")&&!wanted.Any(g=>Unit(g.Pci)==unit))await RunProcess("systemctl",["stop",unit],20);
             }
             foreach(var gpu in wanted)
@@ -117,15 +115,15 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
                 var mode=startupRecovery.Mode(gpu,card,sysRoot);
                 var safePower=File.Exists(SafePower(gpu.Pci));
                 if(mode.Length>0)fontSize=FontSize([mode]);
-                if((await RunProcess("systemctl",["is-active",Unit(gpu.Pci)],5)).ExitCode==0)
+                if(await SystemServices.Active(Unit(gpu.Pci),runner))
                 {
-                    var environment=await RunProcess("systemctl",["show",Unit(gpu.Pci),"--property=Environment","--value"],5);
+                    var environment=await SystemServices.EnvironmentOf(Unit(gpu.Pci),runner);
                     var sleeping=File.Exists(Path.Combine(runDirectory,"console-sleep"))
                         || (gpu.Displays??[]).All(d=>File.Exists(DisplayPower.SleepMarker(runDirectory,d)));
                     if(sleeping)recovery.Remove(gpu.Pci);
                     var startup=!sleeping && await startupRecovery.Due(gpu,RunProcess);
                     var recover=(!sleeping && NeedsRecovery(gpu,card))||startup;
-                    if(!recover&&environment.Output.Contains("XUR_CONSOLE_BUNDLE="+ApplicationIdentity.Id)&&environment.Output.Contains("XUR_CONSOLE_CARD="+card+" ")&&environment.Output.Contains("XUR_CONSOLE_MODE="+mode+" ")&&environment.Output.Contains("XUR_CONSOLE_FONT="+fontSize+" ")&&environment.Output.Contains("XUR_CONSOLE_OUTPUTS="+outputs+" ")&&environment.Output.Contains("XUR_CONSOLE_FAULT="+Fault(gpu.Pci)+" ")&&environment.Output.Contains("XUR_CONSOLE_NO_DPMS=1")==safePower)continue;
+                    if(!recover&&environment.Contains("XUR_CONSOLE_BUNDLE="+ApplicationIdentity.Id)&&environment.Contains("XUR_CONSOLE_CARD="+card+" ")&&environment.Contains("XUR_CONSOLE_MODE="+mode+" ")&&environment.Contains("XUR_CONSOLE_FONT="+fontSize+" ")&&environment.Contains("XUR_CONSOLE_OUTPUTS="+outputs+" ")&&environment.Contains("XUR_CONSOLE_FAULT="+Fault(gpu.Pci)+" ")&&environment.Contains("XUR_CONSOLE_NO_DPMS=1")==safePower)continue;
                     if(startup)startupRecovery.Consume(gpu); // Persist before acting, including across agent restarts.
                     var stopped=await RunProcess("systemctl",["stop",Unit(gpu.Pci)],20);
                     if(stopped.ExitCode!=0){Error="Display console did not stop for recovery.";continue;}

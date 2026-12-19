@@ -27,8 +27,9 @@ public static class StationScreenshot
         StationAccounts.ValidateForStop(w);
         var user=StationAccounts.Username(w);
         if(!ProfilePolicy.UserName(user))throw new InvalidOperationException("Invalid workstation user.");
-        var identity=await Run("id",["-u",user],5);
-        if(identity.ExitCode!=0||!int.TryParse(Encoding.UTF8.GetString(identity.Output).Trim(),out var uid)||uid<1000||uid>=65534||w.User is {Temporary:false} account&&account.Uid!=uid)
+        var identity=runner==null?null:await Run("id",["-u",user],5);
+        var value=identity==null?HostAccount.Require(user).Uid.ToString():Encoding.UTF8.GetString(identity.Output).Trim();
+        if(identity is {ExitCode:not 0}||!int.TryParse(value,out var uid)||uid<1000||uid>=65534||w.User is {Temporary:false} account&&account.Uid!=uid)
             throw new InvalidOperationException("The workstation user session is unavailable.");
         var environment=await Run("runuser",["-u",user,"--","env","XDG_RUNTIME_DIR=/run/user/"+uid,"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/"+uid+"/bus","systemctl","--user","show-environment"],5);
         var wayland=Encoding.UTF8.GetString(environment.Output).Split('\n').FirstOrDefault(l=>l.StartsWith("WAYLAND_DISPLAY="))?[16..];

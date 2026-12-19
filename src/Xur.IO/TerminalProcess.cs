@@ -18,6 +18,7 @@ public static partial class TerminalProcess
     }
     public static int Run(string executable, string[] arguments, Action<string> feed)
     {
+        using var span = PlatformTrace.Command(executable);
         var master = PosixOpenpt(2 | 0x100 | 0x80000);
         if (master < 0) return Execute(executable,arguments);
         using var terminal = new SafeFileHandle(master,true);
@@ -88,20 +89,68 @@ public static partial class TerminalProcess
     // glibc's public posix_spawn_file_actions_t layout on Linux x64/arm64.
     [StructLayout(LayoutKind.Sequential)] struct Actions { public int Allocated, Used; public nint Items; public long Reserved0,Reserved1,Reserved2,Reserved3,Reserved4,Reserved5,Reserved6,Reserved7; }
     [StructLayout(LayoutKind.Sequential)] struct Window {public ushort Rows,Columns,Xpixels,Ypixels;}
-    [LibraryImport("libc",EntryPoint="posix_openpt",SetLastError=true)] private static partial int PosixOpenpt(int flags);
-    [LibraryImport("libc",EntryPoint="grantpt",SetLastError=true)] private static partial int Grantpt(SafeFileHandle fd);
-    [LibraryImport("libc",EntryPoint="unlockpt",SetLastError=true)] private static partial int Unlockpt(SafeFileHandle fd);
-    [LibraryImport("libc",EntryPoint="ptsname_r")] private static partial int Ptsname(SafeFileHandle fd,[Out]byte[] name,nuint length);
-    [LibraryImport("libc",EntryPoint="open",SetLastError=true,StringMarshalling=StringMarshalling.Utf8)] private static partial int Open(string path,int flags);
-    [LibraryImport("libc",EntryPoint="ioctl",SetLastError=true)] private static partial int Ioctl(SafeFileHandle fd,nuint operation,ref Window size);
-    [LibraryImport("libc",EntryPoint="posix_spawn_file_actions_init")] private static partial int ActionsInit(ref Actions actions);
-    [LibraryImport("libc",EntryPoint="posix_spawn_file_actions_adddup2")] private static partial int ActionsDup(ref Actions actions,int fd,int target);
-    [LibraryImport("libc",EntryPoint="posix_spawn_file_actions_destroy")] private static partial int ActionsDestroy(ref Actions actions);
-    [LibraryImport("libc",EntryPoint="posix_spawn",StringMarshalling=StringMarshalling.Utf8)] private static partial int Spawn(out int pid,string executable,ref Actions actions,nint attributes,nint argv,nint env);
-    [LibraryImport("libc",EntryPoint="read",SetLastError=true)] private static partial nint Read(SafeFileHandle fd,[Out]byte[] bytes,nuint length);
-    [LibraryImport("libc",EntryPoint="waitpid",SetLastError=true)] private static partial int Waitpid(int pid,out int status,int options);
-    [LibraryImport("libc",EntryPoint="kill",SetLastError=true)] private static partial int Kill(int pid,int signal);
-    [LibraryImport("libc",EntryPoint="signal")] private static partial nint Signal(int signal,nint handler);
-    [LibraryImport("libc",EntryPoint="getpid")] private static partial int Getpid();
-    [LibraryImport("libc",EntryPoint="execv",SetLastError=true,StringMarshalling=StringMarshalling.Utf8)] private static partial int Exec(string executable,nint argv);
+    [LibraryImport("libc",EntryPoint="posix_openpt",SetLastError=true)]
+    private static partial int InteropPosixOpenpt(int flags);
+    private static int PosixOpenpt(int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.posix_openpt"); return InteropPosixOpenpt(flags); }
+    [LibraryImport("libc",EntryPoint="grantpt",SetLastError=true)]
+    private static partial int InteropGrantpt(SafeFileHandle fd);
+    private static int Grantpt(SafeFileHandle fd)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.grantpt"); return InteropGrantpt(fd); }
+    [LibraryImport("libc",EntryPoint="unlockpt",SetLastError=true)]
+    private static partial int InteropUnlockpt(SafeFileHandle fd);
+    private static int Unlockpt(SafeFileHandle fd)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.unlockpt"); return InteropUnlockpt(fd); }
+    [LibraryImport("libc",EntryPoint="ptsname_r")]
+    private static partial int InteropPtsname(SafeFileHandle fd,[Out]byte[] name,nuint length);
+    private static int Ptsname(SafeFileHandle fd,byte[] name,nuint length)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ptsname_r"); return InteropPtsname(fd, name, length); }
+    [LibraryImport("libc",EntryPoint="open",SetLastError=true,StringMarshalling=StringMarshalling.Utf8)]
+    private static partial int InteropOpen(string path,int flags);
+    private static int Open(string path,int flags)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.open"); return InteropOpen(path, flags); }
+    [LibraryImport("libc",EntryPoint="ioctl",SetLastError=true)]
+    private static partial int InteropIoctl(SafeFileHandle fd,nuint operation,ref Window size);
+    private static int Ioctl(SafeFileHandle fd,nuint operation,ref Window size)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.ioctl"); return InteropIoctl(fd, operation, ref size); }
+    [LibraryImport("libc",EntryPoint="posix_spawn_file_actions_init")]
+    private static partial int InteropActionsInit(ref Actions actions);
+    private static int ActionsInit(ref Actions actions)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.posix_spawn_file_actions_init"); return InteropActionsInit(ref actions); }
+    [LibraryImport("libc",EntryPoint="posix_spawn_file_actions_adddup2")]
+    private static partial int InteropActionsDup(ref Actions actions,int fd,int target);
+    private static int ActionsDup(ref Actions actions,int fd,int target)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.posix_spawn_file_actions_adddup2"); return InteropActionsDup(ref actions, fd, target); }
+    [LibraryImport("libc",EntryPoint="posix_spawn_file_actions_destroy")]
+    private static partial int InteropActionsDestroy(ref Actions actions);
+    private static int ActionsDestroy(ref Actions actions)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.posix_spawn_file_actions_destroy"); return InteropActionsDestroy(ref actions); }
+    [LibraryImport("libc",EntryPoint="posix_spawn",StringMarshalling=StringMarshalling.Utf8)]
+    private static partial int InteropSpawn(out int pid,string executable,ref Actions actions,nint attributes,nint argv,nint env);
+    private static int Spawn(out int pid,string executable,ref Actions actions,nint attributes,nint argv,nint env)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.posix_spawn"); return InteropSpawn(out pid, executable, ref actions, attributes, argv, env); }
+    [LibraryImport("libc",EntryPoint="read",SetLastError=true)]
+    private static partial nint InteropRead(SafeFileHandle fd,[Out]byte[] bytes,nuint length);
+    private static nint Read(SafeFileHandle fd,byte[] bytes,nuint length)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.read"); return InteropRead(fd, bytes, length); }
+    [LibraryImport("libc",EntryPoint="waitpid",SetLastError=true)]
+    private static partial int InteropWaitpid(int pid,out int status,int options);
+    private static int Waitpid(int pid,out int status,int options)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.waitpid"); return InteropWaitpid(pid, out status, options); }
+    [LibraryImport("libc",EntryPoint="kill",SetLastError=true)]
+    private static partial int InteropKill(int pid,int signal);
+    private static int Kill(int pid,int signal)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.kill"); return InteropKill(pid, signal); }
+    [LibraryImport("libc",EntryPoint="signal")]
+    private static partial nint InteropSignal(int signal,nint handler);
+    private static nint Signal(int signal,nint handler)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.signal"); return InteropSignal(signal, handler); }
+    [LibraryImport("libc",EntryPoint="getpid")]
+    private static partial int InteropGetpid();
+    private static int Getpid()
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.getpid"); return InteropGetpid(); }
+    [LibraryImport("libc",EntryPoint="execv",SetLastError=true,StringMarshalling=StringMarshalling.Utf8)]
+    private static partial int InteropExec(string executable,nint argv);
+    private static int Exec(string executable,nint argv)
+    { using var trace = Xur.IO.PlatformTrace.Native("libc.execv"); return InteropExec(executable, argv); }
 }

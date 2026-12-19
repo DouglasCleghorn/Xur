@@ -97,6 +97,7 @@ static class UnslothSsoTests
         check(page.Response.StatusCode==200&&html.IndexOf("/_xur/session.js",StringComparison.Ordinal)<html.IndexOf("app.js",StringComparison.Ordinal),"HTML initializes the managed browser session before the Studio module");
         check(studio.LastAuthorization=="Bearer upstream-fixture-token"&&!studio.ForwardedCookie&&!studio.ForwardedIdentity,"Proxy injects its own credential and strips browser cookies and identity headers");
         check(!html.Contains(studio.Password)&&!html.Contains("upstream-fixture-token")&&!page.Response.Headers.ContainsKey("Set-Cookie")&&page.Response.Headers.CacheControl=="no-store","Studio passwords, tokens and cookies never enter the browser response");
+        check(!page.Response.Headers.ContainsKey("Server"),"Studio does not forward the backend server header");
         var policy=page.Response.Headers.ContentSecurityPolicy.ToString().Split(';',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries)
             .Select(d=>d.Split(' ',StringSplitOptions.RemoveEmptyEntries)).ToDictionary(d=>d[0],d=>d.Skip(1).ToArray());
         check(policy["connect-src"].ToHashSet().SetEquals(["'self'","https://huggingface.co","https://datasets-server.huggingface.co"]),"Studio permits Hugging Face model and dataset APIs without allowing arbitrary remote connections");
@@ -200,6 +201,7 @@ static class UnslothSsoTests
             if(path=="/redirect")return new(HttpStatusCode.Found){Headers={Location=new Uri("https://attacker.example/")}};
             if(request.Content!=null)LastBody=await request.Content.ReadAsByteArrayAsync(ct);
             var response=new HttpResponseMessage(HttpStatusCode.OK){Content=path=="/"?new StringContent("<!doctype html><html><head><script type=\"module\" src=\"/app.js\"></script></head><body>Studio</body></html>",Encoding.UTF8,"text/html"):new StringContent("OK")};
+            response.Headers.Add("Server","Kestrel");
             response.Headers.Add("Set-Cookie","upstream=private");response.Headers.TryAddWithoutValidation("cache-control","public");return response;
         }
     }
