@@ -158,16 +158,24 @@ static class ControlPanelRender
             string[] pages = documentation
                 ? ["home", "model-lab", "settings", "t3-code", "network-shares", "profile-edit"]
                 : ["unsloth","t3-code","t3-install","home","displays","workstations","endpoints","monitoring","http-performance","files","models","model-lab","api-keys","settings","settings-ssh-enabled","diagnostics","network-settings","storage","network-shares","profile-edit","profile-switch","profiles","profile-view"];
-            if(!documentation)pages=[..pages,"storage-unavailable","network-shares-unavailable","storage-remote"];
+            if(!documentation)pages=[..pages,"storage-unavailable","network-shares-unavailable","storage-remote","home-unsloth"];
             foreach(var fixture in pages)
             {
                 storageUnavailable=fixture is "storage-unavailable" or "network-shares-unavailable";
                 modelsOnShare=fixture=="storage-remote";
-                var page=fixture switch{"storage-unavailable" or "storage-remote"=>"storage","network-shares-unavailable"=>"network-shares",_=>fixture};
+                var page=fixture switch{"storage-unavailable" or "storage-remote"=>"storage","network-shares-unavailable"=>"network-shares","home-unsloth"=>"home",_=>fixture};
                 if(page=="t3-install")File.Move(root+"/catalog/t3-code.json",root+"/t3-code.json");
                 diagnosticSsh=page=="settings-ssh-enabled"?new(true,2):new();
                 navigation.Page=page switch {"storage" or "files" or "models"=>page,"network-shares"=>"storage/network",_=>""};
                 var priorSnapshot=observer.Snapshot;
+                if(fixture=="home-unsloth")
+                {
+                    var trainer=new Workload("training","Fine-tuning",UnslothWorkload.Recipe,[gpu.Pci],"studio");
+                    var training=new Profile("studio-demo","Model training",1,[trainer]);
+                    store.Save(training);
+                    store.Put("active","current",training);
+                    observer.Snapshot=new("studio",[gpu],[new(trainer.Id,trainer.Fingerprint,"instance",1,"boot","","running",trainer.Gpus)]);
+                }
                 if(page=="storage")
                 {
                     var recipe=RecipeGpuSelectionTests.Llama() with {Model=null,Files=null,Hub=new("Qwen/Qwen4-32B","main","fixture")};
@@ -188,6 +196,11 @@ static class ControlPanelRender
                 if(page=="storage")
                 {
                     store.Remove("profile","storage-demo");store.Remove("profile","studio-demo");
+                }
+                if(fixture=="home-unsloth")
+                {
+                    store.Remove("active","current");
+                    store.Remove("profile","studio-demo");
                 }
                 if(page=="t3-install")File.Move(root+"/t3-code.json",root+"/catalog/t3-code.json");
                 observer.Snapshot=priorSnapshot;

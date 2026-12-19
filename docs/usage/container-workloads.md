@@ -58,8 +58,12 @@ immutable image ID. A mirror failure fails the start explicitly, without falling
 back to Docker Hub or an older image. Unchanged running workloads keep their
 image; unload and load to update.
 
-Choose **Open Unsloth Studio** in Running workloads. Sign in to Xur using its
-Tailscale DNS name; that browser session also opens Studio at
+When Unsloth is running, choose **Open Studio** at the top of **Home** to
+open it in a new tab. If Studio is starting or needs setup, choose
+**View status** to open the connection page.
+You can also reach that page from **Profiles → Running workloads**.
+
+Sign in to Xur using its Tailscale DNS name to open Studio with the same session at
 `https://<tailscale-name>:8444/`. Xur configures this separate Tailscale Serve
 listener, verifies its proxy, and repairs it after Tailscale restarts. Connect
 Tailscale and enable tailnet HTTPS first. A conflicting service on port 8444 is

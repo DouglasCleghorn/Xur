@@ -13,6 +13,14 @@
   The profile names, workload, displays and PCI address are synthetic. Review
   found no personal data or credentials. Keep the images local.
 
+- 2026-12-19. The private Home captures at `.build/fast/control-panel/desktop.png`
+  and `.build/fast/control-panel/mobile.png` show the Unsloth Studio launcher
+  below the heading on `cd29e54` and after rebasing onto `25cd9fc`. The related
+  `.build/evidence/unsloth-home/.taste-skill/look/` captures check the running
+  and setup states at 320 to 1440 pixels. All profiles, displays and Studio
+  connections are synthetic. No credentials or live hostnames appear.
+  Keep these captures local and refresh them when the launcher changes.
+
 - 2026-12-18. Private captures in `.build/evidence/storage-dashboard/file-picker-*.png`
   check the Files destination picker and SMB navigation at 320 to 1440 pixels.
   The first captures used `1a19378` as the base. We refreshed them against
