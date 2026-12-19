@@ -124,6 +124,25 @@ public sealed partial class DirectoryTree : IDisposable
     { if (Parts(name).Length != 1) throw new ArgumentException("Invalid child name."); }
     public static void CreateDirectory(SafeFileHandle parent, string name, uint mode = 0x1ed)
     { SingleName(name); Check(Mkdirat(parent, name, mode), "Could not create folder"); }
+    // Operate on the link itself. Its text is data and may include ".." or
+    // refer to a missing file. Never open, resolve or stat that destination.
+    public static string ReadLink(SafeFileHandle parent, string name)
+    {
+        SingleName(name);
+        var bytes = new byte[4096];
+        var count = Readlinkat(parent, name, bytes, (nuint)bytes.Length);
+        Check(count, "Could not read symbolic link");
+        if (count == bytes.Length) throw new IOException("Symbolic link target is too long.");
+        try { return new UTF8Encoding(false, true).GetString(bytes, 0, (int)count); }
+        catch (DecoderFallbackException) { throw new IOException("A symbolic link target is not valid UTF-8."); }
+    }
+    public static void CreateLink(SafeFileHandle parent, string name, string target)
+    {
+        SingleName(name);
+        if (string.IsNullOrEmpty(target) || target.Contains('\0')) throw new ArgumentException("Invalid symbolic link target.");
+        _ = new UTF8Encoding(false, true).GetByteCount(target);
+        Check(Symlinkat(target, parent, name), "Could not create symbolic link");
+    }
     public static string ChildPath(SafeFileHandle parent, string name)
     {
         SingleName(name);
@@ -215,5 +234,7 @@ public sealed partial class DirectoryTree : IDisposable
     [LibraryImport("libc", EntryPoint = "closedir")] private static partial int Closedir(IntPtr directory);
     [LibraryImport("libc", EntryPoint = "unlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Unlinkat(SafeFileHandle fd, string name, int flags);
     [LibraryImport("libc", EntryPoint = "mkdirat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Mkdirat(SafeFileHandle fd, string name, uint mode);
+    [LibraryImport("libc", EntryPoint = "readlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial nint Readlinkat(SafeFileHandle fd, string name, [Out] byte[] bytes, nuint size);
+    [LibraryImport("libc", EntryPoint = "symlinkat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Symlinkat(string target, SafeFileHandle fd, string name);
     [LibraryImport("libc", EntryPoint = "renameat2", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)] private static partial int Renameat2(SafeFileHandle source, string name, SafeFileHandle destination, string target, uint flags);
 }

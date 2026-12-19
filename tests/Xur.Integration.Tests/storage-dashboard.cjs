@@ -78,7 +78,8 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    }
    if(path==='/api/storage/files/list')return route.fulfill({json:{ok:true,truncated:false,entries:[
     {kind:'folder',name:'Studio training set'},{kind:'folder',name:'Validation images'},
-    {kind:'file',name:'Spring experiments.zip',allocated:8*2**30},{kind:'file',name:'README.md',allocated:8192}
+    {kind:'file',name:'Spring experiments.zip',allocated:8*2**30},{kind:'file',name:'README.md',allocated:8192},
+    {kind:'link',name:'latest.pt'}
    ]}});
    if(path==='/api/storage/files/size'&&new URL(req.url()).searchParams.get('path')==='training')
     return route.fulfill({json:{bytes:45*2**30,children:{'Studio training set':{bytes:25*2**30,partial:false,scanning:false},'Validation images':{bytes:12*2**30,partial:false,scanning:false}}}});
@@ -465,7 +466,20 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    assert(fileMoves.length<=1,'Cancelling a move sends no mutation');
    await menuFor('Validation images').click();
    assert.equal(await page.getByRole('menuitem',{name:'Show in Move files'}).count(),0);
-   await page.keyboard.press('Escape');
+   await page.getByRole('menuitem',{name:'Rename / move…'}).click();
+   await drives.selectOption('remote');
+   await picker.getByText(/outside this folder still need their original paths/).waitFor();
+   await picker.getByRole('button',{name:'archive',exact:true}).waitFor();
+   assert(await moveHere.isEnabled());
+   await picker.getByRole('button',{name:'Cancel'}).click();
+   await menuFor('latest.pt').click();
+   await page.getByRole('menuitem',{name:'Rename / move…'}).click();
+   await drives.selectOption('remote');
+   await picker.getByRole('button',{name:'archive',exact:true}).waitFor();
+   await picker.getByText(/Only the link moves/).waitFor();
+   assert(await moveHere.isEnabled());
+   await picker.getByRole('button',{name:'Cancel'}).click();
+   assert.equal(fileMoves.length,1,'Reviewing links does not submit another transfer');
    await menuFor('Studio training set').click();
    await page.getByRole('menuitem',{name:'Rename / move…'}).click();
    await page.getByText(/Changing this path can break saved profiles/).waitFor();

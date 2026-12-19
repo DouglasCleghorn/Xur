@@ -17,7 +17,7 @@
   const cross=()=>storage&&source.id!==root.id;
   const inside=(location,path)=>row.kind==='folder'&&location.id===source.id&&(path===original||path.startsWith(original+'/'));
   const allowed=location=>!location.readOnly&&(location.id===source.id||
-   (['file','folder'].includes(row.kind)&&![location.type,source.type].some(t=>t==='nfs'||t==='nfs4')));
+   (['file','folder','link'].includes(row.kind)&&![location.type,source.type].some(t=>t==='nfs'||t==='nfs4')));
   function editing(on){
    crumbs.hidden=edit.hidden=on;
    address.hidden=go.hidden=!on;
@@ -53,7 +53,14 @@
     warning.append('Changing this path can break saved profiles.');
     if(moveUrl)warning.append(' To change drives, use ',window.xurFileLink('Move files',moveUrl),'.');
    }
-   if(cross())warning.append((managed?' ':'')+'Xur will verify the copy before deleting the original.');
+   if(cross()){
+    if(managed)warning.append(' ');
+    if(row.kind==='link')warning.append('Only the link moves. Its target must stay accessible at its original path on Xur.');
+    else{
+     warning.append('Xur will verify the copy before deleting the original.');
+     if(row.kind==='folder')warning.append(' Links to items outside this folder still need their original paths on Xur.');
+    }
+   }
    warning.hidden=!warning.textContent;
   }
   function showError(message){

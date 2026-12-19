@@ -1,8 +1,9 @@
 # Screenshot and artwork register
 
-- 2026-12-18. Private captures from the working tree based on `1a19378` in
-  `.build/evidence/storage-dashboard/file-picker-*.png` check the Files
-  destination picker and SMB navigation at 320 to 1440 pixels. The related
+- 2026-12-18. Private captures in `.build/evidence/storage-dashboard/file-picker-*.png`
+  check the Files destination picker and SMB navigation at 320 to 1440 pixels.
+  The first captures used `1a19378` as the base. We refreshed them against
+  `caa4bfd` when adding symbolic link moves. The related
   `.build/evidence/storage-dashboard/*.png` and `.build/evidence/files-grid/*.png`
   regression captures check drive selection, navigation and menus. All paths,
   share names, workloads and users are synthetic. Keep these captures local
