@@ -1,9 +1,26 @@
 @inject Appliance Device
 @inject ProfileManager Profiles
-<div class="page-heading control-heading"><h1>Control panel</h1><div class="control-actions">
-    <form method="post" action="/updates/all"><AntiforgeryToken /><button disabled="@(Busy||updates==null||updates.Busy)">Update All</button></form>
-    <button class="secondary" type="button" id="home-reboot">Reboot</button>
-</div></div>
+<div class="page-heading control-heading">
+    <h1>Control panel</h1>
+    <div class="control-actions">
+        <form method="post" action="/updates/all"><AntiforgeryToken /><button disabled="@(Busy||updates==null||updates.Busy)">Update All</button></form>
+        <button class="secondary" type="button" id="home-reboot">Reboot</button>
+    </div>
+</div>
+<a class="studio-launch" id="home-unsloth" hidden="@(!StudioRunning)" href="/unsloth" rel="noopener noreferrer">
+    <img src="/icons/unsloth.svg" width="44" height="44" alt="" />
+    <span class="studio-identity">
+        <strong>Unsloth Studio</strong>
+        <span id="home-unsloth-state">Running</span>
+    </span>
+    <span class="studio-action">
+        <span class="studio-open">Open Studio<span class="sr-only"> in a new tab</span></span>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 2h5v5M14 2 7 9M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3" />
+        </svg>
+        <span class="studio-status">View status</span>
+    </span>
+</a>
 @if(osUpdates?.Pending!=null||osUpdates?.RollbackQueued==true) { <p class="reboot-banner" role="status">An update is ready. Reboot to finish applying it. <a href="/updates">Details</a></p> }
 @if(updates?.Busy==true) { <p role="status"><a href="/updates">Update All is running</a></p> }
 @if(updates==null) { <p class="secondary-text">Update status unavailable. <a href="/updates">Open Updates</a></p> }
@@ -11,7 +28,8 @@
     <div class="section-heading"><h2 id="home-profile-heading">Profile</h2><div class="actions">@if(state!=null&&(state.Active!=null||state.Runtime.Instances.Length>0)) { <form method="post" action="/profiles/unload"><AntiforgeryToken /><button class="quiet" disabled="@Busy">Review unload</button></form> }<a href="/profiles">Manage profiles</a></div></div>
     @if(state==null) { <p role="alert">Could not load profiles. <a href="/">Try again</a></p> }
     else {
-        <p class="control-current"><span class="state-label @(ProfileDisplay.RuntimeLabel(state)=="Loaded"?"running":"")">@(ProfileDisplay.RuntimeLabel(state))</span><strong>@(state.Active?.Name??"No profile loaded")</strong><span class="secondary-text">@state.Runtime.Instances.Count(i=>i.State=="running") workloads running</span></p>
+        var running=state.Runtime.Instances.Count(i=>i.State=="running");
+        <p class="control-current"><span class="state-label @(ProfileDisplay.RuntimeLabel(state)=="Loaded"?"running":"")">@(ProfileDisplay.RuntimeLabel(state))</span><strong>@(state.Active?.Name??"No profile loaded")</strong><span class="secondary-text">@running @(running==1?"workload":"workloads") running</span></p>
         @if(state.Profiles.Length>0) {
             <form class="control-profile-picker" method="post" action="/profiles/preview"><AntiforgeryToken />
                 <fieldset class="profile-choices"><legend>Choose a profile</legend>
@@ -40,6 +58,9 @@
 @code {
     StationAccount[] accounts=[];
     ProfileState? state;UpdateAllStatus? updates;OsUpdateStatus? osUpdates;
+    // Reserve the launcher on first render. Only the live connection can supply the Studio URL.
+    bool StudioRunning=>state?.Active?.Workloads.Any(w=>UnslothWorkload.Is(w.Recipe) &&
+        state.Runtime.Instances.Any(i=>i.Id==w.Id && i.Fingerprint==w.Fingerprint && i.State=="running"))==true;
     bool Busy=>state?.Operation?.Stage is "Applying" or "Cancelling" or "Failed";
     protected override async Task OnInitializedAsync()
     {

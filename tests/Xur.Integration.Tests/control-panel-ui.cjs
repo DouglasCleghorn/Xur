@@ -6,9 +6,12 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
  const browser=await chromium.launch({headless:true});
  try{
  const page=await browser.newPage();let mutations=0;
+ const studioUrl='https://training.example.ts.net:8444/';
+ await page.context().route(studioUrl,r=>r.fulfill({body:'Studio fixture'}));
  await page.addInitScript(()=>{
   window.xurLive={localTime(){},watch(topic,receive){
    if(topic==='gpu-sample')window.updateGpuSample=receive;
+   if(topic==='unsloth'){window.setStudio=receive;return;}
    if(!topic.startsWith('http:'))return;
    const [,service,range]=topic.split(':'),minutes=Number(range),at='2026-11-01T12:00:00Z';
    if(service==='gateway')return receive(null,true);
@@ -21,6 +24,7 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
  await page.route('http://home.test/**',r=>{
   const u=new URL(r.request().url());if(r.request().method()==='POST'){mutations++;return r.fulfill({body:'accepted'});}
   if(u.pathname.startsWith('/api/'))return r.fulfill({status:503,body:'unavailable'});
+  if(u.pathname==='/home-unsloth')return r.fulfill({path:path.join(out,'home-unsloth.html')});
   const asset=/\.(css|js|ttf|svg)$/.test(u.pathname),file=asset?'src/Xur.Control/wwwroot'+u.pathname:path.join(out,u.pathname==='/monitoring/http'?'http-performance.html':u.pathname==='/monitoring'?'monitoring.html':'home.html');
   return r.fulfill({body:fs.readFileSync(file),contentType:u.pathname.endsWith('.css')?'text/css':u.pathname.endsWith('.js')?'application/javascript':u.pathname.endsWith('.ttf')?'font/ttf':u.pathname.endsWith('.svg')?'image/svg+xml':'text/html'});
  });
@@ -36,8 +40,38 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
   await page.locator('input[name=id][value="2"]').check();assert.equal(mutations,0,'Selection alone must not apply a profile');
   await page.locator('#home-reboot').click();assert(await page.getByRole('dialog').isVisible());
   await page.locator('#home-reboot-cancel').click();assert.equal(mutations,0,'Cancelling reboot must not send a mutation');
+  const launcher=page.locator('.control-heading + #home-unsloth');
+  const open=page.getByRole('link',{name:/Unsloth Studio.*Open Studio in a new tab/});
+  assert(await launcher.isHidden());
+  await page.goto('http://home.test/home-unsloth');
+  assert(await launcher.isVisible()&&await open.isHidden(),'Reserve space while checking the running Studio connection');
+  const profileTop=(await page.locator('.control-profile').boundingBox()).y;
+  await page.evaluate(()=>window.setStudio({running:true,ready:false,needsPassword:true}));
+  assert.equal(await launcher.getAttribute('href'),'/unsloth');
+  await launcher.getByText('Setup required').waitFor();
+  await launcher.getByText('View status').waitFor();
+  assert(await open.isHidden());
+  await launcher.focus();
+  await page.evaluate(url=>window.setStudio({running:true,ready:true,url}),studioUrl);
+  assert(await open.isVisible()&&await open.evaluate(el=>el===document.activeElement));
+  assert(await open.getByText('Running',{exact:true}).isVisible());
+  assert(await open.getByText('View status').isHidden());
+  assert(await open.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0));
+  assert.equal((await page.locator('.control-profile').boundingBox()).y,profileTop,'Connecting Studio must not move the profile controls');
+  const [studio]=await Promise.all([page.waitForEvent('popup'),label==='desktop'?page.keyboard.press('Enter'):open.getByText('Open Studio').click()]);
+  assert.equal(studio.url(),studioUrl);
+  assert(await studio.evaluate(()=>window.opener===null));
+  await studio.close();
+  await launcher.blur();
   assert(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)),label+' home overflow');
   await page.screenshot({path:path.join(out,label+'.png'),fullPage:true});
+  for(const [snapshot,failed] of [[{running:false},false],[null,true]]){
+   await page.evaluate(([data,error])=>window.setStudio(data,error),[snapshot,failed]);
+   assert(await launcher.isHidden());
+   assert.equal(await launcher.getAttribute('href'),'/unsloth','Clear stale Studio URLs');
+   await page.evaluate(url=>window.setStudio({running:true,ready:true,url}),studioUrl);
+   assert(await open.isVisible());
+  }
   if(label==='mobile')await page.locator('.mobile-nav-more>summary').click();
   const robotLink=page.getByRole('link',{name:'Robot',exact:true}).filter({visible:true});
   assert(await robotLink.isVisible());assert.equal(await robotLink.getAttribute('href'),'/robot');

@@ -36,6 +36,9 @@ Existing notices include:
   exact package versions, license declarations and corresponding source RPMs.
 - IBM Plex Sans: `src/Xur.Control/wwwroot/fonts/OFL.txt`, also copied to the public
   website alongside the font.
+- The Unsloth Studio launcher uses the [Unsloth mark from Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/unsloth-color.svg).
+  LobeHub's MIT notice ships in `src/Xur.Control/wwwroot/icons/unsloth-LICENSE.txt`.
+  The Unsloth name and logo remain trademarks of the Unsloth team.
 - GitHub mark in the website header: GitHub Octicons, MIT; notice shipped in
   `website/assets/github-mark-LICENSE.txt`.
 - .NET in T3: Microsoft's verified SDK archives retain `LICENSE.txt` and
