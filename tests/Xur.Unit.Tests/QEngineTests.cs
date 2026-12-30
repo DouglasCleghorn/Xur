@@ -147,13 +147,64 @@ static class QEngineTests
                 return Task.CompletedTask;
             }
             await QEngineRuntime.EnsureCheckpoint(denseRecipe,storage,root,Download);
-            await QEngineRuntime.EnsureCheckpoint(denseRecipe,storage,root,Download);
-            check(downloads==1,"QEngine reuses a complete shared Hub snapshot offline, including relative links to blobs");
+            var local=await QEngineRuntime.EnsureCheckpoint(denseRecipe,storage,root,Download);
+            check(downloads==1&&local.Length==0,"QEngine reuses a complete shared Hub snapshot offline, including relative links to blobs");
             File.WriteAllBytes(repo+"/blobs/weights",new byte[50]);
             check(await Refuses(()=>QEngineRuntime.EnsureCheckpoint(denseRecipe,storage,root,()=>Task.CompletedTask)),"QEngine checks for partial downloads even when the downloader exited successfully");
             File.Delete(snapshot+"/model.safetensors");
             File.CreateSymbolicLink(snapshot+"/model.safetensors","../../snapshots/"+revision+"/config.json");
             check(await Refuses(()=>QEngineRuntime.EnsureCheckpoint(denseRecipe,storage,root,()=>Task.CompletedTask)),"QEngine does not accept a snapshot link outside the repository's blob store");
+
+            // The Hub's Xet cache uses a repository link and then a second,
+            // relative link into a two-character shard of the shared store.
+            var hash="ab"+new string('1',62);
+            var store=storage.HuggingFacePath+"/hub/blobs";
+            var shared=store+"/ab/"+hash;
+            var blob=repo+"/blobs/"+new string('e',64);
+            var link="../../blobs/ab/"+hash;
+            Directory.CreateDirectory(store+"/ab");
+            foreach(var name in new[]{"model.safetensors","model_mtp.safetensors"})
+            {
+                File.Delete(snapshot+"/"+name);
+                File.CreateSymbolicLink(snapshot+"/"+name,"../../blobs/"+Path.GetFileName(blob));
+            }
+            File.CreateSymbolicLink(blob,link);
+            Task<string[]> Cached()=>QEngineRuntime.EnsureCheckpoint(denseRecipe,storage,root,()=>Task.CompletedTask);
+            check(await Refuses(Cached),"QEngine rejects a missing shared Xet file");
+            File.WriteAllBytes(shared,new byte[50]);
+            check(await Refuses(Cached),"QEngine validates the size of the shared file behind both links");
+            File.WriteAllBytes(shared,new byte[100]);
+            var other=store+"/ab/ab"+new string('2',62);
+            File.WriteAllBytes(other,new byte[100]);
+            var sharedVolumes=await QEngineRuntime.EnsureCheckpoint(denseRecipe,storage,root,Download);
+            var sharedServer=QEngineRuntime.ServerArguments(workload with{Recipe=denseRecipe},storage,sharedVolumes);
+            var volume=shared+":/app/blobs/ab/"+hash+":ro";
+            check(downloads==1&&sharedVolumes.SequenceEqual([volume])&&sharedServer.Contains(volume)&&
+                sharedServer.Contains(repo+":/app/models:ro")&&sharedServer.Count(a=>a.StartsWith(store,StringComparison.Ordinal))==1,
+                "QEngine reuses a two-link Xet download offline and exposes only the selected shared file once and read-only");
+            Directory.CreateDirectory(snapshot+"/extra");
+            File.CreateSymbolicLink(snapshot+"/extra/other.bin","../../../blobs/extra");
+            File.CreateSymbolicLink(repo+"/blobs/extra","../../blobs/ab/"+Path.GetFileName(other));
+            var noMetadata=root+"/no-metadata";
+            var mounted=await QEngineRuntime.EnsureCheckpoint(denseRecipe,storage,noMetadata,()=>Task.CompletedTask);
+            check(mounted.Length==2&&mounted.Contains(volume),"QEngine discovers nested shared files after the metadata cache is cleared");
+            var filtered=denseRecipe with{Hub=denseRecipe.Hub! with{QEngine=denseRecipe.Hub!.QEngine! with{Exclude=["extra/*"]}}};
+            var selectedVolumes=await QEngineRuntime.EnsureCheckpoint(filtered,storage,noMetadata,()=>Task.CompletedTask);
+            check(selectedVolumes.SequenceEqual([volume]),"QEngine excludes unselected shared files even without cached metadata");
+            foreach(var (reason,bad) in new[]{("absolute path",shared),("wrong prefix","../../blobs/ef/"+hash),
+                ("traversal","../../blobs/ab/../ab/"+hash),("unrelated folder","../../other/ab/"+hash)})
+            {
+                File.Delete(blob);File.CreateSymbolicLink(blob,bad);
+                check(await Refuses(Cached),"QEngine rejects a shared blob link with an invalid target ("+reason+")");
+            }
+            File.Delete(blob);File.CreateSymbolicLink(blob,link);
+            File.Delete(shared);File.CreateSymbolicLink(shared,Path.GetFileName(other));
+            check(await Refuses(Cached),"QEngine rejects a third symlink even when it leads to a file of the expected size");
+            File.Delete(shared);File.WriteAllBytes(shared,new byte[100]);
+            Directory.Move(store+"/ab",store+"/redirected");
+            Directory.CreateSymbolicLink(store+"/ab","redirected");
+            check(await Refuses(Cached),"A symlink cannot redirect the shared blob directory");
+
             const string token="hf_exampleOnly123";credentials.Save(token);
             var download=QEngineRuntime.DownloadArguments(recipe,"image-id",storage,credentials);
             check(download.TakeLast(8).SequenceEqual(["hf","image-id","download",qwen,"--revision",revision,"--exclude","qengine-assets/*"])&&download.Contains("HF_TOKEN_PATH=/run/secrets/huggingface-token")&&!string.Join(' ',download).Contains(token),"QEngine downloads the selected revision using a mounted credential and the resolved image");

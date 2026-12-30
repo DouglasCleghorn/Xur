@@ -325,11 +325,12 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                 if(instance==null && !storage.Selected("unsloth"))await unsloth.EnsureStorage();
             }
             var qengine=w.Recipe.Engine=="QEngine";
+            string[] sharedBlobs=[];
             if(qengine&&engineImage!=null)
             {
                 var state=Path.GetDirectoryName(directory)!;
                 await using var download=await Stops.Resources(["model:"+w.Recipe.Hub!.Repository]);
-                await QEngineRuntime.EnsureCheckpoint(w.Recipe,storage,state,async()=>{
+                sharedBlobs=await QEngineRuntime.EnsureCheckpoint(w.Recipe,storage,state,async()=>{
                     var args=QEngineRuntime.DownloadArguments(w.Recipe,engineImage.Image,storage,new HuggingFaceCredentials(state));
                     var fetched=await Processes.Run("podman",args,21600,cancellationToken);
                     if(fetched.ExitCode!=0)throw Failure("QEngine checkpoint download failed",fetched);
@@ -349,7 +350,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                 var image=engineImage?.Image??w.Recipe.Image;
                 var args=new List<string> {"create","--name",Name(w.Id),"--label","io.xur.fingerprint="+w.Fingerprint,"--label","io.xur.id="+w.Id,
                     "--pull=never","--cap-drop=ALL","--security-opt=no-new-privileges","--pids-limit=4096",w.Recipe.Kind=="Model"||UnslothWorkload.Is(w.Recipe)||Persisted(w)||w.NetworkShares is {Length:>0}?"--restart=no":"--restart=unless-stopped"};
-                if(qengine)args.AddRange(QEngineRuntime.ServerArguments(w,storage));
+                if(qengine)args.AddRange(QEngineRuntime.ServerArguments(w,storage,sharedBlobs));
                 else args.Add((UnslothWorkload.Is(w.Recipe)||w.Recipe.Kind=="Model"&&w.Recipe.Engine is "vLLM" or "vLLM-Omni")?"--shm-size=4g":"--shm-size=1g");
                 if(SharedModelCache.Applies(w))args.AddRange(["--label",SharedModelCache.Label+"="+SharedModelCache.Policy(w,storage)]);
                 args.AddRange(network.Arguments);
