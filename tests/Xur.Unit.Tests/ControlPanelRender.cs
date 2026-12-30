@@ -206,8 +206,18 @@ static class ControlPanelRender
                 observer.Snapshot=priorSnapshot;
             }
             observer.Snapshot=observer.Snapshot with{Gpus=[gpu with{ShortId="GPU 1",Cards=["/dev/dri/card0"]}]};
-            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor))})
+            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor)),("qengine",typeof(ProfileEditor))})
             {
+                if(fixture=="qengine")
+                {
+                    if(documentation)continue;
+                    var cards=RecipeGpuSelectionTests.Hardware();observer.Snapshot=new("fixture",cards,[]);
+                    var hub=new HubModel("RedHatAI/Qwen3.8-27B-INT4",new string('b',40),"fixture");
+                    var recipe=new Recipe("qe-saved","Saved QEngine",EngineImages.For("QEngine","NVIDIA"),["--served-name","model"],
+                        8080,"/health","NVIDIA",2,QEngineModel.For(hub).MemoryMiB(2),"Fixture model",Engine:"QEngine",Hub:hub);
+                    File.WriteAllText(root+"/catalog/qengine.json",System.Text.Json.JsonSerializer.Serialize(recipe));
+                    store.Save(new Profile("1","QEngine inference",2,[new("qe","Saved QEngine",recipe,[cards[1].Pci,cards[0].Pci],"qe",ContextTokens:32768)]));
+                }
                 if(fixture=="ngram")
                 {
                     if(documentation)continue;

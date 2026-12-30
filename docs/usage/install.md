@@ -81,10 +81,10 @@ After installation, **Create profile** opens an editor with a default name.
 Choose workloads and GPUs using the searchable selectors, save, then select
 **Load profile** to start switching. **Preview** separately shows the plan.
 Names can be edited; IDs are assigned automatically. **Edit** is under **More**.
-Choose **Workstation**, **llama.cpp**, **vLLM**, **vLLM-Omni**, or **Container** under
-**Workload type**. Workstation offers the local Plasma gaming desktop; the model
-types search Unsloth GGUF, Hugging Face, and the upstream Omni supported-model
-list respectively. Each type shows only its own choices. Model format and GPU
+Under **Workload type**, choose **Workstation** for the local Plasma gaming
+desktop or select a model engine such as **llama.cpp**, **vLLM**, **vLLM-Omni**
+or [**QEngine** for NVIDIA GPUs](model-catalog.md#qengine-on-nvidia-gpus).
+Each type shows only its own choices. Model format and GPU
 selectors have defaults. First start downloads the selected model files and
 current engine image. Later starts refresh the engine, with a compatible cached
 image available when a pull fails; see [model lifecycle](model-catalog.md).

@@ -2,7 +2,7 @@ namespace Xur.Domain;
 
 public static class ModelContext
 {
-    public static bool Supports(Recipe recipe)=>recipe.Kind=="Model"&&recipe.Engine is "llama.cpp" or "vLLM";
+    public static bool Supports(Recipe recipe)=>ModelLaunchSettings.IsTextModel(recipe);
     public static void Validate(Workload workload)
     {
         if(workload.ContextTokens is {} tokens&&(!Supports(workload.Recipe)||tokens is <1024 or >2097152))
@@ -12,7 +12,12 @@ public static class ModelContext
     {
         Validate(workload);
         if(workload.ContextTokens is not {} tokens)return workload.Recipe.Command;
-        var flags=workload.Recipe.Engine=="llama.cpp"?new[]{"-c","--ctx-size"}:new[]{"--max-model-len"};
+        string[] flags=workload.Recipe.Engine switch
+        {
+            "llama.cpp"=>["-c","--ctx-size"],
+            "QEngine"=>["--max-ctx"],
+            _=>["--max-model-len"]
+        };
         var args=new List<string>();
         for(int i=0;i<workload.Recipe.Command.Length;i++)
         {

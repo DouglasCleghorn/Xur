@@ -20,7 +20,7 @@
 #profile-form .station-devices .secondary-text{font-size:13px}
 #profile-form .usb-choice input{flex:none}
 #profile-form .usb-choice span{min-width:0}
-#profile-form .nvlink-hint,#profile-form .container-library-link{grid-column:1/-1;margin:0}
+#profile-form .nvlink-hint,#profile-form .container-library-link,#profile-form .qengine-help{grid-column:1/-1;margin:0}
 #profile-form #add-workload{justify-self:start}
 #profile-form .action-bar{margin:0;gap:10px}
 @media(max-width:800px){

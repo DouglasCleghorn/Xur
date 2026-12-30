@@ -324,6 +324,17 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                 if(engineImage?.Recreate==true)instance=null;
                 if(instance==null && !storage.Selected("unsloth"))await unsloth.EnsureStorage();
             }
+            var qengine=w.Recipe.Engine=="QEngine";
+            if(qengine&&engineImage!=null)
+            {
+                var state=Path.GetDirectoryName(directory)!;
+                await using var download=await Stops.Resources(["model:"+w.Recipe.Hub!.Repository]);
+                await QEngineRuntime.EnsureCheckpoint(w.Recipe,storage,state,async()=>{
+                    var args=QEngineRuntime.DownloadArguments(w.Recipe,engineImage.Image,storage,new HuggingFaceCredentials(state));
+                    var fetched=await Processes.Run("podman",args,21600,cancellationToken);
+                    if(fetched.ExitCode!=0)throw Failure("QEngine checkpoint download failed",fetched);
+                });
+            }
             if(instance==null)
             {
                 var selected=observed.Gpus.Where(g=>w.Gpus.Contains(g.Pci)).ToArray();await GpuInventory.VerifyReleased(selected);
@@ -337,7 +348,9 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                 }
                 var image=engineImage?.Image??w.Recipe.Image;
                 var args=new List<string> {"create","--name",Name(w.Id),"--label","io.xur.fingerprint="+w.Fingerprint,"--label","io.xur.id="+w.Id,
-                    "--pull=never","--cap-drop=ALL","--security-opt=no-new-privileges","--pids-limit=4096",(UnslothWorkload.Is(w.Recipe)||w.Recipe.Kind=="Model"&&w.Recipe.Engine is "vLLM" or "vLLM-Omni")?"--shm-size=4g":"--shm-size=1g",w.Recipe.Kind=="Model"||UnslothWorkload.Is(w.Recipe)||Persisted(w)||w.NetworkShares is {Length:>0}?"--restart=no":"--restart=unless-stopped"};
+                    "--pull=never","--cap-drop=ALL","--security-opt=no-new-privileges","--pids-limit=4096",w.Recipe.Kind=="Model"||UnslothWorkload.Is(w.Recipe)||Persisted(w)||w.NetworkShares is {Length:>0}?"--restart=no":"--restart=unless-stopped"};
+                if(qengine)args.AddRange(QEngineRuntime.ServerArguments(w,storage));
+                else args.Add((UnslothWorkload.Is(w.Recipe)||w.Recipe.Kind=="Model"&&w.Recipe.Engine is "vLLM" or "vLLM-Omni")?"--shm-size=4g":"--shm-size=1g");
                 if(SharedModelCache.Applies(w))args.AddRange(["--label",SharedModelCache.Label+"="+SharedModelCache.Policy(w,storage)]);
                 args.AddRange(network.Arguments);
                 if(w.Recipe.Port>0)args.AddRange(["--publish",T3CodeWorkload.Is(w.Recipe)?$"{T3CodeWorkload.HostPort}:{w.Recipe.Port}":UnslothWorkload.Is(w.Recipe)?UnslothWorkload.Publish:"127.0.0.1::"+w.Recipe.Port]);
@@ -352,17 +365,17 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                     }
                     foreach(var pair in container.Environment.OrderBy(p=>p.Key,StringComparer.Ordinal))args.AddRange(["--env",pair.Key+"="+pair.Value]);
                 }
-                else args.AddRange(["--volume","xur-cache-"+w.Id+":/root/.cache:Z"]);
+                else if(!qengine)args.AddRange(["--volume","xur-cache-"+w.Id+":/root/.cache:Z"]);
                 if(UnslothWorkload.Is(w.Recipe))args.AddRange(UnslothRuntime.ModelArguments(Path.GetDirectoryName(directory)!,part=>storage.PathFor("models",part),storage.Config().Locations.GetValueOrDefault("models")?.ConnectionId!=null));
                 if(UnslothWorkload.Is(w.Recipe))args.AddRange(storage.ItemArguments(w.Recipe,"/shared-models/huggingface"));
-                if(w.Recipe.Kind=="Model"&&w.Recipe.Hub!=null)
+                if(w.Recipe.Kind=="Model"&&w.Recipe.Hub!=null&&!qengine)
                 {
                     args.AddRange(SharedModelCache.Arguments(storage));
                     args.AddRange(storage.ItemArguments(w.Recipe,"/root/.cache/huggingface"));
+                    args.AddRange(new HuggingFaceCredentials(Path.GetDirectoryName(directory)!).ContainerArguments());
                 }
                 if(w.Recipe.Engine=="audio.cpp")args.AddRange(await AudioCppRuntime.Arguments(storage.PathFor("models","models"),w.Id,selected.SelectMany(g=>g.Nodes).Distinct().ToArray(),networkStorage:storageConnections.Length>0));
                 args.AddRange(TimezoneSettings.ContainerArguments());
-                if(w.Recipe.Kind=="Model" && w.Recipe.Hub!=null)args.AddRange(new HuggingFaceCredentials(Path.GetDirectoryName(directory)!).ContainerArguments());
                 args.AddRange(T3CodeWorkload.Is(w.Recipe)?await T3CodeGpuAccess.Arguments(observed.Gpus):ModelGpuArguments.For(w,observed.Gpus));
                 if(model!=null)args.AddRange(["--volume",storage.ModelVolume(model,"/model.gguf")]);
                 if(modelFiles!=null)args.AddRange(["--volume",storage.ModelVolume(modelFiles,"/models")]);
@@ -397,7 +410,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                 if(started.ExitCode!=0)throw Failure("Container startup failed",started);
             }
             using var health=new HttpClient(new SocketsHttpHandler {AllowAutoRedirect=false}) {Timeout=TimeSpan.FromSeconds(3)};
-            for(int n=0;n<600;n++)
+            for(int n=0;n<(qengine?900:600);n++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 instance=await Inspect(w) ?? throw new IOException();

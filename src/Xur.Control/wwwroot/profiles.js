@@ -83,7 +83,8 @@
      const models=await api('search?engine='+encodeURIComponent(engine)+'&q='+encodeURIComponent(filter));
      if(version!==request||document.activeElement!==input||row.querySelector('.catalog-engine').value!==engine)return;
      select.querySelectorAll('[data-remote]').forEach(o=>{if(!o.selected)o.remove();});
-     for(const model of models){if([...select.options].some(o=>o.value==='hub:'+model.id))continue;const o=new Option(model.name,'hub:'+model.id);o.dataset.remote='true';o.dataset.engine=engine;select.add(o);}
+     const known=new Set([...select.options].map(o=>o.value));
+     for(const model of models){const value='hub:'+model.id;if(known.has(value))continue;known.add(value);const o=new Option(model.name,value);o.dataset.remote='true';o.dataset.engine=engine;select.add(o);}
      render(filter);error(row,'');
     }catch(e){if(version===request)error(row,e.message);}
    },200);
@@ -143,24 +144,33 @@
   if(!rows.querySelector('.station-primary:checked:not(:disabled)'))row.querySelector('.station-primary').checked=true;
   usbChoices(row);
  }
- function adjustable(recipe){return recipe?.dataset.engine==='Unsloth'||recipe?.dataset.engine==='llama.cpp';}
+ function adjustable(recipe){return ['Unsloth','llama.cpp','QEngine'].includes(recipe?.dataset.engine);}
+ function gpuLimits(recipe,count){
+  const data=recipe?.dataset,memory=data?.memoryByCount?.split(',').map(Number);
+  const min=Number(data?.minGpus||(data?.engine==='Unsloth'?1:0)),max=Number(data?.maxGpus||16);
+  const counts=Array.from({length:max-min+1},(_,i)=>min+i).filter(n=>memory?.[n-1]!==0);
+  return {min,max,memory,counts,next:counts.find(n=>n>count),previous:counts.findLast(n=>n<count)};
+ }
  function gpus(row,count,assignDefaults=true){
   const recipe=row.querySelector('[name=recipe]').selectedOptions[0],group=row.querySelector('.gpu-choices'),flexible=adjustable(recipe);
   count=count??Number(recipe?.dataset.gpus??0);
   if(flexible)recipe.dataset.gpus=String(count);
   while(group.children.length>count)group.lastElementChild.remove();
   while(group.children.length<count)group.append(document.querySelector('#gpu-template').content.firstElementChild.cloneNode(true));
-  const selectors=[...group.querySelectorAll('select')],unsloth=recipe?.dataset.engine==='Unsloth';
+  const selectors=[...group.querySelectorAll('select')],{min,max,memory,counts,next,previous}=gpuLimits(recipe,count);
+  const qengine=recipe?.dataset.engine==='QEngine',nvidia=qengine||recipe?.dataset.engine==='Unsloth';
+  const compatible=(option,vendor,total=count)=>option.dataset.compute==='true'&&(!vendor||option.dataset.vendor===vendor)&&
+   (flexible&&!qengine||Number(option.dataset.memory)>=Number(memory?.[total-1]||recipe.dataset.memory));
   selectors.forEach((select,index)=>{
    const label=select.closest('label');label.firstChild.textContent='GPU '+(index+1);
    const others=[...rows.querySelectorAll('.gpu-choices select')].filter(s=>s!==select).map(s=>s.value);
    const peerVendor=selectors.find(s=>s!==select&&s.value)?.selectedOptions[0]?.dataset.vendor;
    for(const option of select.options){
-    const vendor=unsloth?'NVIDIA':peerVendor;
-    option.hidden=!!option.value&&(recipe.dataset.kind==='Workstation'?option.dataset.display!=='true':option.dataset.compute!=='true'||(flexible?vendor&&option.dataset.vendor!==vendor:option.dataset.vendor!==recipe.dataset.vendor||Number(option.dataset.memory)<Number(recipe.dataset.memory)));
+    const vendor=nvidia?'NVIDIA':flexible?peerVendor:recipe.dataset.vendor;
+    option.hidden=!!option.value&&(recipe.dataset.kind==='Workstation'?option.dataset.display!=='true':!compatible(option,vendor));
     option.disabled=!!option.value&&others.includes(option.value);
    }
-   if(!flexible&&select.selectedOptions[0]?.hidden){select.value='';select.dispatchEvent(new Event('change'));}
+   if((!flexible||nvidia)&&select.selectedOptions[0]?.hidden){select.value='';select.dispatchEvent(new Event('change'));}
    // Availability refreshes must preserve an explicitly cleared selection.
    // Newly added GPU rows still receive an available default.
    if(!select.value&&(assignDefaults||select.dataset.cleared!=='true')){
@@ -170,15 +180,20 @@
    }
    enhance(select);
    select.nextElementSibling.querySelector('[role=combobox]').setAttribute('aria-label','GPU '+(index+1));
-   const remove=select.closest('.gpu-choice').querySelector('.remove-gpu');remove.hidden=!flexible;remove.disabled=unsloth&&count<=1;remove.setAttribute('aria-label','Remove GPU '+(index+1));
+   const remove=select.closest('.gpu-choice').querySelector('.remove-gpu');remove.hidden=!flexible;remove.disabled=previous===undefined;remove.setAttribute('aria-label','Remove GPU '+(index+1));
   });
   const actions=row.querySelector('.gpu-actions');actions.hidden=!flexible;
   if(flexible){
-   const vendor=unsloth?'NVIDIA':selectors.find(s=>s.value)?.selectedOptions[0]?.dataset.vendor;
+   const vendor=nvidia?'NVIDIA':selectors.find(s=>s.value)?.selectedOptions[0]?.dataset.vendor;
    const assigned=[...rows.querySelectorAll('.gpu-choices select')].map(s=>s.value);
-   const available=[...document.querySelector('#gpu-template').content.querySelectorAll('option')].some(o=>o.value&&o.dataset.compute==='true'&&(!vendor||o.dataset.vendor===vendor)&&!assigned.includes(o.value));
-   actions.querySelector('.add-gpu').disabled=count>=16||!available;
-   actions.querySelector('.gpu-mode').textContent=count===0?'Runs on CPU.':unsloth?'At least one NVIDIA GPU required.':'Use GPUs from the same vendor.';
+   const available=[...document.querySelector('#gpu-template').content.querySelectorAll('option')].filter(o=>o.value&&compatible(o,vendor,next)&&!assigned.includes(o.value));
+   actions.querySelector('.add-gpu').disabled=next===undefined||available.length<next-count;
+   const mode=actions.querySelector('.gpu-mode');
+   if(qengine){
+    const range=counts.length===max-min+1?min+'–'+max:new Intl.ListFormat('en',{type:'disjunction'}).format(counts.map(String));
+    mode.textContent=(min===max?min:range)+' NVIDIA GPU'+(max===1?'':'s');
+   }
+   else mode.textContent=count===0?'Runs on CPU.':nvidia?'At least one NVIDIA GPU required.':'Use GPUs from the same vendor.';
   }
   row.querySelector('.gpu-empty').hidden=!(recipe?.dataset.kind==='Workstation' && count>0 && ![...group.querySelectorAll('option')].some(o=>o.value&&!o.hidden&&!o.disabled));
   renumber();hint(row);
@@ -188,8 +203,9 @@
   const button=event.target.closest('.add-gpu,.remove-gpu');if(!button||button.disabled)return;
   const row=button.closest('.workload-editor'),recipe=row.querySelector('[name=recipe]').selectedOptions[0];if(!adjustable(recipe))return;
   const group=row.querySelector('.gpu-choices');let count=group.children.length;
-  if(button.matches('.add-gpu')){if(count>=16)return;count++;}
-  else{if(recipe.dataset.engine==='Unsloth'&&count<=1)return;button.closest('.gpu-choice').remove();count--;}
+  const {next,previous}=gpuLimits(recipe,count);
+  if(button.matches('.add-gpu')){if(next===undefined)return;count=next;}
+  else{if(previous===undefined)return;button.closest('.gpu-choice').remove();count=previous;}
   gpus(row,count,false);refreshGpus();error(row,'');
   if(button.matches('.add-gpu'))group.lastElementChild.querySelector('[role=combobox]').focus();else row.querySelector('.add-gpu').focus();
  });
@@ -199,7 +215,8 @@
   row.querySelector('.recipe-label').textContent=station?'Workstation':engine==='Unsloth'?'Unsloth server':engine==='Podman'?'Container':engine==='XLeRobot'?'Robot':'Model';
   row.querySelector('.container-library-link').hidden=engine!=='Podman';
   row.querySelector('.unsloth-link').hidden=engine!=='Unsloth';
-  row.querySelector('.model-context').hidden=!['llama.cpp','vLLM'].includes(engine);
+  row.querySelector('.model-context').hidden=!['llama.cpp','vLLM','QEngine'].includes(engine);
+  row.querySelector('.qengine-help').hidden=engine!=='QEngine';
   if(row.querySelector('.model-context').hidden)row.querySelector('[name=contextTokens]').value='';
   row.querySelector('.audio-link').hidden=engine!=='audio.cpp';
   row.querySelector('.recipe-choice').hidden=station;row.querySelector('.station-devices').hidden=!station;
@@ -235,7 +252,9 @@
    const deviceLabel=document.createElement('label');deviceLabel.append('Run on');const device=document.createElement('select');device.dataset.placeholder='Search devices…';
    for(const [value,label] of [['Auto','Automatic'],['CPU','CPU'],['NVIDIA','NVIDIA GPUs'],['AMD','AMD GPUs'],['Intel','Intel GPUs']])device.add(new Option(label,value));
    if(saved)device.value=saved.dataset.vendor;
-   deviceLabel.append(device);group.append(variantLabel);enhance(variant);if(engine!=='llama.cpp'){group.append(deviceLabel);enhance(device);}
+   deviceLabel.append(device);group.append(variantLabel);enhance(variant);
+   if(engine==='QEngine')device.value='NVIDIA';
+   else if(engine!=='llama.cpp'){group.append(deviceLabel);enhance(device);}
    let placement,detail,applyPlacement;
    function updatePlacement(deviceChanged=false){
     if(!placement)return;
@@ -269,6 +288,7 @@
      let option=[...select.options].find(o=>o.value===recipe.id);if(!option){option=new Option(recipe.name,recipe.id);select.add(option);}
      const count=engine==='llama.cpp'?row.querySelectorAll('.gpu-choices select').length:recipe.gpuCount;
      Object.assign(option.dataset,{engine,kind:recipe.kind,gpus:count,vendor:recipe.vendor,memory:recipe.memoryMiB});select.value=recipe.id;
+     if(engine==='QEngine')Object.assign(option.dataset,{minGpus:options.qEngine.minGpus,maxGpus:options.qEngine.maxGpus,memoryByCount:options.qEngine.memoryByCount});
      if(engine==='vLLM')Object.assign(option.dataset,{repository:model,revision:options.revision,ngram:placement?.value||''});
      applyPlacement?.remove();
      // Restore the displayed selection without triggering another metadata fetch.

@@ -97,8 +97,11 @@ async Task StartHost()
     var profileStore=new ProfileStore(appliance.Installer?Path.Combine(appliance.StateDirectory,"profiles"):appliance.StateDirectory);
     // Native HIP compilation may take an hour, followed by engine health checks.
     var runtimeClient=LocalClient.Create(Path.Combine(appliance.RunDirectory,"agent.sock"));runtimeClient.Timeout=TimeSpan.FromMinutes(75);
+    // Large QEngine snapshots can take the full six-hour download window,
+    // in addition to the image pull and cold-start health checks.
+    var downloadClient=Xur.IO.HttpClients.Unix(Path.Combine(appliance.RunDirectory,"agent.sock"),TimeSpan.FromHours(8));
     var gatewayClient=LocalClient.Create(Path.Combine(appliance.RunDirectory,"gateway-admin.sock"));
-    var profileManager=new ProfileManager(profileStore,new AgentWorkloadRuntime(runtimeClient),new LocalWorkloadGateway(gatewayClient),catalog,async()=>await runtimeClient.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [],
+    var profileManager=new ProfileManager(profileStore,new AgentWorkloadRuntime(runtimeClient,downloadClient),new LocalWorkloadGateway(gatewayClient),catalog,async()=>await runtimeClient.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [],
         entry=>applicationLog.Write("ProfileSwitch",LogLevel.Information,JsonSerializer.Serialize(entry,new JsonSerializerOptions(JsonSerializerDefaults.Web))));
     builder.Services.AddSingleton(profileManager);builder.Services.AddSingleton(catalog);
     var profileAccess=new ProfileAccessSettings(Path.Combine(appliance.StateDirectory,"profile-access.json"));builder.Services.AddSingleton(profileAccess);

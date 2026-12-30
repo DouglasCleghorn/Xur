@@ -3,7 +3,8 @@
 Included in application update 2026.09.18.3.
 
 Open **Models → Benchmark & test chat** or **Model lab** in navigation. Load a
-llama.cpp or vLLM text-chat workload first. Only running, published endpoints
+llama.cpp, vLLM or [QEngine](model-catalog.md#qengine-on-nvidia-gpus)
+text-chat workload first. Only running, published endpoints
 are offered; arbitrary URLs and unloaded downloads are not test targets.
 
 ## Benchmarks

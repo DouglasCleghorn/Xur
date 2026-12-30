@@ -46,7 +46,7 @@ static class ModelLabTests
             check(response.OutputTokens==null&&response.Error==null,"Missing server token usage remains unknown");
             mode="incomplete";response=await client.Send(target,[new("user","hello")],128,0,1,false,null,default);
             check(response.Error!=null&&response.Text.Length>0,"Truncated streams retain partial text and report failure");
-            mode="normal";calls=0;peak=0;
+            mode="normal";
             var gpu=new GpuDevice(work.Gpus[0],"NVIDIA","RTX 3090","nvidia","GPU-fixture",24576,[],[]);
             var secret=new Workload("2","Other container",recipe with{Id="container",Kind="Container",Container=new([],new(){["PASSWORD"]="do-not-export"})},[],"other");
             var other=instance with{Id="2",Fingerprint=secret.Fingerprint,InstanceId="other",Gpus=[]};
@@ -56,6 +56,12 @@ static class ModelLabTests
             Task<BackendRoute[]> Routes()=>Task.FromResult(new[]{new BackendRoute(work.Route,work.Id,instance.Endpoint)});
             var metricHandler=new TelemetryTests.Handler();using var metricHttp=new HttpClient(metricHandler){BaseAddress=new Uri("http://metrics")};
             ModelLab New(VictoriaMetrics? storage=null)=>new(root,_=>Task.FromResult(state),_=>Routes(),Sample,client,maintenance,metrics:storage??real??new(metricHttp));
+            var original=state;
+            var qe=work with{Recipe=recipe with{Engine="QEngine",Image=EngineImages.For("QEngine","NVIDIA"),Command=["--served-name","model"]}};
+            state=state with{Active=state.Active! with{Workloads=[qe]},Profiles=[],Runtime=state.Runtime with{Instances=[instance with{Fingerprint=qe.Fingerprint}]}};
+            var qengine=(await New().Targets()).Single();
+            check(qengine.Workload==qe&&(await client.Send(qengine,[new("user","hello")],128,0,1,false,null,default)).OutputTokens==9,"Model lab discovers a published QEngine endpoint and receives streamed chat usage");
+            state=original;calls=0;peak=0;
             var lab=New();var run=await lab.Start(new("1","hello",4,2,128));
             var denied=false;try{await lab.Start(new("1","hello"));}catch(InvalidOperationException){denied=true;}
             check(denied,"Only one benchmark may run at a time");

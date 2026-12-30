@@ -4,7 +4,7 @@ namespace Xur.Domain;
 // from the installed catalog. Derive variants from that source, never a request.
 public static class RecipeGpuSelection
 {
-    public static bool Supports(Recipe recipe)=>UnslothWorkload.Is(recipe) || recipe.Kind=="Model" && recipe.Engine=="llama.cpp";
+    public static bool Supports(Recipe recipe)=>UnslothWorkload.Is(recipe) || recipe.Kind=="Model" && recipe.Engine is "llama.cpp" or "QEngine";
     public static Recipe Select(Recipe source,string[] devices,GpuDevice[] hardware)
     {
         if(!Supports(source))return source;
@@ -20,6 +20,12 @@ public static class RecipeGpuSelection
         {
             if(vendor!="NVIDIA" || count<1)throw new InvalidOperationException("Unsloth needs at least one NVIDIA GPU.");
             return source with{GpuCount=count};
+        }
+        if(source.Engine=="QEngine")
+        {
+            var model=QEngineModel.For(source.Hub!);
+            model.Validate(vendor,count);
+            return source with{GpuCount=count,MemoryMiB=model.MemoryMiB(count)};
         }
         // Preserve exact fingerprints when the allocation settings are unchanged.
         if(source.Vendor==vendor && source.GpuCount==count)return source;

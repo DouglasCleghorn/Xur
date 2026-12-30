@@ -1060,3 +1060,19 @@ capture date, privacy review, and the features whose next changes require a refr
   synthetic versions and public image references only, with no live host,
   account, credentials or model prompts. These supersede the 18-tool captures
   for regression evidence. Not published; regenerate after inventory/UI changes.
+
+- 2026-12-29 — Private browser regression captures from `dbfb3d2` with the
+  local QEngine changes. These cover profile editing at four widths in
+  `.build/evidence/profile-editor/{devices,existing,new}-{1440,900,390,320}.png`,
+  endpoint listings in `.build/fast/control-panel/endpoints-{desktop,mobile}.png`,
+  chat and benchmarks in `.build/fast/model-lab/{desktop,mobile}-{benchmark,chat}.png`
+  and the 22-tool inventory in `.build/fast/updates-{desktop,mobile}.png`.
+  The inventory supersedes the 21-tool captures. Privacy review found synthetic
+  fixtures and public image references only, without live accounts, credentials
+  or private prompts. Regenerate after changes to these pages.
+
+- 2026-12-30 — Regenerated the private profile editor regression captures in
+  `.build/evidence/profile-editor/{devices,existing,new}-{1440,900,390,320}.png`
+  at `dbfb3d2` with the QEngine catalog changes to check GPU selection and
+  editing at each width. The fixtures use synthetic devices and users. Privacy
+  review found no live host details, secrets or private model data.

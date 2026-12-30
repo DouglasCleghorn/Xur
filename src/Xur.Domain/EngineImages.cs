@@ -17,6 +17,7 @@ public static class EngineImages
     {var tag=Image(id).Split(':')[^1];return tag=="latest"||tag.StartsWith("full-",StringComparison.Ordinal)||tag.StartsWith("server",StringComparison.Ordinal)?"Latest":tag;}
     public static string For(Recipe recipe)=>For(recipe.Engine,recipe.Vendor);
     public static string For(string engine,string vendor)=>Image(engine switch {
+        "QEngine"=>vendor=="NVIDIA"?"qengine":throw new InvalidOperationException("QEngine requires an NVIDIA GPU."),
         "vLLM"=>vendor switch {"NVIDIA"=>"vllm","AMD"=>"vllm-rocm","Intel"=>"vllm-xpu",_=>throw new InvalidOperationException("vLLM requires an available NVIDIA, AMD or Intel GPU.")},
         "vLLM-Omni"=>vendor switch {"NVIDIA"=>"omni","AMD"=>"omni-rocm","Intel"=>"omni-xpu",_=>throw new InvalidOperationException("vLLM-Omni requires an available NVIDIA, AMD or Intel GPU.")},
         "audio.cpp"=>vendor switch {"CPU"=>"audio-cpu","NVIDIA"=>"audio-cuda","AMD" or "Intel"=>"audio-vulkan",_=>throw new InvalidOperationException("Unsupported audio.cpp device.")},

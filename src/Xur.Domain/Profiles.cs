@@ -4,14 +4,23 @@ namespace Xur.Domain;
 public record Recipe(string Id,string Name,string Image,string[] Command,int Port,string HealthPath,string Vendor,int GpuCount,long MemoryMiB,string Description,ModelAsset? Model=null,string Kind="Model",string Engine="llama.cpp",ModelFile[]? Files=null,HubModel? Hub=null,string? SettingsSource=null,ContainerConfiguration? Container=null);
 public record ModelAsset(string Url,string Sha256,long Bytes,string License,string Upstream,string Revision);
 public record ModelFile(string Name,ModelAsset Asset);
-public record HubModel(string Repository,string Revision,string License);
+public record HubModel(string Repository,string Revision,string License)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public QEngineModel? QEngine {get;init;}
+
+    // Keep existing identities stable. A different download selection or
+    // model directory must replace the stopped server, even at the same SHA.
+    internal object RuntimeIdentity()=>QEngine==null?new{Repository,Revision}:
+        new{Repository,Revision,QEngine.Layout,QEngine.Subdirectory,QEngine.Include,QEngine.Exclude};
+}
 public record Workload(string Id,string Name,Recipe Recipe,string[] Gpus,string Route,StationUser? User=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null)
 {
     // Display names and routes do not change the runtime. GPU order defines tensor rank.
     public string Fingerprint => ContextTokens!=null?Canonical.Hash(new{Runtime=RuntimeFingerprint,NetworkShares=(NetworkShares??[]).OrderBy(m=>m.ConnectionId,StringComparer.Ordinal).ToArray(),ContextTokens}):NetworkShares is {Length:>0} ? Canonical.Hash(new{Runtime=RuntimeFingerprint,NetworkShares=NetworkShares.OrderBy(m=>m.ConnectionId,StringComparer.Ordinal).ToArray()}) : RuntimeFingerprint;
     [System.Text.Json.Serialization.JsonIgnore] public string RuntimeFingerprint => (T3CodeWorkload.Is(Recipe) || UnslothWorkload.Is(Recipe)) ? Canonical.Hash(new{Recipe.Engine,Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.Kind=="Container" ? Canonical.Hash(new{Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.Kind=="Workstation" ? Devices?.Controllers is {Length:>0} ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray(),Controllers=Devices.Controllers.Order(StringComparer.Ordinal).ToArray()}}) : Devices!=null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray()}}) : User==null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus}) : Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User}) : Recipe.Files==null && Recipe.Hub==null
         ? Canonical.Hash(new { Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Vendor,Recipe.GpuCount,Recipe.MemoryMiB,Recipe.Model,Gpus })
-        : Canonical.Hash(new {Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Vendor,Recipe.GpuCount,Recipe.MemoryMiB,Files=Recipe.Files?.Select(f=>new{f.Name,f.Asset.Sha256,f.Asset.Bytes}).ToArray(),Hub=Recipe.Hub==null?null:new{Recipe.Hub.Repository,Recipe.Hub.Revision},Gpus});
+        : Canonical.Hash(new {Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Vendor,Recipe.GpuCount,Recipe.MemoryMiB,Files=Recipe.Files?.Select(f=>new{f.Name,f.Asset.Sha256,f.Asset.Bytes}).ToArray(),Hub=Recipe.Hub?.RuntimeIdentity(),Gpus});
 }
 public record StationDefinition(string Id,string Name,StationUser? User);
 public record StationUser(string Username,int Uid,bool Temporary=false);
@@ -72,6 +81,15 @@ public static class ProfilePolicy
             ValidateRecipe(w.Recipe);
             NetworkSharePolicy.Validate(w);
             ModelContext.Validate(w);
+            var minimumMemory=w.Recipe.MemoryMiB;
+            if(w.Recipe.Engine=="QEngine")
+            {
+                // A changed GPU requirement must only affect the workload being
+                // checked, not every recipe read from the saved catalog.
+                var checkpoint=QEngineModel.For(w.Recipe.Hub!);
+                checkpoint.Validate(w.Recipe.Vendor,w.Recipe.GpuCount);
+                minimumMemory=Math.Max(minimumMemory,checkpoint.MemoryMiB(w.Recipe.GpuCount));
+            }
             if(w.User is {} user && (w.Recipe.Kind!="Workstation" || (user.Temporary ? user.Username!="temporary" || user.Uid!=0 : !UserName(user.Username) || user.Uid<1000 || user.Uid>=65534)))throw new InvalidOperationException("Select a workstation user.");
             if(w.Gpus.Length!=w.Recipe.GpuCount)throw new InvalidOperationException($"{w.Name} needs {w.Recipe.GpuCount} GPUs.");
             foreach(var pci in w.Gpus)
@@ -80,7 +98,7 @@ public static class ProfilePolicy
                 var gpu=observation.Gpus.SingleOrDefault(g=>g.Pci==pci) ?? throw new InvalidOperationException($"GPU {pci} is no longer present.");
                 if(w.Recipe.Kind=="Workstation")
                 {if(gpu.Cards is not {Length:>0})throw new InvalidOperationException("The selected GPU has no display device.");}
-                else if(gpu.Vendor!=w.Recipe.Vendor || gpu.Problems.Length>0 || gpu.MemoryMiB<w.Recipe.MemoryMiB)
+                else if(gpu.Vendor!=w.Recipe.Vendor || gpu.Problems.Length>0 || gpu.MemoryMiB<minimumMemory)
                     throw new InvalidOperationException($"GPU {pci} cannot run {w.Name}: {string.Join("; ",gpu.Problems.DefaultIfEmpty("vendor or memory mismatch"))}");
             }
         }
@@ -127,6 +145,11 @@ public static class ProfilePolicy
         if(r.Files!=null && (r.Files.Length is <1 or >256 || r.Files.Select(f=>f.Name).Distinct().Count()!=r.Files.Length || r.Files.Any(f=>!Regex.IsMatch(f.Name,@"^[a-zA-Z0-9_.-]+$") || f.Name.Contains("..") || !Uri.TryCreate(f.Asset.Url,UriKind.Absolute,out var url) || url.Scheme!="https" || !Regex.IsMatch(f.Asset.Sha256,@"^[0-9a-f]{64}$") || f.Asset.Bytes<=0)))
             throw new InvalidOperationException("Invalid model files.");
         if(r.Hub is {} hub && (!Regex.IsMatch(hub.Repository,@"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$") || !Regex.IsMatch(hub.Revision,@"^[0-9a-f]{40}$")))throw new InvalidOperationException("Pin a model repository revision.");
+        if(r.Engine=="QEngine")
+        {
+            if(r.Hub==null||r.Files!=null||r.Model!=null)throw new InvalidOperationException("QEngine requires a pinned Hugging Face checkpoint.");
+            if(r.Vendor!="NVIDIA"||r.GpuCount==0)throw new InvalidOperationException("QEngine requires NVIDIA GPUs.");
+        }
     }
     public static TransitionStep[] Steps(Profile target,RuntimeObservation observed,bool restartStations=false)
     {

@@ -31,7 +31,7 @@
     }
     previous=signature;
    }
-   status.textContent=targets.length?targets.length+' ready '+(targets.length===1?'model':'models')+' · Refreshes every 15 seconds.':'No ready LLM endpoints. Load a llama.cpp or vLLM workload in Profiles; its endpoint appears when it is ready.';
+   status.textContent=targets.length?targets.length+' ready '+(targets.length===1?'model':'models')+' · Refreshes every 15 seconds.':'No ready LLM endpoints. Load a llama.cpp, QEngine or vLLM workload in Profiles to see its endpoint here.';
   }catch(e){list.replaceChildren();previous=null;status.textContent=e.name==='TimeoutError'?'Endpoint refresh timed out. Try again.':e.message;}
   finally{busy=false;refresh.disabled=false;}
  }
