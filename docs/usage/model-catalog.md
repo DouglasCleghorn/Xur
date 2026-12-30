@@ -113,8 +113,9 @@ default or enter a limit to pass as `--max-ctx`.
 Save and load the profile. Xur pulls `ghcr.io/bpx03/qengine:latest` and uses
 the image's Hugging Face client to populate the shared model cache. Only the
 download container receives the optional Hugging Face token from Settings.
-The server sees the selected repository read-only and keeps tuning data in
-a persistent workload volume. Following the
+The server has read-only access to the selected repository and any shared
+Hugging Face files the checkpoint uses. Xur mounts those files individually
+and keeps tuning data in a persistent workload volume. Following the
 [container guide](https://github.com/bpx03/QEngine/blob/main/docs/docker.md),
 the server shares host IPC, allows unlimited locked memory and disables
 SELinux container labeling. Xur publishes the API through its gateway after

@@ -87,6 +87,12 @@ internal static class QEngineCheckpoint
         return result.ToArray();
     }
 
+    public static bool Selected(QEngineModel model,string file)
+    {
+        bool Matches(string pattern)=>FileSystemName.MatchesSimpleExpression(pattern,file,ignoreCase:false);
+        return (model.Include.Length==0||model.Include.Any(Matches))&&!model.Exclude.Any(Matches);
+    }
+
     public static Dictionary<string,long> Files(QEngineModel model,string repository,string revision,JsonElement metadata)
     {
         if(Field(metadata,"id")!=repository||Field(metadata,"sha")!=revision||!metadata.TryGetProperty("siblings",out var siblings))
@@ -98,8 +104,7 @@ internal static class QEngineCheckpoint
         foreach(var item in siblings.EnumerateArray())
         {
             var file=Field(item,"rfilename")??throw new InvalidOperationException("Missing QEngine checkpoint file name.");
-            bool Matches(string pattern)=>FileSystemName.MatchesSimpleExpression(pattern,file,ignoreCase:false);
-            if(model.Include.Length>0&&!model.Include.Any(Matches)||model.Exclude.Any(Matches))continue;
+            if(!Selected(model,file))continue;
             if(file.Split('/').Any(part=>part is "" or "." or "..")||file.Contains('\\')||file.Any(char.IsControl)||files.ContainsKey(file))
                 throw new InvalidOperationException("Invalid QEngine checkpoint file path.");
             if(!item.TryGetProperty("size",out var size)||size.ValueKind!=JsonValueKind.Number||!size.TryGetInt64(out var n)||n<=0||n>long.MaxValue-bytes)
