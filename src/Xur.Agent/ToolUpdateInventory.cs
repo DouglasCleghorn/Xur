@@ -50,7 +50,7 @@ public sealed class ToolUpdateInventory
         var versions=Probe("rpm",["-q","--qf","%{NAME}\\t%{VERSION}-%{RELEASE}\\n",..packages.Select(p=>p.Package)],10);
         var tailscale=Probe("tailscale",["version"],5);
         var result=new List<ToolUpdateInfo>();
-        foreach(var (id,name) in new[]{("audio-cpu","audio.cpp · CPU"),("audio-cuda","audio.cpp · NVIDIA"),("audio-vulkan","audio.cpp · Vulkan"),("server","llama.cpp · CPU"),("server-cuda","llama.cpp · NVIDIA"),("server-rocm","llama.cpp · AMD"),("server-vulkan","llama.cpp · Vulkan"),("vllm","vLLM"),("vllm-rocm","vLLM · AMD"),("vllm-rocm-gfx1103","vLLM · AMD gfx1103"),("vllm-xpu","vLLM · Intel"),("omni","vLLM-Omni"),("omni-rocm","vLLM-Omni · AMD"),("omni-xpu","vLLM-Omni · Intel")})
+        foreach(var (id,name) in new[]{("audio-cpu","audio.cpp · CPU"),("audio-cuda","audio.cpp · NVIDIA"),("audio-vulkan","audio.cpp · Vulkan"),("server","llama.cpp · CPU"),("server-cuda","llama.cpp · NVIDIA"),("server-rocm","llama.cpp · AMD"),("server-vulkan","llama.cpp · Vulkan"),("qengine","QEngine"),("vllm","vLLM"),("vllm-rocm","vLLM · AMD"),("vllm-rocm-gfx1103","vLLM · AMD gfx1103"),("vllm-xpu","vLLM · Intel"),("omni","vLLM-Omni"),("omni-rocm","vLLM-Omni · AMD"),("omni-xpu","vLLM-Omni · Intel")})
         {
             var image=EngineImages.Image(id);
             bool? exists=(await images)?.Contains(image);

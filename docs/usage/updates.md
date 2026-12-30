@@ -144,7 +144,7 @@ References:
 ## Tools and engines
 
 The web Updates page lists the latest upstream channels for llama.cpp (CPU,
-CUDA, ROCm and Vulkan), vLLM and vLLM-Omni, plus the bundled Sunshine version.
+CUDA, ROCm and Vulkan), QEngine, vLLM and vLLM-Omni, plus the bundled Sunshine version.
 Engine images show whether the channel has been downloaded locally. Every model
 start checks upstream and pulls the current image, including previously saved
 selections. Changed images recreate stopped containers while preserving their

@@ -173,7 +173,7 @@ antiforgery token. See [API keys](api-keys.md).
 - `GET /api/workloads/{id}/logs`: engine logs.
 
 Open **LLM endpoints** to see ready language models and copy their client URLs.
-Only running llama.cpp/vLLM workloads with a published gateway route are listed,
+Only running llama.cpp, vLLM and QEngine workloads with a published gateway route are listed,
 including successful workloads in a partially loaded profile. The page refreshes
 every 15 seconds while visible.
 
@@ -260,7 +260,8 @@ release open device handles; Preview lists those stops before loading.
 
 ## Serving context and T3 model discovery
 
-The profile editor exposes **Serving context (tokens)** for llama.cpp and vLLM.
+The profile editor exposes **Serving context (tokens)** for llama.cpp, vLLM and
+[QEngine](model-catalog.md#qengine-on-nvidia-gpus).
 Leaving it blank preserves the recipe's configured limit; setting a value replaces
 the serving flag and changes workload identity. Unload and reload the saved profile
 to apply it. Larger contexts require more memory.

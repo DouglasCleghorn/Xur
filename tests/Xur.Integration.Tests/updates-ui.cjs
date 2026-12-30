@@ -37,10 +37,11 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
   assert.deepEqual(progress,[],'The page receives progress over the circuit');
   assert.deepEqual(queries,[],'The notice has no browser refresh loop');
   assert.deepEqual(full,[],'Progress must not fetch complete update payloads');
-  assert.equal(await page.locator('.tool-update-row').count(),21);
+  const toolCount=await page.locator('.tool-update-row').count();
+  assert.equal(toolCount,22);
   assert.equal(await page.locator('.tool-update-row form, .tool-update-row button, .tool-update-row a').count(),0);
-  assert.equal(await page.locator('.tool-update-row strong').count(),21);
-  for(const name of ['audio.cpp · CPU','audio.cpp · NVIDIA','audio.cpp · Vulkan','vLLM · AMD','vLLM · AMD gfx1103','vLLM · Intel','vLLM-Omni · AMD','vLLM-Omni · Intel'])
+  assert.equal(await page.locator('.tool-update-row strong').count(),toolCount);
+  for(const name of ['QEngine','audio.cpp · CPU','audio.cpp · NVIDIA','audio.cpp · Vulkan','vLLM · AMD','vLLM · AMD gfx1103','vLLM · Intel','vLLM-Omni · AMD','vLLM-Omni · Intel'])
    assert.equal(await page.getByText(name,{exact:true}).count(),1);
   assert.equal(await page.getByRole('button',{name:'Update Xur',exact:true}).count(),1);
   assert.equal(await page.locator('#os-update').getByRole('button',{name:'Update',exact:true}).count(),1);
@@ -59,6 +60,6 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
   await page.locator('#update-window-notice').waitFor({state:'hidden'});
   assert.deepEqual(posts,[{action:'skip',windowId:'123'}]);
   assert(queries.every(id=>id==='123'));
-  console.log(JSON.stringify({suite:'UpdatesUi',result:'Passed',render:'Real Razor component with test inventory',toolCount:21,versionsOnlyForBundledTools:true,desktopAndMobile:true}));
+  console.log(JSON.stringify({suite:'UpdatesUi',result:'Passed',render:'Real Razor component with test inventory',toolCount,versionsOnlyForBundledTools:true,desktopAndMobile:true}));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e.message);process.exitCode=1;});

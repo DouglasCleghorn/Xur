@@ -6,16 +6,24 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
  try{
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   const share='smb-'+'b'.repeat(32),revision='c'.repeat(40),resolutions=[],queries=[];
+  const qengine='bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine',future='new-publisher/next-checkpoint';
   let destination='system',job=null,failCopy=false;
   await page.route('https://models.test/**',route=>{
    const url=new URL(route.request().url());
-   if(url.pathname==='/api/catalog/search')return route.fulfill({json:[{id:'example/ngram',name:'example/ngram'}]});
+   if(url.pathname==='/api/catalog/search'){
+    if(url.searchParams.get('engine')==='QEngine')return route.fulfill({json:[{id:qengine,name:qengine},{id:future,name:'Future Family · '+future}]});
+    return route.fulfill({json:[{id:'example/ngram',name:'example/ngram'}]});
+   }
    if(url.pathname==='/api/catalog/options'){
+    if(url.searchParams.get('model')===future)return route.fulfill({json:{revision,variants:[{id:'upstream',name:'QEngine checkpoint',bytes:24*1024**3}],qEngine:{minGpus:1,maxGpus:3,memoryByCount:[15360,0,7680]}}});
+    if(url.searchParams.get('model')===qengine)return route.fulfill({json:{revision,variants:[{id:'upstream',name:'QEngine checkpoint',bytes:43*1024**3}],qEngine:{minGpus:1,maxGpus:3,memoryByCount:[7629,7629,7629]}}});
     queries.push(url.searchParams.get('revision'));
     return route.fulfill({json:{revision,variants:[{id:'upstream',name:'Upstream checkpoint',bytes:56*1024**3}],ngram:{bytes:19*1024**3,diskDevices:['Auto','NVIDIA']}}});
    }
    if(url.pathname==='/api/catalog/resolve'){
     const selection=route.request().postDataJSON();resolutions.push(selection);
+    if(selection.model===future)return route.fulfill({json:{id:'new-family',name:'Future fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:15360}});
+    if(selection.engine==='QEngine')return route.fulfill({json:{id:'model-qengine',name:'Qwen4 fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:7629}});
     return route.fulfill({json:{id:'model-'+selection.ngramPlacement,name:'N-gram fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:1024}});
    }
    if(url.pathname==='/api/storage/moves/preview')return route.fulfill({json:{request:route.request().postDataJSON(),digest:'review',services:[{name:'T3 Code'}]}});
@@ -111,11 +119,59 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
   await apply.click();
   await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-ram');
   assert.equal(await apply.count(),0);assert.equal(resolutions.at(-1).revision,revision);
+  const previous=resolutions.length;
+  await page.goto('https://models.test/profile-edit-qengine');
+  assert.equal(await page.locator('.catalog-engine').inputValue(),'QEngine');
+  assert.equal(await page.locator('[name=contextTokens]').inputValue(),'32768');
+  assert.deepEqual(await page.locator('.gpu-choices select').evaluateAll(rows=>rows.map(s=>s.value)),['0000:02:00.0','0000:01:00.0']);
+  assert.equal(resolutions.length,previous,'Reopening QEngine uses the saved recipe without resolving it again');
+  await page.getByRole('button',{name:'Remove GPU 1',exact:true}).click();
+  assert.equal(await page.locator('.gpu-choices select').inputValue(),'','A single 16 GB card cannot load this checkpoint alone');
+  assert(await page.getByRole('button',{name:'Add GPU',exact:true}).isEnabled());
+  await page.goto('https://models.test/profile-edit-gpus');
+  await page.locator('.remove-workload').last().click();
+  const inference=page.locator('.workload-editor');
+  await inference.locator('.catalog-engine').selectOption('QEngine',{force:true});
+  await inference.getByRole('combobox',{name:'Model',exact:true}).fill('Qwen4');
+  await inference.getByRole('option',{name:qengine,exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-qengine');
+  assert.deepEqual(resolutions.at(-1),{model:qengine,revision,variant:'upstream',engine:'QEngine',device:'NVIDIA'});
+  assert.equal(await inference.getByRole('combobox',{name:'Run on',exact:true}).count(),0);
+  assert(await inference.locator('.qengine-help').isVisible());
+  await inference.locator('[name=contextTokens]').fill('65536');
+  const add=inference.getByRole('button',{name:'Add GPU',exact:true});
+  const remove=inference.getByRole('button',{name:'Remove GPU 1',exact:true});
+  assert(await remove.isDisabled());
+  for(let slot=2;slot<=3;slot++){
+   await add.click();
+   await inference.getByRole('combobox',{name:'GPU '+slot,exact:true}).press('Escape');
+  }
+  assert(await add.isDisabled());
+  const cards=await inference.locator('.gpu-choices select').evaluateAll(rows=>rows.map(s=>s.value));
+  assert.equal(new Set(cards).size,3);
+  assert(cards.every(Boolean));
+  assert(await inference.locator('.gpu-choices option[data-vendor="AMD"]').evaluateAll(options=>options.length===3&&options.every(o=>o.hidden)));
+  await remove.click();
+  assert.equal(await inference.locator('.gpu-choices select').count(),2);
+  assert.equal(await inference.locator('[name=contextTokens]').inputValue(),'65536');
+  await inference.getByRole('combobox',{name:'Model',exact:true}).fill('Future Family');
+  await inference.getByRole('option',{name:'Future Family · '+future,exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='new-family');
+  assert.equal(resolutions.at(-1).model,future);
+  assert.equal(await inference.locator('.gpu-mode').textContent(),'1 or 3 NVIDIA GPUs');
+  await add.click();
+  await inference.getByRole('combobox',{name:'GPU 3',exact:true}).press('Escape');
+  assert.equal(await inference.locator('.gpu-choices select').count(),3);
+  assert(await add.isDisabled());
+  await remove.click();
+  assert.equal(await inference.locator('.gpu-choices select').count(),1);
+  assert(await remove.isDisabled());
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.goto('https://models.test/storage');
   assert.equal(await page.locator('#storage-default option[value^="smb-"]').count(),0);
   assert.equal(await page.locator('#storage-unsloth option[value^="smb-"]').count(),0);
   assert.equal(await page.locator('#storage-models option[value^="smb-"]').count(),2);
   assert.deepEqual(errors,[]);
-  console.log('Model placement, pinned saved recipes, and in-page download location changes passed.');
+  console.log('Model placement, pinned saved recipes, QEngine GPU selection and in-page download location changes passed.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

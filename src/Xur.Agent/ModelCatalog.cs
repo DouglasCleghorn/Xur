@@ -6,7 +6,7 @@ namespace Xur.Agent;
 public record ModelChoice(string Id,string Name,string Engine);
 public record ModelVariant(string Id,string Name,long Bytes);
 public record ModelNgramOptions(long Bytes,string[] DiskDevices);
-public record ModelOptions(string Model,string Revision,string License,string Engine,ModelVariant[] Variants,ModelNgramOptions? Ngram=null);
+public record ModelOptions(string Model,string Revision,string License,string Engine,ModelVariant[] Variants,ModelNgramOptions? Ngram=null,QEngineModel? QEngine=null);
 public record ModelSelection(string Model,string Revision,string Variant,string Engine="llama.cpp",string Device="Auto",string? NgramPlacement=null);
 
 // Discovery may change upstream. A saved choice is a separate immutable recipe;
@@ -22,7 +22,7 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
     {
         if(!Regex.IsMatch(model,@"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") || revision!=null && !Regex.IsMatch(revision,@"^[0-9a-f]{40}$"))throw new InvalidOperationException("Invalid model identity.");
     }
-    static void Engine(string engine) {if(engine is not ("llama.cpp" or "vLLM" or "vLLM-Omni"))throw new InvalidOperationException("Unknown model engine.");}
+    static void Engine(string engine) {if(engine is not ("llama.cpp" or "vLLM" or "vLLM-Omni" or "QEngine"))throw new InvalidOperationException("Unknown model engine.");}
     static string MetadataUrl(string model,string? revision)=>"https://huggingface.co/api/models/"+model+(revision==null?"":"/revision/"+revision)+"?blobs=true";
     static string CachePath(string state,string url)=>Path.Combine(state,"catalog-cache",Canonical.Hash(url+"\n"+new HuggingFaceCredentials(state).Read())+".cache");
     internal static JsonDocument? CachedMetadata(string state,string model,string revision)
@@ -67,9 +67,26 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
     }
     async Task<JsonDocument> Metadata(string model,string? revision=null)
     {Validate(model,revision);return JsonDocument.Parse(await Cached(MetadataUrl(model,revision),revision==null?TimeSpan.FromMinutes(10):TimeSpan.FromDays(365)));}
+    async Task<QEngineCheckpoint.Entry[]> QEngineCatalog()
+    {
+        using var catalog=JsonDocument.Parse(await Cached(QEngineCheckpoint.Catalog,TimeSpan.FromHours(1)));
+        return QEngineCheckpoint.Read(catalog.RootElement).DistinctBy(e=>e.Repository).ToArray();
+    }
+    async Task<QEngineCheckpoint.Entry> QEngineEntry(string model,string? revision)
+    {
+        var entry=(await QEngineCatalog()).FirstOrDefault(e=>e.Repository==model)
+            ??throw new InvalidOperationException("Select a checkpoint from the upstream QEngine catalog.");
+        if(entry.Revision!=null&&revision!=null&&entry.Revision!=revision)throw new InvalidOperationException("QEngine recommends a different revision. Select the checkpoint again.");
+        return entry;
+    }
     public async Task<ModelChoice[]> Search(string? query,string engine)
     {
         Engine(engine);query=NormalizeQuery(query);if(query.Length>120)throw new InvalidOperationException("Search is too long.");
+        if(engine=="QEngine")
+        {
+            return (await QEngineCatalog()).Where(m=>m.Name.Contains(query,StringComparison.OrdinalIgnoreCase))
+                .Select(m=>new ModelChoice(m.Repository,m.Name,engine)).ToArray();
+        }
         if(engine=="vLLM-Omni")
         {
             var doc=await Cached(OmniModels,TimeSpan.FromDays(1));
@@ -110,9 +127,19 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
     static bool DiskNgrams(string vendor)=>vendor is "NVIDIA" or "Intel";
     public async Task<ModelOptions> Options(string model,string engine,string? revision=null)
     {
-        Engine(engine);using var data=await Metadata(model,revision);var root=data.RootElement;
+        Engine(engine);
+        var qengine=engine=="QEngine"?await QEngineEntry(model,revision):null;
+        revision??=qengine?.Revision;
+        using var data=await Metadata(model,revision);var root=data.RootElement;
         if(root.TryGetProperty("gated",out var g) && g.ValueKind is not (JsonValueKind.False or JsonValueKind.Null) && !new HuggingFaceCredentials(state).Configured)throw new InvalidOperationException("This model requires upstream access approval. Add an authorized Hugging Face token in Settings first.");
-        revision??=root.GetProperty("sha").GetString()!;Validate(model,revision);var license=License(root);
+        revision??=root.TryGetProperty("sha",out var sha)?sha.GetString():null;
+        if(revision==null)throw new InvalidOperationException("The model did not publish a revision.");
+        Validate(model,revision);var license=License(root);
+        if(qengine!=null)
+        {
+            var bytes=QEngineCheckpoint.Files(qengine.Model,model,revision,root).Values.Sum();
+            return new(model,revision,license,engine,[new("upstream","QEngine checkpoint",bytes)],QEngine:qengine.Model);
+        }
         if(engine!="llama.cpp")
         {
             var weights=await Weights(model,revision,root,engine=="vLLM");
@@ -239,6 +266,21 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         if(selection.Engine=="vLLM-Omni" && !(await Search(selection.Model,selection.Engine)).Any(m=>m.Id==selection.Model))throw new InvalidOperationException("Select a model from the upstream vLLM-Omni supported-model list.");
         await gate.WaitAsync();try
         {
+            if(selection.Engine=="QEngine")
+            {
+                if(selection.Variant!="upstream"||selection.NgramPlacement!=null)throw new InvalidOperationException("Select the upstream QEngine checkpoint.");
+                var channel=EngineImages.For(selection.Engine,selection.Device=="Auto"?"NVIDIA":selection.Device);
+                var options=await Options(selection.Model,selection.Engine,selection.Revision);
+                var model=options.QEngine!;
+                var gpus=model.SelectCount(await Hardware());
+                var source=new HubModel(selection.Model,options.Revision,options.License){QEngine=model};
+                string[] command=["--served-name","model"];
+                var memory=model.MemoryMiB(gpus);
+                var id="model-"+Canonical.Hash(new{source,channel,gpus,memory,command})[..32];
+                var title=selection.Model.Split('/')[1];
+                return await Save(new(id,title[..Math.Min(80,title.Length)],channel,command,8080,"/health","NVIDIA",gpus,memory,
+                    options.License+" · "+selection.Model,Engine:selection.Engine,Hub:source));
+            }
             using var metadata=await Metadata(selection.Model,selection.Revision);var data=metadata.RootElement;var license=License(data);
             ModelFile[]? files=null;CheckpointWeights? checkpoint=null;long bytes;string variant=selection.Variant;
             if(selection.Engine=="llama.cpp")
@@ -288,9 +330,13 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
             }
             var name=selection.Model.Split('/')[1]+(selection.Engine=="llama.cpp"?" · "+Regex.Match(Path.GetFileName(variant),@"(?:IQ|Q|BF|F)[0-9][A-Z0-9_]*").Value:"");if(name.Length>80)name=name[..80];
             var recipe=new Recipe("model-"+Canonical.Hash(new{selection.Model,selection.Revision,variant,vendor,count,args,image,settingsSource})[..32],name,image,args.ToArray(),8080,"/health",vendor,count,minimum,license+" · "+selection.Model,null,"Model",selection.Engine,files,hub,settingsSource);
-            ProfilePolicy.ValidateRecipe(recipe);var selected=Path.Combine(state,"catalog-selected");Directory.CreateDirectory(selected);var path=Path.Combine(selected,recipe.Id+".json");
-            if(!File.Exists(path)){var tmp=path+".tmp";await File.WriteAllTextAsync(tmp,JsonSerializer.Serialize(recipe,json));File.Move(tmp,path);}
-            return recipe;
+            return await Save(recipe);
         }finally{gate.Release();}
+    }
+    async Task<Recipe> Save(Recipe recipe)
+    {
+        ProfilePolicy.ValidateRecipe(recipe);var selected=Path.Combine(state,"catalog-selected");Directory.CreateDirectory(selected);var path=Path.Combine(selected,recipe.Id+".json");
+        if(!File.Exists(path)){var tmp=path+".tmp";await File.WriteAllTextAsync(tmp,JsonSerializer.Serialize(recipe,json));File.Move(tmp,path);}
+        return recipe;
     }
 }

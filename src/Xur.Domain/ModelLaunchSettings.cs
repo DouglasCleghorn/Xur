@@ -2,6 +2,7 @@ namespace Xur.Domain;
 
 public static class ModelLaunchSettings
 {
+    public static bool IsTextModel(Recipe recipe)=>recipe.Kind=="Model"&&recipe.Engine is "llama.cpp" or "vLLM" or "QEngine";
     public const string QwenMtp="lued/Qwen3.8-27B-INT8-W8A16-MTP";
     public const string NgramRamConfig="{\"cpu_offload\":true}";
     public const string NgramDiskConfig="{\"disk_offload\":true}";

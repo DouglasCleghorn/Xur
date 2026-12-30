@@ -55,6 +55,9 @@ Existing notices include:
   These NuGet packages are restored during file-based app builds and are not
   relabeled under Xur's license.
 - OS packages and container images: their upstream license/source notices.
+- [QEngine](https://github.com/bpx03/QEngine/blob/main/LICENSE) is MIT licensed.
+  Xur downloads its container separately. The image dependencies and selected
+  model checkpoints retain their own licenses.
 - Robotics tools: LeRobot and XLeRobot retain Apache-2.0 notices; pygame retains
   LGPL-2.1-or-later; PyTorch, torchvision and TorchCodec retain their respective
   BSD notices. The pinned XLeRobot source/license remains in the prepared image,

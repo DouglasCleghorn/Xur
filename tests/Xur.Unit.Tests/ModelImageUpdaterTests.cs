@@ -59,7 +59,7 @@ static class ModelImageUpdaterTests
         ngramSupported=true;calls.Clear();
         var verified=await updater.Refresh(ngram,null);
         check(verified?.Image==latest&&calls.Last().Contains(latest)&&calls.Last()[^1]=="disk_offload","Qwen4 file-backed placement checks the exact image used for launch");
-        foreach(var (engine,vendor,id) in new[]{("llama.cpp","CPU","server"),("llama.cpp","NVIDIA","server-cuda"),("llama.cpp","AMD","server-rocm"),("llama.cpp","Intel","server-vulkan"),("vLLM","NVIDIA","vllm"),("vLLM","AMD","vllm-rocm"),("vLLM","Intel","vllm-xpu"),("vLLM-Omni","NVIDIA","omni"),("vLLM-Omni","AMD","omni-rocm"),("vLLM-Omni","Intel","omni-xpu")})
+        foreach(var (engine,vendor,id) in new[]{("llama.cpp","CPU","server"),("llama.cpp","NVIDIA","server-cuda"),("llama.cpp","AMD","server-rocm"),("llama.cpp","Intel","server-vulkan"),("QEngine","NVIDIA","qengine"),("vLLM","NVIDIA","vllm"),("vLLM","AMD","vllm-rocm"),("vLLM","Intel","vllm-xpu"),("vLLM-Omni","NVIDIA","omni"),("vLLM-Omni","AMD","omni-rocm"),("vLLM-Omni","Intel","omni-xpu")})
             check(EngineImages.For(recipe with{Engine=engine,Vendor=vendor})==EngineImages.Image(id),"Latest startup selects the correct engine channel for "+engine+" / "+vendor);
     }
 }

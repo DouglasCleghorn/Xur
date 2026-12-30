@@ -1,11 +1,12 @@
 # Models and gaming workstation
 
 Create a profile and choose **Workstation**, **llama.cpp**, **vLLM**,
-**vLLM-Omni**, or **Container** under **Workload type**. Names, workload IDs and
+**vLLM-Omni**, **QEngine**, or **Container** under **Workload type**. Names, workload IDs and
 routes are generated automatically. The model selector searches Unsloth’s GGUF
-models for llama.cpp, Hugging Face text-generation models for vLLM, or the
-upstream vLLM-Omni supported-model list. Search returns up to 100 matches, ordered
-by upstream downloads where available; typing narrows the upstream search.
+models for llama.cpp, Hugging Face text-generation models for vLLM, and the
+upstream lists for vLLM-Omni and QEngine. The QEngine picker shows the full
+catalog. Other searches return up to 100 matches, ordered by upstream downloads
+where available. Typing narrows the search.
 
 GGUF choices include the published quantizations. Q4_K_M is preferred when
 available. Xur imports numeric sampling defaults from Unsloth’s default YAML,
@@ -78,6 +79,54 @@ Missing configuration and
 upstream HTTP errors are reported separately from connection failures; denied
 access points to repository permissions and the Hugging Face token in Settings.
 
+## QEngine on NVIDIA GPUs
+
+Choose **QEngine · NVIDIA GPUs** in the profile editor. Search for a model
+such as `Qwen4` or paste a Hugging Face repository link. Xur reads
+[QEngine's setup catalog](https://github.com/bpx03/QEngine/blob/main/tools/setup/models.json)
+and automatically lists new model families and alternate versions published
+there. A new family using the existing catalog format and container interface
+needs no Xur update. You can search by the publisher's model name or repository.
+
+Xur fetches the list when you first browse QEngine models and caches it for
+one hour. Once that hour has passed, the next search or model selection checks
+for changes. There is no background polling. If the connection fails, Xur
+can still use its last downloaded list. Browsing only downloads metadata.
+
+**Model format** shows the download size. Xur uses the catalog's recommended
+revision when present and otherwise resolves the repository's current commit.
+The saved selection retains that revision, its file filters, model directory
+and GPU settings across catalog changes.
+
+Check the [hardware guide](https://github.com/bpx03/QEngine/blob/main/docs/hardware.md)
+before loading. The host needs a CUDA 13.1-capable NVIDIA driver. Xur checks
+the GPU count and per-card memory for the selected model. GPU architecture,
+peer access, free VRAM, system RAM and disk space also affect whether it runs.
+Some models use substantial host memory or read weights from disk. Use
+**Add GPU** and **Remove** to adjust the allocation. The order of the selectors
+determines device order. For new families, the editor uses the GPU counts and
+memory requirements in the catalog. If a variant has no suggested setups,
+Xur starts with one NVIDIA GPU and lets you assign more. QEngine checks the
+actual fit at startup. Leave **Serving context (tokens)** blank for QEngine's
+default or enter a limit to pass as `--max-ctx`.
+
+Save and load the profile. Xur pulls `ghcr.io/bpx03/qengine:latest` and uses
+the image's Hugging Face client to populate the shared model cache. Only the
+download container receives the optional Hugging Face token from Settings.
+The server sees the selected repository read-only and keeps tuning data in
+a persistent workload volume. Following the
+[container guide](https://github.com/bpx03/QEngine/blob/main/docs/docker.md),
+the server shares host IPC, allows unlimited locked memory and disables
+SELinux container labeling. Xur publishes the API through its gateway after
+the health check succeeds. The separate metrics port stays unpublished.
+
+Use **LLM endpoints**, **Model lab** or **Use Xur models in T3** to connect.
+The served model ID is `model`. This integration uses the text image and base
+checkpoints. It skips the optional Muse Glimmer assistant and Inkling accelerator
+downloads. Model licenses and access restrictions still apply.
+
+## Engine updates and recovery
+
 `catalog/engines/Containerfile` selects the upstream rolling channels: `server`
 and its GPU variants for llama.cpp, and `latest` for vLLM's CUDA, ROCm and XPU
 images and vLLM-Omni's CUDA image. Omni ROCm uses the published `v0.28.0` image
@@ -111,8 +160,8 @@ engine and device variant. If no tagged base remains locally, it can reuse the
 image retained by the stopped container. Model-specific Fish runtime preparation
 was removed; the generic Omni channel does not supply that former integration.
 Intel Omni build failures use the same compatible-image fallback; a failed first
-build without a cached image fails clearly. Image downloads always use
-`mirror.gcr.io`, with no Docker Hub fallback.
+build without a cached image fails clearly. Docker Hub images always use
+`mirror.gcr.io`, with no Docker Hub fallback. GHCR images use their upstream registry.
 The workload logs record the failed pull and cached image identity. Startup
 fails only if no usable image is available locally.
 Model weights and launch settings remain the selected versions.
@@ -135,6 +184,8 @@ Qwen MTP passed the [September 20 live smoke tests](../releases/live-model-retes
 Those tests do not establish Qwen3-ASR, every catalog model, or every GPU as
 working. Model lab is a text-chat tester.
 
+## Gaming workstations
+
 Gaming workstation starts the installed Bazzite Plasma desktop in its own PAM
 session, Unix user and logind seat. KWin uses the selected DRM card. Persistent
 users retain their home and Steam data; temporary users have separate disposable
@@ -147,9 +198,10 @@ See [multiple workstations](../architecture/multiple-workstations.md) for exact
 matching behavior and outstanding physical acceptance tests. Separate desktops
 on outputs of a single GPU remain unsupported.
 
-Authenticated catalog APIs:
+## Authenticated catalog APIs
 
 - `GET /api/catalog/search?q=Qwen&engine=llama.cpp`
+- `GET /api/catalog/search?q=Qwen4&engine=QEngine`
 - `GET /api/catalog/options?model=unsloth/SmolLM2-135M-Instruct-GGUF&engine=llama.cpp`
 - `POST /api/catalog/resolve` with `model`, `revision`, `variant`, `engine`, and
   `device` (`Auto`, `CPU`, `NVIDIA`, `AMD`, or `Intel`).

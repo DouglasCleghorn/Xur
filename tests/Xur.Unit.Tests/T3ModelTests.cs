@@ -42,6 +42,11 @@ static class T3ModelTests
             var models=New();var available=await models.Available();
             check(available.Single() is {State:"Ready",ModelIds:["deepseek-1017"]}&&available[0].ContextLimits!["deepseek-1017"]==32768,"T3 discovers exact model IDs and serving context limits");
             var originalState=state;
+            var qengine=workload with{Recipe=recipe with{Engine="QEngine",Image=EngineImages.For("QEngine","NVIDIA"),Vendor="NVIDIA",GpuCount=1}};
+            state=state with{Active=profile with{Workloads=[qengine]},Profiles=[],Runtime=state.Runtime with{Instances=[instance with{Fingerprint=qengine.Fingerprint}]}};
+            engine.ModelsJson="""{"data":[{"id":"model","max_model_len":65536}]}""";
+            available=await models.Available();
+            check(available.Single() is {Engine:"QEngine",State:"Ready",ModelIds:["model"]}&&available[0].ContextLimits!["model"]==65536,"T3 discovers QEngine's served name and live context size");
             var llama=workload with{Recipe=workload.Recipe with{Engine="llama.cpp"}};
             state=state with{Active=profile with{Workloads=[llama]},Profiles=[profile with{Workloads=[llama]}],Runtime=state.Runtime with{Instances=[instance with{Fingerprint=llama.Fingerprint}]}};
             engine.ModelsJson="""{"models":[{"model":"deepseek-1017","meta":{"n_ctx_train":131072}}]}""";

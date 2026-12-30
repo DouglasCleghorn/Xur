@@ -277,7 +277,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
 }
 public record WorkloadSelection(string? Id,string Recipe,string[] Gpus,StationUser? User=null,string? StationId=null,string? StationName=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null);
 
-public sealed class AgentWorkloadRuntime(HttpClient client):IWorkloadRuntime
+public sealed class AgentWorkloadRuntime(HttpClient client,HttpClient? downloadClient=null):IWorkloadRuntime
 {
     public async Task Prepare(Workload[] workloads)=>await Ensure(await client.PostAsJsonAsync("/workloads/prepare",workloads));
     public Task<RuntimeObservation> Observe()=>Observe(default);
@@ -291,7 +291,11 @@ public sealed class AgentWorkloadRuntime(HttpClient client):IWorkloadRuntime
         return await response.Content.ReadFromJsonAsync<RuntimeObservation>(stop) ?? throw new IOException();
     }
     public async Task<RuntimeInstance> Start(Workload w)
-    {var r=await client.PostAsJsonAsync("/workloads/start",new RuntimeStart(w));await Ensure(r);return (await r.Content.ReadFromJsonAsync<RuntimeInstance>())!;}
+    {
+        var startClient=w.Recipe.Engine=="QEngine"?downloadClient??client:client;
+        using var r=await startClient.PostAsJsonAsync("/workloads/start",new RuntimeStart(w));
+        await Ensure(r);return (await r.Content.ReadFromJsonAsync<RuntimeInstance>())!;
+    }
     public async Task Stop(RuntimeStop request)=>await Ensure(await client.PostAsJsonAsync("/workloads/stop",request));
     static async Task Ensure(HttpResponseMessage r)
     {if(!r.IsSuccessStatusCode)

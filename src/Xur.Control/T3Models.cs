@@ -38,7 +38,7 @@ public sealed class T3Models
         }
     }
     static IEnumerable<Workload> Definitions(ProfileState state)=>(state.Active?.Workloads??[]).Concat(state.Profiles.SelectMany(p=>p.Workloads));
-    public static bool IsTextModel(Workload w)=>w.Recipe.Kind=="Model"&&w.Recipe.Engine is "llama.cpp" or "vLLM";
+    public static bool IsTextModel(Workload w)=>ModelLaunchSettings.IsTextModel(w.Recipe);
     public static bool Ready(Workload w,ProfileState state,BackendRoute[] published)=>state.Runtime.Instances.Any(i=>i.Id==w.Id&&i.Fingerprint==w.Fingerprint&&i.State=="running"&&published.Any(r=>r.WorkloadId==w.Id&&r.Name==w.Route&&r.Endpoint==i.Endpoint));
     async Task<Dictionary<string,int>> Models(Workload w,CancellationToken stop=default)
     {
