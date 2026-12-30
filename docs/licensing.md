@@ -26,6 +26,9 @@ Existing notices include:
 
 - Sunshine: `tools/Xur.Streaming/LICENSE`, its pinned upstream information, and
   license files retained in the extracted streaming runtime.
+- The Moonlight client workload downloads [Moonlight Qt](https://packages.fedoraproject.org/pkgs/moonlight-qt/moonlight-qt/index.html)
+  and missing libraries from Fedora into a dedicated account's home. The
+  extracted runtime retains the packages' own licenses under `usr/share/licenses`.
 - Virtual-display protocol: `tools/Xur.VirtualDisplay/COPYING` and the copyright
   notices in `screencast.xml`.
 - Console runtime: upstream information in `tools/Xur.Console/upstream-lock.json`

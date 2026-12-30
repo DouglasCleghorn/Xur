@@ -49,6 +49,7 @@ node tests/Xur.Integration.Tests/t3-provider-links.cjs > .build/fast/t3-provider
 node tests/Xur.Integration.Tests/profile-switcher-ui.cjs > .build/fast/profile-switcher-ui.json
 node tests/Xur.Integration.Tests/endpoints-ui.cjs > .build/fast/endpoints-ui.json
 node tests/Xur.Integration.Tests/station-identity-ui.cjs > .build/fast/station-identity-ui.json
+node tests/Xur.Integration.Tests/moonlight-ui.cjs > .build/fast/moonlight-ui.log
 node tests/Xur.Integration.Tests/workstations-ui.cjs > .build/fast/workstations-ui.json
 node tests/Xur.Integration.Tests/station-add-user.cjs > .build/fast/station-add-user.log
 node tests/Xur.Integration.Tests/settings-storage-ui.cjs > .build/fast/settings-storage-ui.json

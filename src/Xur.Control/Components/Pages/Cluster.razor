@@ -1,0 +1,162 @@
+@page "/cluster"
+@inject ClusterRegistry Registry
+<PageTitle>Cluster · Xur</PageTitle>
+<HeadContent><link rel="stylesheet" href="/@Assets["cluster.css"]" /></HeadContent>
+<div class="cluster-page">
+    <header class="page-heading">
+        <div><h1>Cluster</h1>
+            @if (membership == null)
+            {
+                <p>Connect Xur servers you own. Every member can open any running gaming desktop in the cluster.</p>
+            }
+            else
+            {
+                <p>Use <a href="/profiles">Profiles</a> to start a Moonlight client on this server.</p>
+            }
+        </div>
+        @if (membership != null) { <a class="button secondary" href="/cluster">Refresh servers</a> }
+    </header>
+    @if (Error != null) { <p class="notice error" role="alert">@Error</p> }
+    @if (membership == null)
+    {
+        <section aria-labelledby="cluster-new">
+            <h2 id="cluster-new">Start a cluster on @Registry.LocalName</h2>
+            <p>Choose a server you usually leave on. It keeps the server list and handles pairing. Use a stable address that all members can reach directly.</p>
+            @if (addresses.Length == 0)
+            {
+                <p role="status">Connect this server to a private LAN or Tailscale, then <a href="/cluster">refresh addresses</a>.</p>
+            }
+            else
+            {
+                <form method="post" action="/cluster/manage" class="cluster-line">
+                    <AntiforgeryToken /><input type="hidden" name="action" value="create" />
+                    <label>Coordinator address<select name="address">@foreach (var address in addresses) { <option>@address</option> }</select></label>
+                    <button>Create cluster</button>
+                </form>
+            }
+        </section>
+        <section aria-labelledby="cluster-existing">
+            <h2 id="cluster-existing">Join an existing cluster</h2>
+            <p>On the coordinator, open Cluster and choose Create invitation. Only use invitations from a server you own.</p>
+            <form method="post" action="/cluster/manage" class="cluster-line">
+                <AntiforgeryToken /><input type="hidden" name="action" value="join" />
+                <label>One-time invitation<input type="password" autocomplete="off" name="invitation" maxlength="1024" required /></label>
+                <button class="secondary">Join cluster</button>
+            </form>
+        </section>
+        <p class="secondary-text">For other Sunshine servers, choose <strong>External server</strong> in a Moonlight client profile. No membership is needed.</p>
+    }
+    else
+    {
+        @if (problem != null) { <p class="notice error" role="alert">@problem</p> }
+        <section aria-labelledby="cluster-servers">
+            <div class="section-heading">
+                <h2 id="cluster-servers">Servers</h2>
+                @if (membership.Members != null)
+                {
+                    <form method="post" action="/cluster/invite" id="cluster-invite"><AntiforgeryToken /><button>Create invitation</button></form>
+                }
+            </div>
+            @if (membership.Members != null)
+            {
+                <div class="cluster-code" hidden>
+                    <p role="status"></p>
+                    <div class="cluster-line">
+                        <label>One-time invitation<input readonly autocomplete="off" /></label>
+                        <button class="secondary" type="button">Copy invitation</button>
+                    </div>
+                </div>
+            }
+            <ul class="cluster-servers">
+            @foreach (var server in servers)
+            {
+                var here = server.Id == membership.Local.Node.Id;
+                <li>
+                    <div class="cluster-machine"><strong>@server.Name</strong>
+                        @if (here) { <span>This server</span> }
+                        @if (server.Id == membership.Coordinator.Id) { <span>Coordinator</span> }
+                        <small>@server.Address</small>
+                    </div>
+                    <div class="cluster-streams">
+                        @if (!server.Online) { <span class="cluster-unavailable">Unreachable</span> }
+                        else if (server.Desktops.Length == 0) { <span>Online. No hosted desktops loaded.</span> }
+                        else
+                        {
+                            @foreach (var desk in server.Desktops)
+                            {
+                                <div>
+                                    <span>@desk.Name</span>
+                                    <span class="@(desk.State=="Ready" ? "cluster-ready" : "cluster-unavailable")">@desk.State</span>
+                                    @if (!here && desk.State == "Ready")
+                                    {
+                                        <form method="post" action="/profiles/create">
+                                            <AntiforgeryToken />
+                                            <input type="hidden" name="moonlight" value="@server.Id" />
+                                            <input type="hidden" name="desktop" value="@desk.Id" />
+                                            <button class="secondary" aria-label="New client profile for @desk.Name on @server.Name">New client profile</button>
+                                        </form>
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+                    @if (!here && membership.Members != null)
+                    {
+                        <details><summary>Remove</summary>
+                            <form method="post" action="/cluster/manage">
+                                <AntiforgeryToken /><input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value="@server.Id" />
+                                <button class="secondary danger-text">Remove @server.Name</button>
+                            </form>
+                        </details>
+                    }
+                </li>
+            }
+            </ul>
+            @if (membership.Members == null)
+            {
+                <p class="secondary-text">Manage invitations and members on @membership.Coordinator.Name at @membership.Coordinator.Address.</p>
+            }
+            <p>Every member can pair with every hosted desktop. Anyone who can load a client profile can use that desktop. <a href="/settings">Check profile access</a></p>
+        </section>
+        <section>
+            <h2>Membership</h2>
+            <p>Removing a server blocks new cluster requests. Online hosts check for removed pairings every minute. Active streams can continue until disconnected.</p>
+            @if (membership.Members is {Length:>1}) { <p>Remove the other servers before closing this cluster.</p> }
+            else
+            {
+                var action = membership.Members == null ? "Leave cluster" : "Close cluster";
+                <details><summary>@action</summary>
+                    <form method="post" action="/cluster/manage">
+                        <AntiforgeryToken /><input type="hidden" name="id" value="@membership.Local.Node.Id" />
+                        <p>Saved profiles will keep their destinations. You’ll need a new invitation to rejoin.</p>
+                        <button class="secondary danger-text" name="action" value="leave">Confirm @action.ToLowerInvariant()</button>
+                        @if (membership.Members == null && problem != null)
+                        {
+                            <p>If the coordinator is gone, you can disconnect locally. Remove this server from the coordinator separately.</p>
+                            <button class="secondary danger-text" name="action" value="forget">Disconnect locally</button>
+                        }
+                    </form>
+                </details>
+            }
+        </section>
+    }
+</div>
+<script src="/@Assets["cluster.js"]" defer></script>
+@code {
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    ClusterMembership? membership;
+    string[] addresses = [];
+    ClusterServer[] servers = [];
+    string? problem;
+    protected override async Task OnInitializedAsync()
+    {
+        membership = Registry.Current;
+        if (membership == null) { addresses = Registry.Addresses(); return; }
+        try { servers = await membership.Request<ClusterServer[]>(new("directory"), transport:Registry.Transport); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or JsonException)
+        {
+            problem = "Could not retrieve desktops. Check the coordinator address, membership and TCP port 8443.";
+            servers = (membership.Members ?? [membership.Local]).Select(m => new ClusterServer(m.Node.Id, m.Node.Name, m.Node.Address, false, [])).ToArray();
+        }
+    }
+}

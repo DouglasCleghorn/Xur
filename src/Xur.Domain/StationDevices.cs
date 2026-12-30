@@ -13,28 +13,28 @@ public static class StationDevicePolicy
 {
     public static void Validate(Workload[] workloads)
     {
-        var stations=workloads.Where(w=>w.Recipe.Kind=="Workstation").ToArray();
-        if(stations.Count(w=>w.Devices?.Primary==true)>1)throw new InvalidOperationException("Choose one primary workstation.");
+        var stations=workloads.Where(w=>w.Recipe.UsesSeat).ToArray();
+        if(stations.Count(w=>w.Devices?.Primary==true)>1)throw new InvalidOperationException("Choose one primary workstation or Moonlight client.");
         var users=new HashSet<int>();var assigned=new HashSet<string>(StringComparer.Ordinal);var controllers=new HashSet<string>(StringComparer.Ordinal);
         foreach(var w in workloads)
         {
-            if(w.Devices!=null&&w.Recipe.Kind!="Workstation")throw new InvalidOperationException("Only workstations can select peripherals.");
-            if(w.Recipe.Kind!="Workstation")continue;
+            if(w.Devices!=null&&!w.Recipe.UsesSeat)throw new InvalidOperationException("Only workstations and Moonlight clients can select peripherals.");
+            if(!w.Recipe.UsesSeat)continue;
             if(w.User is {Temporary:false} user&&!users.Add(user.Uid))throw new InvalidOperationException("Each running workstation needs a different user. Temporary users are separate for each workstation.");
             var usb=w.Devices?.Usb??[];
             if(usb.Length>64||usb.Any(id=>id==null||!System.Text.RegularExpressions.Regex.IsMatch(id,@"^usb:[0-9a-f]{64}$")))throw new InvalidOperationException("Select USB devices from the device inventory.");
             // A primary's saved selections are dormant until it becomes secondary.
-            if(w.Devices?.Primary!=true && usb.Any(id=>!assigned.Add(id)))throw new InvalidOperationException("A USB device or hub can belong to only one workstation.");
+            if(w.Devices?.Primary!=true && usb.Any(id=>!assigned.Add(id)))throw new InvalidOperationException("A USB device or hub can belong to only one workstation or Moonlight client.");
             var pads=w.Devices?.Controllers??[];
             if(pads.Length>64||pads.Any(id=>id==null||!System.Text.RegularExpressions.Regex.IsMatch(id,@"^controller:[0-9a-f]{64}$")))throw new InvalidOperationException("Select controllers from the device inventory.");
-            if(pads.Any(id=>!controllers.Add(id)))throw new InvalidOperationException("A controller can belong to only one workstation.");
+            if(pads.Any(id=>!controllers.Add(id)))throw new InvalidOperationException("A controller can belong to only one workstation or Moonlight client.");
         }
     }
 
     public static StationDeviceAllocation[] Plan(Workload[] workloads,StationDeviceInventory inventory)
     {
         Validate(workloads);
-        var stations=workloads.Where(w=>w.Recipe.Kind=="Workstation").OrderBy(w=>w.Id,StringComparer.Ordinal).ToArray();
+        var stations=workloads.Where(w=>w.Recipe.UsesSeat).OrderBy(w=>w.Id,StringComparer.Ordinal).ToArray();
         // A lone legacy station keeps its existing default role. For multiple
         // stations a primary is explicit; no list-order-dependent inheritance.
         var primary=stations.SingleOrDefault(w=>w.Devices?.Primary==true)?.Id??(stations.Length==1?stations[0].Id:null);

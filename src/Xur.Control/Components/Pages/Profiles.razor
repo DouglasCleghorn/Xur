@@ -55,16 +55,19 @@ else
                 </div>
             </article>
         }
-        @if(state.Profiles.Length==0) { <div class="empty-state"><h3>No profiles yet</h3><p>Create a profile, then choose its workstations and models.</p></div> }
+        @if(state.Profiles.Length==0) { <div class="empty-state"><h3>No profiles yet</h3><p>Create a profile, then choose its workloads and devices.</p></div> }
         <p id="profile-no-matches" hidden>No profiles match your search.</p>
     </section>
     <section class="running-list"><div class="section-heading"><h2>Running workloads <span class="count">@state.Runtime.Instances.Length</span></h2></div>
         @foreach(var w in state.Runtime.Instances)
         {
             var definition=Definition(w.Id);
-            <article class="runtime-row"><div><strong>@WorkloadName(w.Id)</strong><span class="secondary-text">@(definition?.Recipe.Kind=="Workstation"?"Workstation":definition?.Recipe.Engine)</span></div>
+            <article class="runtime-row"><div><strong>@WorkloadName(w.Id)</strong><span class="secondary-text">@(definition?.Moonlight!=null?"Moonlight client":definition?.Recipe.Kind=="Workstation"?"Workstation":definition?.Recipe.Engine)</span></div>
                 <span class="state-label @(w.State=="running"?"running":"pending")">@w.State</span>
-                <details class="runtime-details"><summary>Details</summary><p>Process @w.Pid</p>@if(definition is {Recipe.Kind:not "Workstation"}) { @if(definition.Recipe.Kind=="Container" && !T3CodeWorkload.Is(definition.Recipe) && !UnslothWorkload.Is(definition.Recipe) && definition.Recipe.Port>0) { <a href="@("/inference/"+definition.Route+"/")">Open service</a> } else if(definition.Recipe.Engine=="audio.cpp") { <a href="@("/inference/"+definition.Route+"/")">Open audio.cpp</a> } else if(definition.Recipe.Kind=="Model") { <code>/inference/@definition.Route/v1/</code> } }</details>
+                <details class="runtime-details"><summary>Details</summary>
+                    @if(w.Pid>0) { <p>Process @w.Pid</p> }
+                    @if(definition?.Moonlight!=null && w.State=="exited") { <p>Moonlight closed. Load this profile again to reconnect.</p> }
+                    @if(definition is {Recipe.UsesSeat:false}) { @if(definition.Recipe.Kind=="Container" && !T3CodeWorkload.Is(definition.Recipe) && !UnslothWorkload.Is(definition.Recipe) && definition.Recipe.Port>0) { <a href="@("/inference/"+definition.Route+"/")">Open service</a> } else if(definition.Recipe.Engine=="audio.cpp") { <a href="@("/inference/"+definition.Route+"/")">Open audio.cpp</a> } else if(definition.Recipe.Kind=="Model") { <code>/inference/@definition.Route/v1/</code> } }</details>
                 @if(definition!=null && T3CodeWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/t3-code">Connect to T3 Code</a> }
                 @if(definition!=null && UnslothWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/unsloth">Open Unsloth Studio</a> }
                 <a class="button quiet" href="/api/workloads/@w.Id/logs">Logs</a></article>
@@ -76,6 +79,7 @@ else
         <div class="actions"><button type="button" class="secondary" id="cancel-profile-delete" autofocus>Cancel</button><button class="danger">Delete profile</button></div></form>
     </dialog>
     <script src="/@Assets["profile-list.js"]" defer></script>
+    @if(state.Profiles.Any(p=>p.Workloads.Any(w=>w.Moonlight?.NodeId!=null))) { <script src="/moonlight-targets.js" defer></script> }
 }
 @code {
     [SupplyParameterFromQuery] public string? Error {get;set;}

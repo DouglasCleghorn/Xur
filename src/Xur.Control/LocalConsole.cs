@@ -149,7 +149,7 @@ public static class LocalConsole
         Status(app,auth);
         if(!Plain)try {
             // An application restart must not switch away from a running desktop.
-            var stations=await Processes.Run("systemctl",["list-units","--state=active","--no-legend","--plain","xur-station-*.service"],3);
+            var stations=await Processes.Run("systemctl",["list-units","--state=active","--no-legend","--plain","xur-station-*.service","xur-moonlight-client-*.service","xur-moonlight-pair-*.service"],3);
             if(stations.ExitCode!=0 || string.IsNullOrWhiteSpace(stations.Output))await Processes.Run("chvt",["3"],3);
         } catch { }
     }

@@ -1,7 +1,10 @@
 using System.Text.RegularExpressions;
 namespace Xur.Domain;
 
-public record Recipe(string Id,string Name,string Image,string[] Command,int Port,string HealthPath,string Vendor,int GpuCount,long MemoryMiB,string Description,ModelAsset? Model=null,string Kind="Model",string Engine="llama.cpp",ModelFile[]? Files=null,HubModel? Hub=null,string? SettingsSource=null,ContainerConfiguration? Container=null);
+public record Recipe(string Id,string Name,string Image,string[] Command,int Port,string HealthPath,string Vendor,int GpuCount,long MemoryMiB,string Description,ModelAsset? Model=null,string Kind="Model",string Engine="llama.cpp",ModelFile[]? Files=null,HubModel? Hub=null,string? SettingsSource=null,ContainerConfiguration? Container=null)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public bool UsesSeat => Kind is "Workstation" or "Moonlight";
+}
 public record ModelAsset(string Url,string Sha256,long Bytes,string License,string Upstream,string Revision);
 public record ModelFile(string Name,ModelAsset Asset);
 public record HubModel(string Repository,string Revision,string License)
@@ -14,11 +17,12 @@ public record HubModel(string Repository,string Revision,string License)
     internal object RuntimeIdentity()=>QEngine==null?new{Repository,Revision}:
         new{Repository,Revision,QEngine.Layout,QEngine.Subdirectory,QEngine.Include,QEngine.Exclude};
 }
-public record Workload(string Id,string Name,Recipe Recipe,string[] Gpus,string Route,StationUser? User=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null)
+public record Workload(string Id,string Name,Recipe Recipe,string[] Gpus,string Route,StationUser? User=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null,[property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] MoonlightSettings? Moonlight=null)
 {
     // Display names and routes do not change the runtime. GPU order defines tensor rank.
     public string Fingerprint => ContextTokens!=null?Canonical.Hash(new{Runtime=RuntimeFingerprint,NetworkShares=(NetworkShares??[]).OrderBy(m=>m.ConnectionId,StringComparer.Ordinal).ToArray(),ContextTokens}):NetworkShares is {Length:>0} ? Canonical.Hash(new{Runtime=RuntimeFingerprint,NetworkShares=NetworkShares.OrderBy(m=>m.ConnectionId,StringComparer.Ordinal).ToArray()}) : RuntimeFingerprint;
-    [System.Text.Json.Serialization.JsonIgnore] public string RuntimeFingerprint => (T3CodeWorkload.Is(Recipe) || UnslothWorkload.Is(Recipe)) ? Canonical.Hash(new{Recipe.Engine,Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.Kind=="Container" ? Canonical.Hash(new{Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.Kind=="Workstation" ? Devices?.Controllers is {Length:>0} ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray(),Controllers=Devices.Controllers.Order(StringComparer.Ordinal).ToArray()}}) : Devices!=null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray()}}) : User==null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus}) : Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User}) : Recipe.Files==null && Recipe.Hub==null
+    [System.Text.Json.Serialization.JsonIgnore] public string RuntimeFingerprint => Moonlight==null?BaseFingerprint:Canonical.Hash(new{BaseFingerprint,Moonlight});
+    string BaseFingerprint => (T3CodeWorkload.Is(Recipe) || UnslothWorkload.Is(Recipe)) ? Canonical.Hash(new{Recipe.Engine,Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.Kind=="Container" ? Canonical.Hash(new{Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.UsesSeat ? Devices?.Controllers is {Length:>0} ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray(),Controllers=Devices.Controllers.Order(StringComparer.Ordinal).ToArray()}}) : Devices!=null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray()}}) : User==null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus}) : Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User}) : Recipe.Files==null && Recipe.Hub==null
         ? Canonical.Hash(new { Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Vendor,Recipe.GpuCount,Recipe.MemoryMiB,Recipe.Model,Gpus })
         : Canonical.Hash(new {Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Vendor,Recipe.GpuCount,Recipe.MemoryMiB,Files=Recipe.Files?.Select(f=>new{f.Name,f.Asset.Sha256,f.Asset.Bytes}).ToArray(),Hub=Recipe.Hub?.RuntimeIdentity(),Gpus});
 }
@@ -71,8 +75,8 @@ public static class ProfilePolicy
             throw new InvalidOperationException("Select one T3 Code server per host.");
         if(profile.Workloads.Count(w=>w.Recipe.Kind=="Robotics")>1)
             throw new InvalidOperationException("Select one robotics workload per host.");
-        if(profile.Workloads.Any(w=>w.Recipe.Kind=="Robotics") && profile.Workloads.Any(w=>w.Recipe.Kind=="Workstation"))
-            throw new InvalidOperationException("Run robotics in a profile without workstations so controllers and cameras stay exclusive to the robot.");
+        if(profile.Workloads.Any(w=>w.Recipe.Kind=="Robotics") && profile.Workloads.Any(w=>w.Recipe.UsesSeat))
+            throw new InvalidOperationException("Run robotics in a profile without workstations or Moonlight clients so controllers and cameras stay exclusive to the robot.");
         var ids=new HashSet<string>();var routes=new HashSet<string>();var allocations=new HashSet<string>();
         foreach(var w in profile.Workloads)
         {
@@ -81,6 +85,7 @@ public static class ProfilePolicy
             ValidateRecipe(w.Recipe);
             NetworkSharePolicy.Validate(w);
             ModelContext.Validate(w);
+            MoonlightSettings.Validate(w);
             var minimumMemory=w.Recipe.MemoryMiB;
             if(w.Recipe.Engine=="QEngine")
             {
@@ -96,7 +101,7 @@ public static class ProfilePolicy
             {
                 if(!allocations.Add(pci))throw new InvalidOperationException($"GPU {pci} is assigned more than once. Shared GPU memory is not enabled yet.");
                 var gpu=observation.Gpus.SingleOrDefault(g=>g.Pci==pci) ?? throw new InvalidOperationException($"GPU {pci} is no longer present.");
-                if(w.Recipe.Kind=="Workstation")
+                if(w.Recipe.UsesSeat)
                 {if(gpu.Cards is not {Length:>0})throw new InvalidOperationException("The selected GPU has no display device.");}
                 else if(gpu.Vendor!=w.Recipe.Vendor || gpu.Problems.Length>0 || gpu.MemoryMiB<minimumMemory)
                     throw new InvalidOperationException($"GPU {pci} cannot run {w.Name}: {string.Join("; ",gpu.Problems.DefaultIfEmpty("vendor or memory mismatch"))}");
@@ -112,10 +117,13 @@ public static class ProfilePolicy
                 throw new InvalidOperationException("Invalid robotics recipe.");
             return;
         }
-        if(r.Kind=="Workstation")
+        if(r.UsesSeat)
         {
-            if(r.Id!="gaming-workstation" || r.Image!="host:plasma" || r.GpuCount!=1 || r.Vendor!="Display" || r.Command.Length!=0 || r.Files!=null || r.Model!=null || r.Hub!=null || r.Container!=null)
-                throw new InvalidOperationException("Invalid workstation recipe.");
+            var valid=r.Kind=="Moonlight"
+                ? r.Id==MoonlightSettings.RecipeId && r.Image=="host:moonlight" && r.Engine=="Moonlight" && r.Port==0 && r.HealthPath=="" && r.MemoryMiB==0
+                : r.Id=="gaming-workstation" && r.Image=="host:plasma" && r.Engine!="Moonlight";
+            if(!valid || r.GpuCount!=1 || r.Vendor!="Display" || r.Command is not {Length:0} || r.Files!=null || r.Model!=null || r.Hub!=null || r.Container!=null)
+                throw new InvalidOperationException("Invalid display workload recipe.");
             return;
         }
         if(r.Kind=="Container")
@@ -157,7 +165,7 @@ public static class ProfilePolicy
         foreach(var old in observed.Instances.OrderBy(i=>i.Id,StringComparer.Ordinal))
         {
             var desired=target.Workloads.SingleOrDefault(w=>w.Id==old.Id);
-            if(desired!=null && desired.Fingerprint==old.Fingerprint && old.State=="running" && !(restartStations&&desired.Recipe.Kind=="Workstation"))
+            if(desired!=null && desired.Fingerprint==old.Fingerprint && old.State=="running" && !(restartStations&&desired.Recipe.UsesSeat))
                 steps.Add(new("Keep",old.Id,"Keep the running instance and active requests"));
             else
             {
@@ -166,7 +174,7 @@ public static class ProfilePolicy
             }
         }
         foreach(var w in target.Workloads.OrderBy(w=>w.Id,StringComparer.Ordinal))
-            if(restartStations&&w.Recipe.Kind=="Workstation" || !observed.Instances.Any(i=>i.Id==w.Id && i.Fingerprint==w.Fingerprint && i.State=="running"))
+            if(restartStations&&w.Recipe.UsesSeat || !observed.Instances.Any(i=>i.Id==w.Id && i.Fingerprint==w.Fingerprint && i.State=="running"))
                 steps.Add(new("Start",w.Id,"Start and pass the health check"));
         steps.Add(new("Publish","","Publish routes atomically"));
         return steps.ToArray();

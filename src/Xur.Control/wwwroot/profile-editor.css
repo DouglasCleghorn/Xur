@@ -16,7 +16,9 @@
 #profile-form .station-new-name input{display:block;width:100%;margin-top:5px;min-height:39px;font-size:15px}
 #profile-form .station-user-choice{grid-column:2;grid-row:auto}
 #profile-form .station-devices{margin:0;padding-top:12px;border-top:1px solid var(--rule)}
-#profile-form .station-devices>h2{font-size:16px;margin:4px 0 12px}
+#profile-form .station-devices>summary{font-size:16px;font-weight:550;color:var(--text);padding:6px 0}
+#profile-form .station-devices[open]>summary{margin-bottom:6px}
+.profile-editor-page:has(.moonlight-settings:not([hidden])):not(:has(.moonlight-settings[hidden])) #data-storage:not([data-operation]){display:none}
 #profile-form .station-devices .secondary-text{font-size:13px}
 #profile-form .usb-choice input{flex:none}
 #profile-form .usb-choice span{min-width:0}
@@ -41,3 +43,20 @@
 .gpu-choice label{flex:1;min-width:0}
 .gpu-choice .remove-gpu{flex:none;min-height:39px}
 #profile-form .gpu-actions{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+
+#profile-form .moonlight-settings{grid-column:1/-1;min-width:0;margin:0;padding:14px 0 0;border:0;border-top:1px solid var(--rule)}
+.moonlight-settings legend{padding:0 12px 0 0;font-size:16px;font-weight:550}
+.moonlight-settings p,.moonlight-settings small{margin:8px 0 0;font-size:14px;color:var(--muted)}
+.moonlight-destination,.moonlight-grid{display:grid;align-items:end;gap:12px;grid-template-columns:minmax(0,1fr) auto}
+.moonlight-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:16px}
+.moonlight-grid small{grid-column:1/-1;margin:0}
+.moonlight-settings label{display:grid;gap:5px;min-width:0}
+.moonlight-settings :is(input,select,button){width:100%;min-width:0;min-height:40px;margin:0}
+@media(max-width:700px){
+ .moonlight-destination,.moonlight-grid{grid-template-columns:minmax(0,1fr)}
+ .moonlight-settings :is(input,select,button){min-height:44px;font-size:16px}
+}
+#profile-form:has(.moonlight-settings:not([hidden])) .action-bar{position:static}
+#profile-form .workload-editor:has(.moonlight-settings:not([hidden])) .gpu-choices,
+#profile-form .moonlight-display-warning{grid-column:1/-1}
+#profile-form .moonlight-display-warning{margin:-12px 0 0;color:var(--amber)}

@@ -28,7 +28,7 @@ public sealed partial class WorkloadRuntime
 
     async Task<Dictionary<string, RuntimeInstance>> InspectContainers(Workload[] workloads)
     {
-        var containers = workloads.Where(w => w.Recipe.Kind is not ("Workstation" or "Robotics") &&
+        var containers = workloads.Where(w => !w.Recipe.UsesSeat && w.Recipe.Kind != "Robotics" &&
             !T3CodeWorkload.Is(w.Recipe)).ToDictionary(w => Name(w.Id), StringComparer.Ordinal);
         if (containers.Count < 2) return [];
         var result = await Processes.Run("podman", ["container", "inspect", ..containers.Keys], 20);

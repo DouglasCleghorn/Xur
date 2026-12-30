@@ -1,0 +1,14 @@
+{
+  "id": "moonlight-client",
+  "name": "Moonlight client",
+  "image": "host:moonlight",
+  "command": [],
+  "port": 0,
+  "healthPath": "",
+  "vendor": "Display",
+  "gpuCount": 1,
+  "memoryMiB": 0,
+  "description": "Play a remote desktop or game on a connected display with local controllers and audio.",
+  "kind": "Moonlight",
+  "engine": "Moonlight"
+}

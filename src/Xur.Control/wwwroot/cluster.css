@@ -1,0 +1,31 @@
+.cluster-page{max-width:960px}
+.cluster-page p{max-width:68ch;color:var(--muted);margin:8px 0 16px}
+.cluster-page .page-heading p{margin:4px 0 0}
+.cluster-page section{padding:24px 0;border-top:1px solid var(--rule)}
+.cluster-page .cluster-line{display:flex;flex-wrap:wrap;align-items:end;gap:12px;max-width:580px}
+.cluster-line label{display:grid;gap:5px;flex:1 1 230px;min-width:0}
+.cluster-page .cluster-line :is(select,input,button){min-height:40px;margin:0}
+.cluster-line :is(select,input){min-width:0;width:100%}
+.cluster-code{background:var(--surface);padding:16px;margin-bottom:16px}
+.cluster-code p{margin-top:0}
+.cluster-page .cluster-servers{padding:0;list-style:none;margin:12px 0 20px}
+.cluster-servers>li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(80px,auto);gap:24px;align-items:center;padding:16px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.cluster-machine{display:flex;align-items:baseline;gap:0 12px;flex-wrap:wrap}
+.cluster-machine strong{font-size:17px;font-weight:550}
+.cluster-machine small{width:100%;font-variant-numeric:tabular-nums}
+.cluster-machine :is(span,small),.cluster-streams>span{font-size:14px;color:var(--muted)}
+.cluster-streams>div{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;padding:4px 0}
+.cluster-streams>div>span:first-child{flex:1;min-width:6em}
+.cluster-streams form{margin:0}
+.cluster-streams .cluster-ready{color:var(--green)}
+.cluster-streams .cluster-unavailable{color:var(--amber)}
+.cluster-page summary{cursor:pointer;color:var(--accent)}
+.cluster-page details form{display:block;margin-top:10px}
+.cluster-page details button{white-space:normal;overflow-wrap:anywhere}
+@media(max-width:720px){
+ .cluster-servers>li{grid-template-columns:minmax(0,1fr) auto;gap:10px}
+ .cluster-servers details{grid-column:2;grid-row:1}
+ .cluster-servers details[open]{grid-column:1/-1;grid-row:auto}
+ .cluster-streams{grid-column:1/-1}
+ .cluster-page .cluster-line :is(input,select,button){width:100%;min-height:44px;font-size:16px}
+}

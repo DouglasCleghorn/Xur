@@ -78,6 +78,9 @@ async Task StartHost()
     var appliance = new Appliance();
     _ = appliance.Network(); // Observe hardware/network before identity creation and web host startup.
     var identityDirectory=appliance.StateDirectory;
+    using var managerCertificate = appliance.Installer ? null : LocalTls.Load(identityDirectory);
+    var clusterRegistry = new ClusterRegistry(identityDirectory, Environment.MachineName, managerCertificate?.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256) ?? "");
+    var cluster = new ClusterEndpoints(clusterRegistry, appliance.Agent);
     var auth = new Bootstrap(signingKey:Bootstrap.LoadSigningKey(identityDirectory),directory:identityDirectory);
     var apiKeys=new ApiKeys(identityDirectory);
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args=Array.Empty<string>(), ContentRootPath=AppContext.BaseDirectory });
@@ -104,6 +107,7 @@ async Task StartHost()
     var profileManager=new ProfileManager(profileStore,new AgentWorkloadRuntime(runtimeClient,downloadClient),new LocalWorkloadGateway(gatewayClient),catalog,async()=>await runtimeClient.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [],
         entry=>applicationLog.Write("ProfileSwitch",LogLevel.Information,JsonSerializer.Serialize(entry,new JsonSerializerOptions(JsonSerializerDefaults.Web))));
     builder.Services.AddSingleton(profileManager);builder.Services.AddSingleton(catalog);
+    builder.Services.AddSingleton(clusterRegistry);
     var profileAccess=new ProfileAccessSettings(Path.Combine(appliance.StateDirectory,"profile-access.json"));builder.Services.AddSingleton(profileAccess);
     builder.Services.AddResponseCompression(o=>{o.EnableForHttps=true;});
     builder.Services.AddRazorComponents().AddInteractiveServerComponents();
@@ -138,7 +142,7 @@ async Task StartHost()
                 }
                 else
                     listener.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
-                listener.UseHttps(LocalTls.Load(identityDirectory));
+                listener.UseHttps(managerCertificate!);
             });
             tailnetHttp3.Configure(k);
         }
@@ -187,6 +191,7 @@ async Task StartHost()
     });
     app.UseBrowserErrors(Path.Combine(identityDirectory,"response-spool"));
     app.UseBrowserOrigin();
+    if (!appliance.Installer) cluster.UseProtocol(app, () => auth.AccountConfigured);
     app.UseApiKeys(apiKeys,()=>auth.AccountConfigured,async()=>await appliance.Agent.GetFromJsonAsync<T3StorageConfig>("/t3-code/storage")??throw new IOException("T3 permissions unavailable."));
     app.Use(async (ctx,next) => {
         if(ctx.GetEndpoint()?.Metadata.GetMetadata<PublicStaticAsset>()==null)ctx.Response.Headers.CacheControl = "no-store";
@@ -360,7 +365,8 @@ async Task StartHost()
     });
     app.MapPost("/api/workstations/{id}/stream/restart",async(string id)=>{var r=await appliance.Agent.PostAsync("/workstations/"+Uri.EscapeDataString(id)+"/stream/restart",null);return Results.Content(await r.Content.ReadAsStringAsync(),"application/json",statusCode:(int)r.StatusCode);});
     app.MapGet("/api/workstations/{id}/launcher",async Task<IResult>(HttpContext ctx,string id,string platform)=>{
-        if(!(await profileManager.State()).Profiles.SelectMany(p=>p.Workloads).Any(w=>w.Id==id&&w.Recipe.Kind=="Workstation"))return Results.NotFound();
+        var stations=WorkstationView.Build(await profileManager.State(),[]);
+        if(!stations.Any(s=>s.Workload.Id==id))return Results.NotFound();
         try{var streams=await appliance.Agent.GetFromJsonAsync<StationStreamStatus[]>("/workstations")??[];var file=StationLauncher.Create(ctx.Request.Host.Host,platform,streams.SingleOrDefault(s=>s.Id==id)?.Port??47989);return Results.File(System.Text.Encoding.UTF8.GetBytes(file.Text),"application/octet-stream",file.Name);}catch(InvalidOperationException e){return Results.BadRequest(new{error=e.Message});}
     });
     app.MapGet("/api/gpu-power",async()=>{var r=await appliance.Agent.GetAsync("/gpu-power");return Results.Content(await r.Content.ReadAsStringAsync(),"application/json",statusCode:(int)r.StatusCode);});
@@ -491,6 +497,7 @@ async Task StartHost()
         app.MapTraceDiagnostics(appliance.Agent, gatewayClient);
     }
     app.MapProfiles(appliance,profileManager,catalog);
+    if (!appliance.Installer) cluster.MapManagement(app);
     app.MapNetworkShares(appliance);
     app.MapRobotProxy(appliance);
     app.MapUpdates(appliance);

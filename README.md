@@ -9,8 +9,9 @@ containers, then switch between those profiles from a single control panel.
 Xur uses the upstream Bazzite KDE NVIDIA-open operating system, with a separate,
 signed application bundle for its web interface and workload manager.
 
-**Status: preview development.** Single-workstation gaming and Moonlight streaming
-have been exercised on RTX 3090 hardware. Multiple workstations and USB/hub
+**Status: preview development.** Single-workstation gaming and Sunshine hosting
+have been exercised on RTX 3090 hardware. The native Moonlight client and cluster
+pairing still need a two-machine hardware test. Multiple workstations and USB/hub
 assignment are implemented; physical isolation and reboot acceptance testing are
 still in progress. See [current documentation and validation status](docs/README.md)
 and [multiseat validation](docs/architecture/multiple-workstations.md).
@@ -28,9 +29,14 @@ and [multiseat validation](docs/architecture/multiple-workstations.md).
 - **Run local or streamed desktops.** Assign a GPU and user to each workstation.
   Sunshine streams to Moonlight with required encryption. Named workstations keep
   pairing across profile changes, including GPU reassignment.
+- **Play on another Xur PC.** Load a [native Moonlight client](docs/usage/moonlight-client.md)
+  profile on the PC connected to your TV. It runs without a local workstation
+  or desktop login. Join servers you own to a
+  [cluster](docs/architecture/clustering.md) for desktop discovery and automatic
+  pairing, or connect directly to an external streaming server.
 - **Assign peripherals.** Choose USB devices or a hub and its supported input/audio
   descendants. Unique serial numbers follow port moves; devices without reliable
-  serials use their physical connection. A primary workstation receives unassigned
+  serials use their physical connection. A primary workstation or Moonlight client receives unassigned
   input and built-in audio.
 - **Serve and test models.** Browse downloaded models, scan attached storage, copy
   active LLM endpoint URLs, test chat, and retain benchmark results with workload
