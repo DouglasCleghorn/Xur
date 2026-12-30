@@ -90,7 +90,10 @@ public static class ProfileEndpoints
         app.MapGet("/api/workloads/{id}/logs",(string id)=>Safe(async()=>Results.Text(await appliance.Agent.GetStringAsync("/workloads/"+Uri.EscapeDataString(id)+"/logs"))));
         app.MapPost("/profiles/create",async Task<IResult> (HttpContext c)=>await Safe(async()=> {
             var f=await c.Request.ReadFormAsync();var profile=await manager.Create(f["copy"].ToString());
-            return Results.Redirect("/profiles/edit?id="+profile.Id);
+            var destination="/profiles/edit?id="+profile.Id;
+            if(Guid.TryParseExact(f["moonlight"].ToString(),"N",out var node) && ProfilePolicy.EntityIdentifier(f["desktop"].ToString()))
+                destination+="&moonlight="+node.ToString("N")+"&desktop="+Uri.EscapeDataString(f["desktop"].ToString());
+            return Results.Redirect(destination);
         }));
         app.MapPost("/profiles/save",async Task<IResult> (HttpContext c)=>await Safe(async()=> {
             var f=await c.Request.ReadFormAsync();
@@ -99,18 +102,30 @@ public static class ProfileEndpoints
             var selections=new List<WorkloadSelection>();
             var users=f["stationUser"].ToArray();var stationIds=f["stationId"].ToArray();var stationNames=f["stationName"].ToArray();
             var stations=await manager.Stations();
-            var accounts=await appliance.Agent.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [];
+            StationAccount[]? accounts=null;
+            var catalogRecipes=catalog.Recipes;
+            var stationIndex=0;
             var existing=(await manager.State()).Profiles.SingleOrDefault(p=>p.Id==f["id"].ToString());
             for(int i=0;i<ids.Length;i++)
             {
                 StationUser? user=null;
-                if(catalog.Recipes.SingleOrDefault(r=>r.Id==recipes[i])?.Kind=="Workstation")
+                string? stationId=null,stationName=null;
+                var recipe=catalogRecipes.SingleOrDefault(r=>r.Id==recipes[i]);
+                if(recipe?.Kind=="Workstation")
                 {
-                    var chosen=users.ElementAtOrDefault(i);
-                    if(stations.SingleOrDefault(s=>s.Id==stationIds.ElementAtOrDefault(i)) is {} station)user=station.User;
+                    // Only workstation rows submit identity fields. Older forms
+                    // submitted a placeholder in every row.
+                    var index=users.Length==ids.Length?i:stationIndex++;
+                    stationId=stationIds.ElementAtOrDefault(index);
+                    stationName=stationNames.ElementAtOrDefault(index);
+                    var chosen=users.ElementAtOrDefault(index);
+                    if(stations.SingleOrDefault(s=>s.Id==stationId) is {} station)user=station.User;
                     else if(chosen=="temporary")user=new("temporary",0,true);
                     else if(chosen=="legacy" && existing?.Workloads.SingleOrDefault(w=>w.Id==ids[i]) is {Recipe.Kind:"Workstation",User:null}){}
-                    else {var account=accounts.SingleOrDefault(a=>a.Username==chosen) ?? throw new InvalidOperationException("Select a workstation user.");user=new(account.Username,account.Uid);}
+                    else {
+                        accounts??=await appliance.Agent.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [];
+                        var account=accounts.SingleOrDefault(a=>a.Username==chosen) ?? throw new InvalidOperationException("Select a workstation user.");user=new(account.Username,account.Uid);
+                    }
                 }
                 var contextText=f["contextTokens"].ElementAtOrDefault(i);
                 int? contextTokens=null;
@@ -119,7 +134,7 @@ public static class ProfileEndpoints
                     if(!int.TryParse(contextText,out var parsed))throw new InvalidOperationException("Enter a whole number for the serving context.");
                     contextTokens=parsed;
                 }
-                selections.Add(new(ids[i],recipes[i] ?? "",f["gpus-"+i].ToArray().Select(s=>s!).ToArray(),user,stationIds.ElementAtOrDefault(i),stationNames.ElementAtOrDefault(i),catalog.Recipes.SingleOrDefault(r=>r.Id==recipes[i])?.Kind=="Workstation"?new StationDevices(f["primary-"+i]=="true",f["usb-"+i].Select(s=>s!).ToArray(),f["controller-"+i].Select(s=>s!).ToArray()):null,f["network-"+i].Select(s=>new NetworkShareMount(s!,!f["network-write-"+i].Contains(s))).ToArray(),contextTokens));
+                selections.Add(new(ids[i],recipes[i] ?? "",f["gpus-"+i].ToArray().Select(s=>s!).ToArray(),user,stationId,stationName,recipe?.UsesSeat==true?new StationDevices(f["primary-"+i]=="true",f["usb-"+i].Select(s=>s!).ToArray(),f["controller-"+i].Select(s=>s!).ToArray()):null,f["network-"+i].Select(s=>new NetworkShareMount(s!,!f["network-write-"+i].Contains(s))).ToArray(),contextTokens,MoonlightForm.Read(f,i,recipes[i])));
             }
             if(!long.TryParse(f["revision"],out var revision))throw new InvalidOperationException("Reload the profile form.");
             await manager.SaveSelection(f["id"].ToString(),revision,selections.ToArray(),f.ContainsKey("name")?f["name"].ToString():null);return Results.Redirect("/profiles");

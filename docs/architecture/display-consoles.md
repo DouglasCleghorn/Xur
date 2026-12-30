@@ -4,14 +4,34 @@ See the [console menu guide](../usage/console-menu.md) for updates, power action
 and keyboard/controller navigation.
 
 Each connected output on an unassigned GPU displays the shared terminal menu.
-Loading a workstation releases the console on its selected GPU before starting
-Plasma. Other cards retain their console. Stopping the workstation waits for
-its complete teardown before restoring the console.
+Loading a workstation or standalone Moonlight client releases the console on
+its selected GPU. Other cards retain their consoles. All connected outputs on
+the selected card belong to that session. Concurrent display workloads use
+different GPUs and logind seats. See [multiple workstations](multiple-workstations.md).
 
-This follows the current whole-GPU workstation assignment: all connected outputs
-on a selected card belong to that desktop. Separate desktops per connector remain future work.
-Multiple simultaneous workstations use separate GPUs and seats; see
-[multiple workstations](multiple-workstations.md).
+The standalone [Moonlight client](../usage/moonlight-client.md) uses KMSDRM
+exclusively. On each launch Xur finds a connected DRM card on the assigned
+GPU. Qt EGLFS uses that card for the picker and pairing dialogs. SDL uses its
+numeric card index for streaming. Xur clears desktop display variables and
+uses Qt's evdev input handlers within the restricted user slice. The native
+client opens the PAM session on its own logind seat. The app list, pairing
+and stream run sequentially so only one process claims the display at a time.
+There is no compositor fallback. Workstation sessions still use KWin.
+
+The workload account downloads the signed Fedora package and its missing
+dependencies into its private home. DNF resolves packages for the host's
+Fedora release. Xur verifies RPM signatures and digests against that release's
+local signing key before extraction. The installer checks library resolution
+and the Qt display plugins before switching the active runtime. It never
+installs packages into the host image.
+
+The agent checks the client unit every two seconds. After a local exit it
+rechecks the workload and unit under the same locks used by profile changes,
+stops the remaining processes and restores the console. The saved boot marker
+includes the current boot ID so restarting the agent leaves a closed client
+closed. Unloading the profile clears the marker. In a mixed profile the
+remaining sessions keep their device boundaries, including reservations for
+disconnected or stopped peers.
 
 The agent manages a small kmscon child per unassigned display adapter. It uses
 DRM 2D software rendering, without an idle desktop or 3D compositor. Outputs on

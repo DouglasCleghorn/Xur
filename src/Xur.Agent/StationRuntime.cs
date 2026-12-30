@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Xur.Domain;
 namespace Xur.Agent;
 
@@ -15,15 +14,7 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
         if(r.ExitCode!=0)throw new InvalidOperationException(Redaction.Logs(command+": "+r.Output));
         return r.Output.Trim();
     }
-    public async Task<RuntimeInstance?> Inspect(Workload w)
-    {
-        var fields=await SystemServices.Inspect(Unit(w),false);
-        if(fields==null)return null;
-        if(fields.GetValueOrDefault("LoadState")=="not-found")return null;
-        int.TryParse(fields.GetValueOrDefault("MainPID"),out var pid);
-        var invocation=fields.GetValueOrDefault("InvocationID","");if(invocation.Length==0)return null;
-        return new(w.Id,StationSeats.Registered(w.Id)?w.Fingerprint:"legacy-seat:"+w.Fingerprint,invocation,pid,File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim(),"",fields.GetValueOrDefault("ActiveState")=="active"?"running":"exited",w.Gpus);
-    }
+    public Task<RuntimeInstance?> Inspect(Workload w)=>SeatSession.Inspect(w,Unit(w));
     public async Task<RuntimeInstance> Start(Workload w,GpuDevice gpu)
     {
         if(!File.Exists("/usr/bin/startplasma-wayland"))throw new InvalidOperationException("The installed OS does not contain the Plasma workstation runtime.");
@@ -38,17 +29,9 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
             await units.Retire(StationVirtualDisplay.Unit(w.Id),stopActive:true);
             await units.Retire(Unit(w));
             if(consoles!=null)await consoles.Release(gpu.Pci);
-            foreach(var manager in new[]{"plasmalogin.service","sddm.service","gdm.service"})
-                if(await SystemServices.Active(manager))throw new InvalidOperationException("Another display manager already owns the local seat.");
-            if(HostAccount.Find(user) is {} previous && previous.Processes().Count>0)throw new InvalidOperationException("The selected user already has an active session. Sign out before loading this workstation.");
-            var account=await accounts.Prepare(w);home=account.Home;
-            new StationNetworkPolicy().Apply(w.Id,user);
+            var account=await SeatSession.PrepareAccount(w);home=account.Home;
+            await SeatSession.Acquire(w,gpu,account);
             var uid=account.Uid;
-            if(HostAccount.Require(user).Uid!=uid)throw new InvalidOperationException("Workstation user identity changed.");
-            await new StationDeviceAccess().GrantAccess(w.Id,uid,gpu);
-            await StationSeats.Register(w,gpu,uid);
-            var allocation=StationSeats.Status().Single(a=>a.WorkloadId==w.Id);
-            if(allocation.Problems.Any(p=>!p.Contains("disconnected")))throw new InvalidOperationException(string.Join(" ",allocation.Problems));
             // Write user configuration as that user, so symlinks in their home
             // cannot turn a profile change into privileged file writes.
             await Run("runuser",["-u",user,"--","/bin/bash","-c",UserConfiguration,"xur",home,gpu.Cards![0],headless?"headless":"local",string.Join("\n",StationGraphics.LaunchEnvironment(gpu)),StationSeats.Seat(w.Id),TimezoneSettings.StationEnvironment]);
@@ -88,28 +71,11 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
         await StationStreaming.Stop(w.Id);
         await StationVirtualDisplay.Stop(w.Id);
         await Processes.Run("systemctl",["stop",Unit(w)],45);
-        if(HostAccount.Find(user) is not {} identity){new StationNetworkPolicy().Remove(w.Id);await StationSeats.Remove(w.Id);return;}
-        await Processes.Run("loginctl",["terminate-user",user],30);
-        await Processes.Run("pkill",["-KILL","-u",user],10);
-        for(var n=0;n<30;n++)
-        {
-            if(identity.Processes().Count==0)break;
-            if(n==29)throw new InvalidOperationException("Desktop processes have not stopped.");
-            await Task.Delay(500);
-        }
-        new StationNetworkPolicy().Remove(w.Id);
-        await StationSeats.Remove(w.Id);
+        await SeatSession.Release(w);
+        if(HostAccount.Find(user)==null)return;
         const string legacy="/etc/plasmalogin.conf.d/90-xur-workstation.conf";
         if(File.Exists(legacy)&&File.ReadAllText(legacy).Contains("User="+user+"\n"))FileCleanup.DeleteIfPresent(legacy);
-        var uid=identity.Uid;
-        FileCleanup.DeleteIfPresent("/run/systemd/system/user-"+uid+".slice.d/50-xur.conf");
-        // set-property persists its live cgroup updates in this higher-priority
-        // runtime directory. Remove only the two properties managed by Xur.
-        foreach(var property in new[]{"DeviceAllow","DevicePolicy"})
-            FileCleanup.DeleteIfPresent("/run/systemd/system.control/user-"+uid+".slice.d/50-"+property+".conf");
-        await Processes.Run("systemctl",["daemon-reload"],10);
         await Run("runuser",["-u",user,"--","/bin/bash","-c","rm -f -- \"$HOME/.config/systemd/user/plasma-kwin_wayland.service.d/90-xur-headless.conf\" \"$HOME/.config/environment.d/90-xur-gpu.conf\""]);
-        await new StationDeviceAccess().Revoke(w.Id);
         await accounts.RemoveTemporary(w);
 
     }

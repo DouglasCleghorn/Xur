@@ -28,6 +28,7 @@ public static class StationStreaming
     {if((await Processes.Run("systemctl",["is-active","firewalld"],5)).ExitCode==0)foreach(var port in StationStreamPorts.FirewallPorts(ports.Get(id,false)))await Run("firewall-cmd",[(open?"--add-port=":"--remove-port=")+port]);}
     static string Unit(string id)=>"xur-stream-"+id+".service";
     static string Folder(string id){if(!ProfilePolicy.EntityIdentifier(id))throw new InvalidOperationException("Invalid workstation");return Root+"/"+id;}
+    internal static string ClusterMarker(string id)=>Path.Combine(Folder(id),"cluster-pairings");
     record Credentials(string Password);
     static async Task Run(string command,string[] args,int seconds=20)
     {
@@ -190,7 +191,7 @@ public static class StationStreaming
             return(false,"Sunshine selected a different encoder than the workstation requested. Open workstation logs for details.");
         return(found.Success,null);
     }
-    static HttpClient Client(string id,bool authenticate=true)
+    internal static HttpClient Client(string id,bool authenticate=true)
     {
         var path=Folder(id);using var expected=X509CertificateLoader.LoadCertificateFromFile(path+"/cert.pem");var thumbprint=expected.GetCertHashString(HashAlgorithmName.SHA256);
         var handler=new HttpClientHandler{AllowAutoRedirect=false,ServerCertificateCustomValidationCallback=(_,cert,_,_)=>cert?.GetCertHashString(HashAlgorithmName.SHA256)==thumbprint};

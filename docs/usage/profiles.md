@@ -93,6 +93,13 @@ distinct GPUs and users. Select an existing named workstation to keep its user
 and Moonlight pairing, or choose New workstation to enter its name and user.
 Manage shared identities on Workstations. USB input/audio follow explicit
 assignments, while the primary receives unassigned input and built-in audio.
+
+Choose [Moonlight client](moonlight-client.md) for a standalone receiver.
+Select a connected display GPU and a remote computer, or choose a computer
+in Moonlight. Xur manages local pairing storage. The client shares the same
+controller and audio allocation rules as a workstation. Changes to the
+destination or stream quality restart the client and preserve its pairing keys.
+
 For a new workstation, the User selector offers existing local desktop accounts,
 Temporary user, and Add user.
 Add user asks for a display name and creates an ordinary local account with a

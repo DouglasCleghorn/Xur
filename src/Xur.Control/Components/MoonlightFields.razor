@@ -1,0 +1,39 @@
+<fieldset class="moonlight-settings" hidden="@(Settings == null)" disabled="@(Settings == null)">
+    <legend>Stream settings</legend>
+    <div class="moonlight-destination">
+        <label>Connect to
+            <select class="moonlight-target" data-moonlight="target" name="moonlight-target-@Row">
+                <option value="picker" selected="@(Settings == null || Settings.Picker)">Choose a computer in Moonlight</option>
+                <option value="external" selected="@(Settings is { Picker:false, NodeId:null })">External server</option>
+                @if (Settings?.NodeId != null)
+                {
+                    <option value="@(Settings.NodeId + "/" + Settings.StationId)" selected>Saved cluster desktop @Settings.StationId</option>
+                }
+            </select>
+        </label>
+        <button type="button" class="secondary moonlight-refresh">Refresh servers</button>
+    </div>
+    <p class="secondary-text"><span class="moonlight-status" role="status"></span> <a href="/cluster" target="_blank" rel="noopener">Manage cluster</a></p>
+    <div class="moonlight-external moonlight-grid" hidden="@(Settings is not { Picker:false, NodeId:null })">
+        <label>Server name or IP<input data-moonlight="host" name="moonlight-host-@Row" value="@Settings?.Host" maxlength="253" placeholder="gaming-pc.local" autocomplete="off" /></label>
+        <label>Streaming port<input data-moonlight="port" name="moonlight-port-@Row" type="number" min="1024" max="65514" value="@(Settings?.Port ?? 47989)" /></label>
+        <label>App name<input data-moonlight="app" name="moonlight-app-@Row" maxlength="128" value="@(Settings?.App ?? "Desktop")" /></label>
+        <small>On first launch, enter Moonlight’s PIN on the remote server. Use the app name shown by that server.</small>
+    </div>
+    <div class="moonlight-quality moonlight-grid" hidden="@(Settings == null || Settings.Picker)">
+        <label>Resolution<select data-moonlight="resolution" name="moonlight-resolution-@Row">
+            @foreach (var resolution in new[] { "1280x720", "1920x1080", "2560x1440", "3840x2160" })
+            {
+                <option value="@resolution" selected="@(resolution == (Settings?.Resolution ?? "1920x1080"))">@resolution.Replace("x"," × ")</option>
+            }
+        </select></label>
+        <label>Frame rate (FPS)<input data-moonlight="fps" name="moonlight-fps-@Row" type="number" min="10" max="480" value="@(Settings?.Fps ?? 60)" /></label>
+        <label>Bitrate (Kbps)<input data-moonlight="bitrate" name="moonlight-bitrate-@Row" type="number" min="500" max="500000" value="@Settings?.BitrateKbps" placeholder="Automatic" /></label>
+    </div>
+    <p class="secondary-text">Xur downloads Moonlight on first launch and saves pairings for this client. Close Moonlight to return to the console.</p>
+</fieldset>
+
+@code {
+    [Parameter] public int Row { get; set; }
+    [Parameter] public MoonlightSettings? Settings { get; set; }
+}

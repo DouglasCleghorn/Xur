@@ -1,7 +1,19 @@
 @foreach (var w in Profile.Workloads)
 {
     <span class="profile-workload"><strong>@ProfileDisplay.Name(w)</strong>
-        <small>@(w.Recipe.Kind == "Workstation" ? "Workstation · " + UserName(w.User) : w.Recipe.Engine) · @ProfileDisplay.Devices(w, Runtime)</small>
+        @if (w.Moonlight is {} client)
+        {
+            <small>
+                @if(client.NodeId!=null) { <a href="/cluster" data-cluster-desktop="@(client.NodeId+"/"+client.StationId)">Cluster desktop @client.StationId</a> }
+                else { @(client.Picker ? "Choose a computer in Moonlight" : client.App+" on "+client.Address) }
+                @if(!client.Picker) { <span> · @client.Resolution.Replace("x"," × ") at @client.Fps FPS</span> }
+                · @ProfileDisplay.Devices(w, Runtime)
+            </small>
+        }
+        else
+        {
+            <small>@(w.Recipe.Kind == "Workstation" ? "Workstation · " + UserName(w.User) : w.Recipe.Engine) · @ProfileDisplay.Devices(w, Runtime)</small>
+        }
         @if (ShowState)
         {
             var instance = Runtime.Instances.FirstOrDefault(i => i.Id == w.Id);

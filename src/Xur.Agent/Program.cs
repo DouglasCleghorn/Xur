@@ -321,6 +321,7 @@ var dataStorage=new DataStorage(stateDir);
 if(!installer)await dataStorage.RestoreLocalMounts();
 var recipeCatalog=new RecipeCatalog(Environment.GetEnvironmentVariable("XUR_CATALOG") ?? "/usr/share/xur/catalog",Path.Combine(stateDir,"catalog-selected"));
 var workloads=new WorkloadRuntime(Path.Combine(stateDir,"workloads"),recipeCatalog,displayConsoles,dataStorage){IndependentT3=true};
+if(!installer)ClusterStreaming.Map(app,workloads,stateDir);
 if(!installer)
 {
     workloads.NetworkShares.CleanInterruptedPassword();
@@ -524,7 +525,7 @@ app.MapPost("/station-users",async Task<IResult>(StationUserCreate request)=>{
     if(installer)return Results.Conflict();
     try{return Results.Json(await stationAccounts.Create(request.Name));}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
-if(!installer){_=Task.Run(workloads.RestoreStations);_=Task.Run(()=>StationSeats.Watch(app.Lifetime.ApplicationStopping));}
+if(!installer){_=Task.Run(workloads.RestoreStations);_=Task.Run(()=>workloads.WatchMoonlight(app.Lifetime.ApplicationStopping));_=Task.Run(()=>StationSeats.Watch(app.Lifetime.ApplicationStopping));}
 async Task<IResult> CatalogCall(Func<Task<object>> action)
 {
     if(installer)return Results.Conflict();

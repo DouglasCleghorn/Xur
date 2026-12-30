@@ -14,7 +14,12 @@ Steam game copies use automatic [block sharing](steam-storage.md) on Btrfs or
 reflink-enabled XFS storage. User files remain independently writable; Steam
 still downloads each user's installation before sharing runs.
 
-Load the profile, install Moonlight on the client, and add this machine's address.
+To **receive** a stream on this PC, use a [Moonlight client profile](moonlight-client.md).
+The client runs independently of the local workstation list. It supports
+external servers and automatic pairing between Xur servers you own.
+
+To **host** a stream, load a Workstation profile, install Moonlight on the client,
+and add this machine's address.
 Select the computer in Moonlight, then open Connect with Moonlight on the
 Workstations page and approve its pending request using the four-digit PIN.
 Pairing requires the HTTPS manager (port 8443 by default) or Tailscale HTTPS.

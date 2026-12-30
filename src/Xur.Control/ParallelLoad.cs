@@ -33,7 +33,7 @@ public sealed partial class ProfileManager
                     return observed.Instances.Any(i=>i.Id==old.Id&&i.InstanceId==old.InstanceId&&i.Pid==old.Pid&&i.BootId==old.BootId);
                 }
                 var ready=initial.Plan.Target.Workloads.Where(Ready).ToArray();
-                await gateway.Publish(ready.Where(w=>w.Recipe.Kind!="Workstation"&&!T3CodeWorkload.Is(w.Recipe)&&!UnslothWorkload.Is(w.Recipe)&&w.Recipe.Port>0).Select(w=>new BackendRoute(w.Route,w.Id,observed.Instances.Single(i=>i.Id==w.Id).Endpoint)).ToArray());
+                await gateway.Publish(ready.Where(w=>!w.Recipe.UsesSeat&&!T3CodeWorkload.Is(w.Recipe)&&!UnslothWorkload.Is(w.Recipe)&&w.Recipe.Port>0).Select(w=>new BackendRoute(w.Route,w.Id,observed.Instances.Single(i=>i.Id==w.Id).Endpoint)).ToArray());
             }finally{publication.Release();}
         }
         async Task PrepareStations()
@@ -46,7 +46,7 @@ public sealed partial class ProfileManager
                 // Changing a seat's intent cannot revoke open device handles.
                 // Keep its existing assignments until all prior seats release them.
                 if(steps.Select((s,i)=>(s,i)).Any(x=>x.s.Kind=="Stop"&&!current.Done().Contains(x.i)&&initial.Source.Instances.Any(old=>old.Id==x.s.WorkloadId&&old.Endpoint.Length==0)))
-                    throw new InvalidOperationException("A previous workstation has not released its devices.");
+                    throw new InvalidOperationException("A previous display session has not released its devices.");
             }finally{gate.Release();}
             // Preparation is now claimed. Cancellation remains responsive while
             // this device reconciliation finishes at its safe boundary.
@@ -60,9 +60,9 @@ public sealed partial class ProfileManager
             // Unsloth also shares host-wide storage and a port across GPU allocations;
             // stopped/pending observations may lack an endpoint, so wait for all stops.
             var dependencies=initial.Source.Instances.Where(old=>stops.ContainsKey(old.Id)&&
-                (action.s.Kind=="Start"&&UnslothWorkload.Is(target.Recipe)||old.Id==target.Id||old.Gpus.Intersect(target.Gpus).Any()||target.Recipe.Kind=="Workstation"&&old.Endpoint.Length==0)).Select(old=>old.Id).ToArray();
+                (action.s.Kind=="Start"&&UnslothWorkload.Is(target.Recipe)||old.Id==target.Id||old.Gpus.Intersect(target.Gpus).Any()||target.Recipe.UsesSeat&&old.Endpoint.Length==0)).Select(old=>old.Id).ToArray();
             await Task.WhenAll(dependencies.Select(id=>stops[id]));
-            if(target.Recipe.Kind=="Workstation"&&action.s.Kind=="Start")try{await preparation;}catch(Exception e){await RecordLoadResult(action.i,SafeLoadError(e));return;}
+            if(target.Recipe.UsesSeat&&action.s.Kind=="Start")try{await preparation;}catch(Exception e){await RecordLoadResult(action.i,SafeLoadError(e));return;}
             await slots.WaitAsync();try
             {
                 await gate.WaitAsync();bool blocked;try{var j=store.Get<Journal>("journal","current")!;blocked=steps.Select((s,i)=>(s,i)).Any(x=>x.s.Kind=="Stop"&&dependencies.Contains(x.s.WorkloadId)&&!j.Done().Contains(x.i));}finally{gate.Release();}

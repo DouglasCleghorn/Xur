@@ -10,6 +10,7 @@
     <ProfileBadges Profile="profile" State="state" />
     <section class="panel"><h2>Workloads</h2>
         <ProfileWorkloads Profile="profile" Runtime="state.Runtime" Accounts="accounts" ShowState="true" />
+        @if(profile.Workloads.Any(w=>w.Moonlight?.NodeId!=null)) { <script src="/moonlight-targets.js" defer></script> }
     </section>
     <form method="post" action="/profiles/preview"><AntiforgeryToken /><input type="hidden" name="id" value="@profile.Id" />
         <button disabled="@(state.Operation?.Stage is "Applying" or "Cancelling" or "Failed")">Review changes</button>

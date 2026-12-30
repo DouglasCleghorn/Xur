@@ -20,7 +20,7 @@
 @if(Device.Installer) { <p>Profiles are available after installation.</p> }
 else if(state!=null && profile!=null)
 {
-    <ModelDownloadStorage Expanded="true" />
+    <ModelDownloadStorage Expanded="@(initialClient == null && (!profile.Workloads.Any(w => w.Moonlight != null) || profile.Workloads.Any(w => w.Recipe.Kind == "Model")))" />
     <form method="post" action="/profiles/save" id="profile-form">
         <AntiforgeryToken />
         <input type="hidden" name="revision" value="@profile.Revision" />
@@ -29,12 +29,13 @@ else if(state!=null && profile!=null)
         <div id="workload-rows">
         @for(var i=0;i<rows.Length;i++)
         {
-            var w=rows[i];var row=i;var primary=w==null || w.Devices?.Primary==true;var newStation=w?.Recipe.Kind is null or "Workstation" && !stations.Any(s=>s.Id==w?.Id);
+            var w=rows[i];var row=i;var primary=w==null || w.Devices?.Primary==true;var isStation=initialClient==null && w?.Recipe.Kind is null or "Workstation";var newStation=isStation && !stations.Any(s=>s.Id==w?.Id);
             <section class="panel workload-editor">
                 <input type="hidden" name="workloadId" value="@w?.Id" />
                 <div class="workload-choice">
                 <label class="catalog-picker">Workload type<select class="catalog-engine searchable" data-placeholder="Search workload types…">
-                    <option value="Workstation" selected="@(w?.Recipe.Engine is null or "Plasma")">Workstation</option>
+                    <option value="Workstation" selected="@(initialClient == null && w?.Recipe.Engine is null or "Plasma")">Workstation</option>
+                    <option value="Moonlight" selected="@(initialClient != null || w?.Recipe.Engine=="Moonlight")">Moonlight client</option>
                     <option value="llama.cpp" selected="@(w?.Recipe.Engine=="llama.cpp")">llama.cpp · GGUF models</option>
                     <option value="QEngine" selected="@(w?.Recipe.Engine=="QEngine")">QEngine · NVIDIA GPUs</option>
                     <option value="audio.cpp" selected="@(w?.Recipe.Engine=="audio.cpp")">audio.cpp · Audio models</option>
@@ -46,12 +47,12 @@ else if(state!=null && profile!=null)
                 </select></label>
                 <button type="button" class="quiet remove-workload" aria-label="Remove workload">Remove</button>
                 </div>
-                <div class="workload-choice recipe-choice" hidden="@(w?.Recipe.Kind is null or "Workstation")">
+                <div class="workload-choice recipe-choice" hidden="@(w==null || w.Recipe.UsesSeat)">
                     <label><span class="recipe-label">Workload</span><select name="recipe" class="searchable" data-placeholder="Search workloads…">
                         <option value="">Select workload</option>
                         @foreach(var r in Catalog.Recipes.Where(r=>!T3CodeWorkload.Is(r)).OrderBy(r=>r.Name))
                         {
-                            var selected=w is not null && r.Id==w.Recipe.Id?w.Recipe:r;
+                            var selected=w is not null && r.Id==w.Recipe.Id && w.Recipe.Kind==r.Kind?w.Recipe:r;
                             var hub=selected.Engine=="vLLM"?selected.Hub:null;
                             var qengine=selected.Engine=="QEngine"?QEngineModel.For(selected.Hub!):null;
                             <option value="@r.Id" data-engine="@r.Engine" data-kind="@r.Kind" data-gpus="@selected.GpuCount" data-vendor="@selected.Vendor" data-memory="@selected.MemoryMiB"
@@ -60,7 +61,7 @@ else if(state!=null && profile!=null)
                         }
                     </select></label>
                 </div>
-                <div class="station-identity-choice" hidden="@(w?.Recipe.Kind is not (null or "Workstation"))">
+                <div class="station-identity-choice" hidden="@(!isStation)">
                     <label>Workstation<select name="stationId" class="searchable" data-placeholder="Select workstation…">
                         <option value="">New workstation</option>
                         @foreach(var station in stations) { <option value="@station.Id" data-name="@station.Name" data-user="@(station.User==null?"legacy":station.User.Temporary?"temporary":station.User.Username)" selected="@(w?.Recipe.Kind=="Workstation" && w.Id==station.Id)">@station.Name · @station.Id</option> }
@@ -96,29 +97,31 @@ else if(state!=null && profile!=null)
                     <div class="gpu-choice"><label>GPU @(g+1)<select name="gpus-@row" class="searchable" data-placeholder="Search GPUs…">
                         <option value="">Select GPU</option>
                         @foreach(var gpu in state.Runtime.Gpus)
-                        { <option value="@gpu.Pci" data-compute="@(gpu.Problems.Length==0 ? "true" : "false")" data-display="@(gpu.Cards is {Length:>0} ? "true" : "false")" data-vendor="@gpu.Vendor" data-memory="@gpu.MemoryMiB" selected="@(w!.Gpus.ElementAtOrDefault(gpuIndex)==gpu.Pci)">@gpu.DisplayName · @(gpu.Displays is {Length:>0}?string.Join(", ",gpu.Displays):"No display detected.") · @gpu.Pci</option> }
+                        { <option value="@gpu.Pci" data-connected="@(gpu.Displays is {Length:>0} ? "true" : "false")" data-compute="@(gpu.Problems.Length==0 ? "true" : "false")" data-display="@(gpu.Cards is {Length:>0} ? "true" : "false")" data-vendor="@gpu.Vendor" data-memory="@gpu.MemoryMiB" selected="@(w!.Gpus.ElementAtOrDefault(gpuIndex)==gpu.Pci)">@gpu.DisplayName · @(gpu.Displays is {Length:>0}?string.Join(", ",gpu.Displays):"No display detected.") · @gpu.Pci</option> }
                     </select></label><button type="button" class="quiet remove-gpu" aria-label="Remove GPU @(g+1)" hidden>Remove</button></div>
                 }
                 </div>
                 <div class="gpu-actions" hidden><button type="button" class="secondary add-gpu">Add GPU</button><span class="gpu-mode secondary-text"></span></div>
                 <p class="gpu-empty" hidden>No display adapters are available. <a href="/diagnostics">Open Diagnostics</a></p>
+                <p class="moonlight-display-warning secondary-text" hidden>Connect a monitor or TV to this GPU before loading the profile.</p>
                 <label class="station-new-name" hidden="@(!newStation)">Workstation name<input name="stationName" maxlength="80" value="@(w?.Recipe.Kind=="Workstation"?w.Name:"")" placeholder="My desktop" /></label>
                 <div class="station-user-choice" hidden="@(!newStation)"><label>User<select name="stationUser" class="searchable" data-placeholder="Search users…">
                     @if(w is {Recipe.Kind:"Workstation",User:null}) { <option value="legacy" selected>Existing workstation user</option> }
                     <option value="temporary" selected="@(w==null || w.User?.Temporary==true)">Temporary user</option>
                     @foreach(var account in accounts) { <option value="@account.Username" selected="@(w?.User?.Username==account.Username)">@account.Name</option> }
                 </select></label><button type="button" class="secondary add-profile-user">Add user</button></div>
-                <section class="station-devices" hidden="@(w?.Recipe.Kind is not (null or "Workstation"))">
-                    <h2>Controllers, USB devices, hubs and audio</h2>
-                    <label class="inline-option"><input type="checkbox" class="station-primary" name="primary-@row" value="true" checked="@primary" /> Primary workstation</label>
-                    <p class="secondary-text">The primary receives unassigned input and built-in audio. Display audio follows its GPU; USB audio follows its device or hub. Each desktop needs a different user.</p>
-                    <p class="secondary-text station-primary-help" hidden="@(!primary)">Unassigned USB devices go here automatically. Saved USB selections apply when this workstation is no longer primary.</p>
+                <MoonlightFields Row="row" Settings="w?.Moonlight ?? initialClient" />
+                <details class="station-devices" hidden="@(w!=null && !w.Recipe.UsesSeat)" open="@isStation">
+                    <summary>Controllers, USB devices, hubs and audio</summary>
+                    <label class="inline-option"><input type="checkbox" class="station-primary" name="primary-@row" value="true" checked="@primary" /> <span class="station-primary-label">@(w?.Moonlight != null || initialClient != null ? "Primary client" : "Primary workstation")</span></label>
+                    <p class="secondary-text">The primary receives unassigned input and built-in audio. Display audio follows its GPU. USB audio follows its device or hub.</p>
+                    <p class="secondary-text station-primary-help" hidden="@(!primary)">Saved USB selections apply when you choose another primary.</p>
                     <div class="station-usb-settings" hidden>
                         @if(primary) { @foreach(var id in w?.Devices?.Usb??[]) { <input type="hidden" name="usb-@row" value="@id" /> } }
                     </div>
                     @if(peripherals.Errors.Length>0) { <p role="alert">Device inventory is incomplete. Saved assignments are retained.</p> }
                     <h3>Individual controllers</h3>
-                    <p class="secondary-text">Assign one or more controllers to this desktop, including controllers on a shared wireless receiver. Individual selections take priority over a receiver or hub assignment. Other controllers follow their receiver or hub, or go to the primary.</p>
+                    <p class="secondary-text">Select controllers individually to split a shared receiver. Other controllers follow their receiver or hub, or go to the primary.</p>
                     @foreach(var controller in peripherals.Controllers??[]) {
                         var ambiguous=controller.Id!=null && peripherals.Controllers!.Count(c=>c.Id==controller.Id)>1;
                         var selected=controller.Id!=null&&w?.Devices?.Controllers?.Contains(controller.Id)==true;
@@ -141,15 +144,15 @@ else if(state!=null && profile!=null)
                     @foreach(var missing in (w?.Devices?.Usb??[]).Where(id=>!peripherals.Usb.Any(d=>d.Id==id))) {
                         <label class="usb-choice"><input type="checkbox" class="station-usb" name="usb-@row" value="@missing" checked disabled="@primary" /><span>Disconnected saved device<small>@missing</small></span></label>
                     }
-                    <p class="secondary-text">A hub assigns its input, controllers and audio. USB 2 and USB 3 branches may appear separately. Missing devices stay reserved. Changing assignments can restart other desktops to release their devices.</p>
-                </section>
+                    <p class="secondary-text">A hub assigns its input, controllers and audio. USB 2 and USB 3 branches may appear separately. Missing devices stay reserved. Changing assignments can restart other display sessions.</p>
+                </details>
             </section>
         }
         </div>
         <template id="gpu-template"><div class="gpu-choice"><label>GPU<select class="searchable" data-placeholder="Search GPUs…">
             <option value="">Select GPU</option>
             @foreach(var gpu in state.Runtime.Gpus)
-            { <option value="@gpu.Pci" data-compute="@(gpu.Problems.Length==0 ? "true" : "false")" data-display="@(gpu.Cards is {Length:>0} ? "true" : "false")" data-vendor="@gpu.Vendor" data-memory="@gpu.MemoryMiB">@gpu.DisplayName · @(gpu.Displays is {Length:>0}?string.Join(", ",gpu.Displays):"No display detected.") · @gpu.Pci</option> }
+            { <option value="@gpu.Pci" data-connected="@(gpu.Displays is {Length:>0} ? "true" : "false")" data-compute="@(gpu.Problems.Length==0 ? "true" : "false")" data-display="@(gpu.Cards is {Length:>0} ? "true" : "false")" data-vendor="@gpu.Vendor" data-memory="@gpu.MemoryMiB">@gpu.DisplayName · @(gpu.Displays is {Length:>0}?string.Join(", ",gpu.Displays):"No display detected.") · @gpu.Pci</option> }
         </select></label><button type="button" class="quiet remove-gpu" hidden>Remove</button></div></template>
         <button type="button" class="secondary" id="add-workload">Add workload</button>
         <div class="actions action-bar"><button>Save profile</button><a class="button quiet" href="/profiles">Cancel</a></div>
@@ -164,6 +167,9 @@ else { <a href="/profiles">Profiles</a> }
 </div>
 @code {
     [SupplyParameterFromQuery(Name="id")] public string? Id {get;set;}
+    [SupplyParameterFromQuery(Name="moonlight")] public string? Node {get;set;}
+    [SupplyParameterFromQuery(Name="desktop")] public string? Desktop {get;set;}
+    MoonlightSettings? initialClient;
     StationDeviceInventory peripherals=new([],[],[]);
     SmbConnection[] networkConnections=[];
     StationAccount[] accounts=[];StationDefinition[] stations=[];
@@ -174,8 +180,10 @@ else { <a href="/profiles">Profiles</a> }
         try{peripherals=await Device.Agent.GetFromJsonAsync<StationDeviceInventory>("/station-devices")??peripherals;}catch{peripherals=new([],[],["Inventory unavailable"]);}
         try{networkConnections=(await Device.Agent.GetFromJsonAsync<NetworkSharesStatus>("/storage/network"))?.Connections.Select(c=>c.Connection).ToArray()??[];}catch{}
         stations=await Profiles.Stations();
-        accounts=await Device.Agent.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [];
+        try{accounts=await Device.Agent.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [];}catch(HttpRequestException){accounts=[];}
         state=await Profiles.State();profile=state.Profiles.SingleOrDefault(p=>p.Id==Id);
+        if(profile?.Workloads.Length==0 && Guid.TryParseExact(Node,"N",out var node) && ProfilePolicy.EntityIdentifier(Desktop))
+            initialClient=new(NodeId:node.ToString("N"),StationId:Desktop);
         rows=profile is {Workloads.Length:>0} ? profile.Workloads.Cast<Workload?>().ToArray() : [null];
     }
 }

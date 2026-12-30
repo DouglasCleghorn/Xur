@@ -1,5 +1,25 @@
 # Screenshot and artwork register
 
+- 2026-12-30. Private Chromium captures on the working tree based on `dbfb3d2`
+  in `.build/evidence/moonlight/{setup,cluster,client,external}-{1440,390}.png`
+  check cluster discovery, standalone client setup and external servers at
+  desktop and phone widths. The previous receiving workstation card family
+  (`workstation-*.png`) is retired. Refreshed the control panel, profile editor
+  and hosting workstation regression families listed below. All fixtures use
+  synthetic hosts, accounts and devices. No real credentials or invitation
+  secrets appear. Keep these local and refresh after profile or cluster changes.
+
+- 2026-12-28. Private Chromium captures on the working tree based on `dbfb3d2`
+  in `.build/evidence/moonlight/{setup,cluster,client,external,workstation}-{1440,390}.png`
+  check cluster availability, Moonlight profile targets and the receiving
+  workstation. Related regressions cover navigation in
+  `.build/fast/control-panel/{desktop,mobile}.png`, profile forms in
+  `.build/evidence/profile-editor/*.png` and host controls in
+  `.build/evidence/workstation-design/*.png`. These use synthetic machines,
+  profiles, addresses and users. The cluster captures precede invitation
+  creation and contain no real invitations or authentication data. Keep local
+  and refresh after navigation, workstation, profile or cluster UI changes.
+
 - 2026-12-19. The working trees based on `cd29e54` and `79b249c` refreshed the private
   `.build/evidence/storage-dashboard/*.png` and `.build/evidence/files-grid/*.png`
   capture families while testing live folder sizes, SMB link recovery and

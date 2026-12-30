@@ -72,6 +72,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     ParallelStopGate? stopGate;
     ParallelStopGate Stops=>LazyInitializer.EnsureInitialized(ref stopGate,()=>new ParallelStopGate(gate));
     readonly StationRuntime station=new(consoles);
+    readonly MoonlightRuntime moonlight=new(Path.GetDirectoryName(directory)!);
     readonly SemaphoreSlim receipts=new(1,1);
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     static string Name(string id)=>"xur-workload-"+id;
@@ -104,7 +105,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     {
         if(workloads.Any(Persisted))throw new InvalidOperationException("Persisted Compute services are managed independently of profiles.");
         ProfilePolicy.Validate(new("runtime","Runtime",1,workloads),await ObserveUnlocked());
-        await StationSeats.SetIntent(workloads.Where(w=>w.Recipe.Kind=="Workstation").ToArray());
+        await StationSeats.SetIntent(workloads.Where(w=>w.Recipe.UsesSeat).ToArray());
     }
     public Task<RuntimeObservation> Observe()=>ObserveUnlocked(profilesOnly:true);
     public Task<RuntimeObservation> ObserveAll()=>ObserveUnlocked();
@@ -188,6 +189,11 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         if(w.Recipe.Kind=="Robotics")
             return await robotWeb.Inspect(w);
         if(w.Recipe.Kind=="Workstation")return await station.Inspect(w);
+        if(w.Recipe.Kind=="Moonlight")
+        {
+            if(await moonlight.Inspect(w) is {} client)return client;
+            return ClosedClient(w,await ReadSeatMarker(w),BootId());
+        }
         var native=T3CodeWorkload.Is(w.Recipe)?await NativeT3.Inspect(w):null;
         ProcessResult r=new(1,"");
         for(int attempt=0;attempt<3;attempt++)
@@ -232,14 +238,13 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     async Task<RuntimeInstance> Start(Workload w,bool restoring,CancellationToken cancellationToken=default)
     {
         await using var operation=await Stops.Enter();
-        await using var allocation=await Stops.Resources(new[]{"workload:"+w.Id}.Concat(w.Gpus.Select(p=>"gpu:"+p)).Concat(w.Recipe.Kind=="Workstation"?new[]{"user:"+StationAccounts.Username(w)}:[]).Concat(T3CodeWorkload.Is(w.Recipe)?new[]{"t3-code"}:[]).Concat(UnslothWorkload.Is(w.Recipe)?new[]{"unsloth"}:[]));
+        await using var allocation=await Stops.Resources(new[]{"workload:"+w.Id}.Concat(w.Gpus.Select(p=>"gpu:"+p)).Concat(w.Recipe.UsesSeat?new[]{"user:"+StationAccounts.Username(w)}:[]).Concat(T3CodeWorkload.Is(w.Recipe)?new[]{"t3-code"}:[]).Concat(UnslothWorkload.Is(w.Recipe)?new[]{"unsloth"}:[]));
         try
         {
             if(restoring)
             {
-                var active=Path.Combine(directory,w.Id+".station-active");
-                if(!File.Exists(active) || await File.ReadAllTextAsync(active)!=w.Fingerprint)
-                    throw new InvalidOperationException("The workstation is no longer selected for boot restoration.");
+                if(!ShouldRestore(w,await ReadSeatMarker(w),BootId()))
+                    throw new InvalidOperationException("The display session is no longer selected for boot restoration.");
             }
             cancellationToken.ThrowIfCancellationRequested();
             catalog.Verify(w.Recipe);
@@ -251,15 +256,15 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             var network=await NetworkShares.RequireMounts(w,storageConnections);
             Directory.CreateDirectory(directory);
             var observed=await ObserveUnlocked();ProfilePolicy.Validate(new("runtime","Runtime",1,[w]),observed);
-            if((w.Recipe.Kind=="Robotics" && Definitions().Any(d=>d.Id!=w.Id && d.Recipe.Kind is "Workstation" or "Robotics")) ||
-                (w.Recipe.Kind=="Workstation" && Definitions().Any(d=>d.Id!=w.Id && d.Recipe.Kind=="Robotics")))
-                throw new InvalidOperationException("Robotics and workstations must release their peripherals before starting the other workload.");
+            if((w.Recipe.Kind=="Robotics" && Definitions().Any(d=>d.Id!=w.Id && (d.Recipe.UsesSeat || d.Recipe.Kind=="Robotics"))) ||
+                (w.Recipe.UsesSeat && Definitions().Any(d=>d.Id!=w.Id && d.Recipe.Kind=="Robotics")))
+                throw new InvalidOperationException("Robotics and display sessions must release their peripherals before starting the other workload.");
             if(T3CodeWorkload.Is(w.Recipe) && Definitions().Any(d=>d.Id!=w.Id && T3CodeWorkload.Is(d.Recipe)))
                 throw new InvalidOperationException("Stop the previous T3 Code server before starting another.");
             if(UnslothWorkload.Is(w.Recipe) && Definitions().Any(d=>d.Id!=w.Id && UnslothWorkload.Is(d.Recipe)))
                 throw new InvalidOperationException("Stop the previous Unsloth server before starting another.");
             foreach(var pci in w.Gpus)if(observed.Instances.Any(i=>i.Id!=w.Id && i.Gpus.Contains(pci)))throw new InvalidOperationException($"GPU {pci} is still allocated.");
-            if(w.Recipe.Kind=="Workstation" && Definitions().Any(d=>d.Id!=w.Id && d.Recipe.Kind=="Workstation" && StationAccounts.Username(d)==StationAccounts.Username(w)))throw new InvalidOperationException("Each running workstation needs a different user.");
+            if(w.Recipe.UsesSeat && Definitions().Any(d=>d.Id!=w.Id && d.Recipe.UsesSeat && StationAccounts.Username(d)==StationAccounts.Username(w)))throw new InvalidOperationException("Each running workstation needs a different user.");
             await receipts.WaitAsync();try {
             var saved=Definitions().SingleOrDefault(d=>d.Id==w.Id);
             if(saved!=null && saved.Fingerprint!=w.Fingerprint)throw new InvalidOperationException("Stop the previous workload before changing it.");
@@ -282,24 +287,8 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                 throw new InvalidOperationException("Disable and re-enable T3 Code to recreate it with current runtime support. Its persistent storage will be retained.");
             if(T3CodeWorkload.Is(w.Recipe)&&T3Mode()=="Native")
                 return await NativeT3.Start(w,cancellationToken);
-            if(w.Recipe.Kind=="Workstation")
-            {
-                RuntimeInstance started;
-                try
-                {
-                    if(instance?.State!="running")
-                    {
-                        if(consoles!=null)foreach(var pci in w.Gpus)await consoles.Release(pci);
-                        await GpuInventory.VerifyReleased(observed.Gpus.Where(g=>w.Gpus.Contains(g.Pci)).ToArray());
-                    }
-                    started=await station.Start(w,observed.Gpus.Single(g=>w.Gpus.Contains(g.Pci)));
-                }
-                finally{if(consoles!=null)foreach(var pci in w.Gpus)await consoles.FinishHandoff(pci);}
-                var marker=Path.Combine(directory,w.Id+".station-active");
-                using(var f=new FileStream(marker+".tmp",FileMode.Create,FileAccess.Write)){f.Write(System.Text.Encoding.UTF8.GetBytes(w.Fingerprint));f.Flush(true);}
-                File.Move(marker+".tmp",marker,true);
-                return started;
-            }
+            if(w.Recipe.UsesSeat)
+                return await StartSeat(w,observed.Gpus.Single(g=>w.Gpus.Contains(g.Pci)),instance);
             if(instance!=null&&w.Recipe.Kind=="Model")
             {
                 await new EngineRestartPolicy().Set(Name(w.Id),instance.InstanceId,"no");
@@ -462,7 +451,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             var saved=Definitions().SingleOrDefault(w=>w.Id==request.Id);if(saved==null)return;
             // Old profile journals must never override a migrated service's intent.
             if(!persistent&&Persisted(saved))return;
-            await using var allocation=await Stops.Resources(new[]{"workload:"+request.Id}.Concat(saved.Gpus.Select(p=>"gpu:"+p)).Concat(saved.Recipe.Kind=="Workstation"?new[]{"user:"+StationAccounts.Username(saved)}:Array.Empty<string>()).Concat(T3CodeWorkload.Is(saved.Recipe)?new[]{"t3-code"}:[]).Concat(UnslothWorkload.Is(saved.Recipe)?new[]{"unsloth"}:[]));
+            await using var allocation=await Stops.Resources(new[]{"workload:"+request.Id}.Concat(saved.Gpus.Select(p=>"gpu:"+p)).Concat(saved.Recipe.UsesSeat?new[]{"user:"+StationAccounts.Username(saved)}:Array.Empty<string>()).Concat(T3CodeWorkload.Is(saved.Recipe)?new[]{"t3-code"}:[]).Concat(UnslothWorkload.Is(saved.Recipe)?new[]{"unsloth"}:[]));
             // A concurrent retry may have removed the receipt while this call waited.
             saved=Definitions().SingleOrDefault(w=>w.Id==request.Id);if(saved==null)return;
             var instance=await Inspect(saved);
@@ -474,14 +463,14 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             {
                 await robotWeb.Stop(request);File.Delete(ReceiptPath(request.Id));return;
             }
-            if(saved.Recipe.Kind=="Workstation")
+            if(saved.Recipe.UsesSeat)
             {
-                if(instance!=null && instance.InstanceId!=request.InstanceId)throw new InvalidOperationException("The workstation instance changed outside this operation.");
+                if(instance!=null && instance.InstanceId!=request.InstanceId)
+                    throw new InvalidOperationException("The display session changed outside this operation.");
                 File.Delete(Path.Combine(directory,saved.Id+".station-active"));
-                if(consoles!=null)foreach(var pci in saved.Gpus)await consoles.Release(pci);
-                await station.Stop(saved);
-                await GpuInventory.VerifyReleased((await GpuInventory.Observe()).Where(g=>saved.Gpus.Contains(g.Pci)).ToArray());
-                File.Delete(ReceiptPath(request.Id));if(consoles!=null)foreach(var pci in saved.Gpus)await consoles.FinishHandoff(pci);return;
+                await ReleaseSeat(saved);
+                File.Delete(ReceiptPath(request.Id));
+                return;
             }
             if(instance!=null)
             {
@@ -554,11 +543,20 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         return root;
     }
     public async Task<StationStreamStatus[]> StreamingStatus()
-    {var result=new List<StationStreamStatus>();foreach(var w in Definitions().Where(w=>w.Recipe.Kind=="Workstation"))result.Add(await StationStreaming.Status(w));return result.ToArray();}
+    {var result=new List<StationStreamStatus>();foreach(var w in Definitions().Where(w=>w.Recipe.Kind=="Workstation" && w.Moonlight==null))result.Add(await StationStreaming.Status(w));return result.ToArray();}
+    async Task<Workload> StreamingHost(string id)
+    {
+        var w=await RunningStation(id);
+        if(w.Moonlight!=null)throw new InvalidOperationException("A Moonlight client does not host a stream.");
+        return w;
+    }
     public async Task<System.Text.Json.JsonElement> Pairings(string id)
-    {await RunningStation(id);return await StationStreaming.Pending(id);}
-    public async Task Pair(string id,StationPairRequest request)
-    {await RunningStation(id);await StationStreaming.Pair(id,request);}
+    {await StreamingHost(id);return await StationStreaming.Pending(id);}
+    public async Task Pair(string id,StationPairRequest request,bool cluster=false)
+    {
+        if(ClusterStreaming.Managed(request.Name)!=cluster)throw new InvalidOperationException("Choose a client name outside the reserved Xur cluster names.");
+        await StreamingHost(id);await StationStreaming.Pair(id,request);
+    }
     async Task<Workload> RunningStation(string id)
     {var w=Definitions().SingleOrDefault(w=>w.Id==id&&w.Recipe.Kind=="Workstation")??throw new InvalidOperationException("Workstation is not loaded.");if((await Inspect(w))?.State!="running")throw new InvalidOperationException("Load the workstation profile first.");return w;}
     public async Task<JsonElement> Display(string id,StationDisplayRequest? request)
@@ -579,7 +577,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     {
         await gate.WaitAsync();try
         {
-            var w=await RunningStation(id);var g=(await GpuInventory.Observe()).Single(g=>w.Gpus.Contains(g.Pci));
+            var w=await StreamingHost(id);var g=(await GpuInventory.Observe()).Single(g=>w.Gpus.Contains(g.Pci));
             if(restart)await StationStreaming.Stop(id);
             // An active desktop may be left behind after virtual-output startup
             // failed. Reuse readiness preparation before retrying Sunshine.
@@ -592,22 +590,25 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         var saved=Definitions().Single(w=>w.Id==id);
         if(T3CodeWorkload.Is(saved.Recipe)&&(T3Mode()=="Native"||(await NativeT3.Inspect(saved))!=null))return Redaction.Logs(await NativeT3.Logs());
         if(saved.Recipe.Kind=="Workstation")return Redaction.Logs(await station.Logs(saved));
+        if(saved.Recipe.Kind=="Moonlight")
+        {
+            var failure=Path.Combine(directory,id+".error.log");
+            return Redaction.Logs((File.Exists(failure)?await File.ReadAllTextAsync(failure)+"\n":"")+await moonlight.Logs(id));
+        }
         if(saved.Recipe.Kind=="Robotics")return await robotWeb.Logs();
         var r=await Processes.Run("podman",["logs","--tail=200",Name(id)],10);var error=Path.Combine(directory,id+".error.log");var update=Path.Combine(directory,id+".update.log");return Redaction.Logs((File.Exists(error) ? File.ReadAllText(error)+"\n" : "")+(File.Exists(update)?File.ReadAllText(update)+"\n":"")+r.Output);
     }
     public async Task RestoreStations()
     {
         using var slots=new SemaphoreSlim(4,4);
-        await Task.WhenAll(Definitions().Where(w=>w.Recipe.Kind=="Workstation").Select(async w=>
+        await Task.WhenAll(Definitions().Where(w=>w.Recipe.UsesSeat).Select(async w=>
         {
-            var marker=Path.Combine(directory,w.Id+".station-active");
-            if(!File.Exists(marker) || await File.ReadAllTextAsync(marker)!=w.Fingerprint)return;
             await slots.WaitAsync();try {
             // Resolve PCI identities again on every boot; never persist card indices.
             for(var attempt=0;attempt<12;attempt++)
             {
-                if(!File.Exists(marker))break;
-                try{await Start(w,true);break;}catch(Exception e){if(attempt==11){Console.Error.WriteLine("Workstation restoration failed for "+w.Id+": "+Redaction.Logs(e.Message));break;}await Task.Delay(5000);}
+                if(!ShouldRestore(w,await ReadSeatMarker(w),BootId()))break;
+                try{await Start(w,true);break;}catch(Exception e){if(attempt==11){Console.Error.WriteLine("Display session restoration failed for "+w.Id+": "+Redaction.Logs(e.Message));break;}await Task.Delay(5000);}
             }
             }finally{slots.Release();}
         }));

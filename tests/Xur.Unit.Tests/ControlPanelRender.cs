@@ -106,6 +106,8 @@ static class ControlPanelRender
         ],[new("native","Native CEC","/dev/cec0",true,0,41),new("external","USB CEC","/dev/cec1",true,null,null)]));
         var stationRecipe=new Recipe("gaming-workstation","Desktop","host:plasma",[],0,"","Display",1,0,"",Kind:"Workstation",Engine:"Plasma");
         Directory.CreateDirectory(root+"/catalog");File.WriteAllText(root+"/catalog/desktop.json",System.Text.Json.JsonSerializer.Serialize(stationRecipe));
+        var moonlightRecipe=stationRecipe with{Id=MoonlightSettings.RecipeId,Name="Moonlight client",Image="host:moonlight",Kind="Moonlight",Engine="Moonlight"};
+        File.WriteAllText(root+"/catalog/moonlight.json",System.Text.Json.JsonSerializer.Serialize(moonlightRecipe));
         File.WriteAllText(root+"/catalog/t3-code.json",System.Text.Json.JsonSerializer.Serialize(T3CodeTests.Recipe()));
         File.WriteAllText(root+"/catalog/unsloth.json",System.Text.Json.JsonSerializer.Serialize(UnslothWorkload.Recipe));
         using var store=new ProfileStore(root+"/state");var observer=new Observer();var manager=new ProfileManager(store,observer,new Gateway());
@@ -130,6 +132,8 @@ static class ControlPanelRender
             services.AddSingleton(documentation
                 ? new Appliance((_, _, _) => Task.FromResult(new ProcessResult(1, "")), () => [])
                 : new Appliance());
+            var registry=new ClusterRegistry(root,"Living room",new string('A',64),transport:new FixtureDirectory(),localAddresses:()=>["192.168.5.11","100.95.4.12"]);
+            services.AddSingleton(registry);
             services.AddSingleton(manager);services.AddSingleton(new ProfileAccessSettings(root+"/profile-access.json"));services.AddSingleton(new RecipeCatalog(root+"/catalog"));services.AddSingleton(new Bootstrap(directory:root));var navigation=new Navigation();services.AddSingleton<NavigationManager>(navigation);
             await using var provider=services.BuildServiceProvider();await using var renderer=new HtmlRenderer(provider,provider.GetRequiredService<ILoggerFactory>());
             var desk = new Workload("gaming","Gaming workstation",stationRecipe,[gpu.Pci],"desktop");
@@ -158,15 +162,15 @@ static class ControlPanelRender
             string[] pages = documentation
                 ? ["home", "model-lab", "settings", "t3-code", "network-shares", "profile-edit"]
                 : ["unsloth","t3-code","t3-install","home","displays","workstations","endpoints","monitoring","http-performance","files","models","model-lab","api-keys","settings","settings-ssh-enabled","diagnostics","network-settings","storage","network-shares","profile-edit","profile-switch","profiles","profile-view"];
-            if(!documentation)pages=[..pages,"storage-unavailable","network-shares-unavailable","storage-remote","home-unsloth"];
+            if(!documentation)pages=[..pages,"storage-unavailable","network-shares-unavailable","storage-remote","home-unsloth","cluster-setup","cluster"];
             foreach(var fixture in pages)
             {
                 storageUnavailable=fixture is "storage-unavailable" or "network-shares-unavailable";
                 modelsOnShare=fixture=="storage-remote";
-                var page=fixture switch{"storage-unavailable" or "storage-remote"=>"storage","network-shares-unavailable"=>"network-shares","home-unsloth"=>"home",_=>fixture};
+                var page=fixture switch{"storage-unavailable" or "storage-remote"=>"storage","network-shares-unavailable"=>"network-shares","home-unsloth"=>"home","cluster-setup"=>"cluster",_=>fixture};
                 if(page=="t3-install")File.Move(root+"/catalog/t3-code.json",root+"/t3-code.json");
                 diagnosticSsh=page=="settings-ssh-enabled"?new(true,2):new();
-                navigation.Page=page switch {"storage" or "files" or "models"=>page,"network-shares"=>"storage/network",_=>""};
+                navigation.Page=page switch {"cluster"=>"cluster","storage" or "files" or "models"=>page,"network-shares"=>"storage/network",_=>""};
                 var priorSnapshot=observer.Snapshot;
                 if(fixture=="home-unsloth")
                 {
@@ -182,8 +186,9 @@ static class ControlPanelRender
                     store.Save(new Profile("storage-demo","Local assistant",1,[new("chat","Chat",recipe,[],"chat")]));
                     store.Save(new Profile("studio-demo","Fine-tuning",1,[new("training","Studio",UnslothWorkload.Recipe,[gpu.Pci],"studio")]));
                 }
+                if(fixture=="cluster"){registry.Create("192.168.5.11");registry.Redeem(registry.Invite().Split('.')[2],"192.168.5.12","Studio",new string('B',64));}
                 if(page=="profile-edit")observer.Snapshot=observer.Snapshot with{Gpus=[gpu with{ShortId="GPU 1",Cards=["/dev/dri/card0"]}]};
-                RenderFragment body=b=>{b.OpenComponent(0,page=="profiles"?typeof(Xur.Control.Components.Pages.Profiles):page=="profile-view"?typeof(FixtureProfileView):page=="unsloth"?typeof(Xur.Control.Components.Pages.Unsloth):page is "t3-code" or "t3-install"?typeof(Xur.Control.Components.Pages.T3Code):page=="displays"?typeof(Xur.Control.Components.Pages.Displays):page=="profile-switch"?typeof(Xur.Control.Components.Pages.ProfileSwitch):page=="workstations"?typeof(Xur.Control.Components.Pages.Workstations):page=="endpoints"?typeof(Xur.Control.Components.Pages.Endpoints):page=="profile-edit"?typeof(ProfileEditor):page=="network-settings"?typeof(Xur.Control.Components.Pages.NetworkSettingsPage):page is "settings" or "settings-ssh-enabled"?typeof(Xur.Control.Components.Pages.Network):page=="diagnostics"?typeof(Xur.Control.Components.Pages.Diagnostics):page=="network-shares"?typeof(Xur.Control.Components.Pages.NetworkSharesPage):page=="storage"?typeof(Xur.Control.Components.Pages.StorageUsagePage):page=="api-keys"?typeof(Xur.Control.Components.Pages.ApiKeysPage):page=="models"?typeof(Xur.Control.Components.Pages.Models):page=="model-lab"?typeof(Xur.Control.Components.Pages.ModelLab):page=="home"?typeof(Xur.Control.Components.Pages.Home):page=="files"?typeof(Xur.Control.Components.Pages.Files):page=="http-performance"?typeof(Xur.Control.Components.Pages.HttpPerformance):typeof(Xur.Control.Components.Pages.Monitoring));b.CloseComponent();};
+                RenderFragment body=b=>{b.OpenComponent(0,page=="cluster"?typeof(Xur.Control.Components.Pages.Cluster):page=="profiles"?typeof(Xur.Control.Components.Pages.Profiles):page=="profile-view"?typeof(FixtureProfileView):page=="unsloth"?typeof(Xur.Control.Components.Pages.Unsloth):page is "t3-code" or "t3-install"?typeof(Xur.Control.Components.Pages.T3Code):page=="displays"?typeof(Xur.Control.Components.Pages.Displays):page=="profile-switch"?typeof(Xur.Control.Components.Pages.ProfileSwitch):page=="workstations"?typeof(Xur.Control.Components.Pages.Workstations):page=="endpoints"?typeof(Xur.Control.Components.Pages.Endpoints):page=="profile-edit"?typeof(ProfileEditor):page=="network-settings"?typeof(Xur.Control.Components.Pages.NetworkSettingsPage):page is "settings" or "settings-ssh-enabled"?typeof(Xur.Control.Components.Pages.Network):page=="diagnostics"?typeof(Xur.Control.Components.Pages.Diagnostics):page=="network-shares"?typeof(Xur.Control.Components.Pages.NetworkSharesPage):page=="storage"?typeof(Xur.Control.Components.Pages.StorageUsagePage):page=="api-keys"?typeof(Xur.Control.Components.Pages.ApiKeysPage):page=="models"?typeof(Xur.Control.Components.Pages.Models):page=="model-lab"?typeof(Xur.Control.Components.Pages.ModelLab):page=="home"?typeof(Xur.Control.Components.Pages.Home):page=="files"?typeof(Xur.Control.Components.Pages.Files):page=="http-performance"?typeof(Xur.Control.Components.Pages.HttpPerformance):typeof(Xur.Control.Components.Pages.Monitoring));b.CloseComponent();};
                 var html=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<Xur.Control.Components.Layout.MainLayout>(ParameterView.FromDictionary(new Dictionary<string,object?>{{"Body",body}}))).ToHtmlString());
                 // Static rendering has no HTTP request from which to generate antiforgery tokens.
                 // Supply a fixture token for browser tests; production renders AntiforgeryToken normally.
@@ -191,8 +196,8 @@ static class ControlPanelRender
                 if(page=="profile-edit") html=html.Replace("<div id=\"workload-rows\"", "<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\"><div id=\"workload-rows\"");
                 if(page=="unsloth")html=html.Replace("id=\"unsloth-page\">","id=\"unsloth-page\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
                 if(page is "t3-code" or "t3-install")html=html.Replace("<div id=\"t3-code-page\">","<div id=\"t3-code-page\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
-                if(page is "network-settings" or "models" or "network-shares" or "storage")html=System.Text.RegularExpressions.Regex.Replace(html,"(<form\\b[^>]*>)","$1<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
-                await File.WriteAllTextAsync(Path.Combine(output,fixture+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=xur-csrf content=fixture-only><script src='/app-fetch.js'></script><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'><link rel=stylesheet href='/storage.css'>"+(page is "models" or "network-shares" or "files"?"<link rel=stylesheet href='/"+page+".css'>":"")+"<link rel=stylesheet href='/profile-editor.css'><link rel=stylesheet href='/profile-switcher.css'><link rel=stylesheet href='/t3-code.css'></head><body>"+html+"</body></html>");
+                if(page is "cluster" or "network-settings" or "models" or "network-shares" or "storage")html=System.Text.RegularExpressions.Regex.Replace(html,"(<form\\b[^>]*>)","$1<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
+                await File.WriteAllTextAsync(Path.Combine(output,fixture+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=xur-csrf content=fixture-only><script src='/app-fetch.js'></script><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'><link rel=stylesheet href='/storage.css'>"+(page is "cluster" or "models" or "network-shares" or "files"?"<link rel=stylesheet href='/"+page+".css'>":"")+"<link rel=stylesheet href='/profile-editor.css'><link rel=stylesheet href='/profile-switcher.css'><link rel=stylesheet href='/t3-code.css'></head><body>"+html+"</body></html>");
                 if(page=="storage")
                 {
                     store.Remove("profile","storage-demo");store.Remove("profile","studio-demo");
@@ -206,8 +211,22 @@ static class ControlPanelRender
                 observer.Snapshot=priorSnapshot;
             }
             observer.Snapshot=observer.Snapshot with{Gpus=[gpu with{ShortId="GPU 1",Cards=["/dev/dri/card0"]}]};
-            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor)),("qengine",typeof(ProfileEditor))})
+            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor)),("moonlight-new",typeof(ClusterProfileEditor)),("moonlight",typeof(ProfileEditor)),("qengine",typeof(ProfileEditor))})
             {
+                if(documentation && fixture=="moonlight-new")continue;
+                if(fixture=="moonlight")
+                {
+                    if(documentation)continue;
+                    var client=new Workload("seat","TV",moonlightRecipe,[gpu.Pci],"client",Devices:new(true),Moonlight:new(NodeId:new string('b',32),StationId:"4"));
+                    store.Save(new Profile("1","Living room",4,[client]));
+                    var saved=observer.Snapshot;
+                    observer.Snapshot=saved with {Gpus=[saved.Gpus[0] with{Displays=["HDMI-A-1"]}],Instances=[new(client.Id,client.Fingerprint,"test",1,"boot","","running",client.Gpus)]};
+                    var card=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<Xur.Control.Components.Pages.Workstations>()).ToHtmlString());
+                    await File.WriteAllTextAsync(Path.Combine(output,"workstations-moonlight.html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'></head><body><main>"+card+"</main></body></html>");
+                    var details=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<FixtureProfileView>()).ToHtmlString());
+                    await File.WriteAllTextAsync(Path.Combine(output,"profile-view-moonlight.html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'></head><body><main>"+details+"</main></body></html>");
+                    observer.Snapshot=observer.Snapshot with{Instances=[]};
+                }
                 if(fixture=="qengine")
                 {
                     if(documentation)continue;
@@ -255,6 +274,7 @@ static class ControlPanelRender
                 await File.WriteAllTextAsync(Path.Combine(output,"wifi-"+name+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'></head><body><main>"+html+"</main></body></html>");
             }
             wifi=availableWifi;
+            store.Remove("station","seat");
             // Exercise the actual workstation renderer with running, shared, stopped and unassigned desktops.
             var gaming=new Workload("w1","Gaming workstation",stationRecipe,[gpu.Pci],"desktop",new(stationAccount.Username,stationAccount.Uid,false));
             var studio=new Workload("w2","Studio desktop",stationRecipe,[gpu.Pci],"desktop",new(stationAccount.Username,stationAccount.Uid,false));
@@ -280,9 +300,21 @@ static class ControlPanelRender
         }
         store.Dispose();Directory.Delete(root,true);
     }
+    sealed class FixtureDirectory:ClusterTransport
+    {
+        public override Task<T> Send<T>(ClusterNode node,string key,ClusterRequest request,CancellationToken stop)
+        {
+            ClusterServer[] servers=[
+                new(node.Id,node.Name,node.Address,true,[]),
+                new(new string('b',32),"Studio","192.168.5.12",true,[new("4","Gaming",48089,"Ready"),new("6","Edit suite",48189,"Starting")]),
+                new(new string('c',32),"Office","192.168.5.13",false,[])];
+            return Task.FromResult((T)(object)servers);
+        }
+    }
     sealed class FixtureProfileView:Xur.Control.Components.Pages.ProfileView { protected override async Task OnParametersSetAsync(){Id="1";await base.OnParametersSetAsync();} }
     sealed class ProfileEditor:Xur.Control.Components.Pages.ProfileEdit { protected override async Task OnInitializedAsync(){Id="1";await base.OnInitializedAsync();} }
     sealed class EmptyProfileEditor:Xur.Control.Components.Pages.ProfileEdit { protected override async Task OnInitializedAsync(){Id="2";await base.OnInitializedAsync();} }
+    sealed class ClusterProfileEditor:Xur.Control.Components.Pages.ProfileEdit { protected override async Task OnInitializedAsync(){Id="2";Node=new string('b',32);Desktop="4";await base.OnInitializedAsync();} }
     sealed class Navigation:NavigationManager
     {
         public Navigation(){Initialize("http://home.test/","http://home.test/");}

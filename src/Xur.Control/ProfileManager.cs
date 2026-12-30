@@ -100,7 +100,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
                 // An explicit new identity must not borrow another station's pairing.
                 if(recipe.Kind=="Workstation" && selection.StationId!=null)old=null;
                 if(recipe.Kind=="Workstation" && user==null && station==null && (old==null || old.Recipe.Kind!="Workstation" || old.User!=null))throw new InvalidOperationException("Select a workstation user.");
-                var candidate=new Workload("",recipe.Name,recipe,selection.Gpus,"",user,recipe.Kind=="Workstation"?selection.Devices:null,selection.NetworkShares,selection.ContextTokens);
+                var candidate=new Workload("",recipe.Name,recipe,selection.Gpus,"",user,recipe.UsesSeat?selection.Devices:null,selection.NetworkShares,selection.ContextTokens,selection.Moonlight);
                 // Selecting the same runtime in another profile keeps its exact
                 // identity/allocation/route, rather than creating a second model.
                 if(recipe.Kind!="Workstation" || selection.StationId==null)old??=known.FirstOrDefault(w=>w.Fingerprint==candidate.Fingerprint && !used.Contains(w.Id));
@@ -120,8 +120,8 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     }
     bool PeripheralHandoff(Profile target,RuntimeObservation observed)
     {
-        // A handoff only changes the plan for a workstation that would otherwise be kept.
-        if(!target.Workloads.Any(w=>w.Recipe.Kind=="Workstation" &&
+        // A handoff only changes the plan for a display session that would otherwise be kept.
+        if(!target.Workloads.Any(w=>w.Recipe.UsesSeat &&
             observed.Instances.Any(i=>i.Id==w.Id && i.State=="running" && i.Fingerprint==w.Fingerprint)))return false;
 
         // An edited profile can differ from the active snapshot. Only search history
@@ -139,13 +139,13 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
                 var fingerprint=w.Fingerprint;
                 if(observedFingerprint!=fingerprint && observedFingerprint!="legacy-seat:"+fingerprint)continue;
                 remaining.Remove(w.Id);
-                if(w.Recipe.Kind=="Workstation")previous.Add(w);
+                if(w.Recipe.UsesSeat)previous.Add(w);
             }
             if(remaining.Count==0)break;
         }
         static string Signature(IEnumerable<Workload> workloads)
         {
-            var stations=workloads.Where(w=>w.Recipe.Kind=="Workstation").OrderBy(w=>w.Id).ToArray();
+            var stations=workloads.Where(w=>w.Recipe.UsesSeat).OrderBy(w=>w.Id).ToArray();
             var primary=stations.SingleOrDefault(w=>w.Devices?.Primary==true)?.Id??(stations.Length==1?stations[0].Id:null);
             return Canonical.Hash(new{Primary=primary,Claims=stations.Where(w=>w.Devices?.Primary!=true && w.Devices?.Usb is {Length:>0}).Select(w=>new{w.Id,Usb=w.Devices!.Usb!.Order().ToArray()}).ToArray(),Controllers=stations.Where(w=>w.Devices?.Controllers is {Length:>0}).Select(w=>new{w.Id,Controllers=w.Devices!.Controllers!.Order().ToArray()}).ToArray()});
         }
@@ -275,7 +275,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         catch(Exception e){Console.Error.WriteLine("Profile switch logging failed: "+Redaction.Logs(e.Message));}
     }
 }
-public record WorkloadSelection(string? Id,string Recipe,string[] Gpus,StationUser? User=null,string? StationId=null,string? StationName=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null);
+public record WorkloadSelection(string? Id,string Recipe,string[] Gpus,StationUser? User=null,string? StationId=null,string? StationName=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null,MoonlightSettings? Moonlight=null);
 
 public sealed class AgentWorkloadRuntime(HttpClient client,HttpClient? downloadClient=null):IWorkloadRuntime
 {
