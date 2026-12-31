@@ -1,7 +1,34 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using QRCoder;
 using Xur.Domain;
 
 namespace Xur.Control;
+
+// T3 runs on the manager's host, but its container may not resolve MagicDNS
+// or reach Tailscale Serve. Use the direct HTTPS listener for both models and MCP.
+public sealed record T3ManagerEndpoint(string Origin,string Certificate)
+{
+    public static T3ManagerEndpoint Resolve(Appliance appliance)
+    {
+        using var certificate=LocalTls.Load(appliance.StateDirectory);
+        var addresses=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up)
+            .SelectMany(n=>n.GetIPProperties().UnicastAddresses).Select(a=>a.Address);
+        return Resolve(certificate,addresses,appliance.Port+363);
+    }
+
+    public static T3ManagerEndpoint Resolve(X509Certificate2 certificate,IEnumerable<IPAddress> localAddresses,int port)
+    {
+        var local=localAddresses.Where(a=>!IPAddress.IsLoopback(a)&&!a.IsIPv6LinkLocal).ToHashSet();
+        var extension=certificate.Extensions["2.5.29.17"];
+        var address=extension==null?null:new X509SubjectAlternativeNameExtension(extension.RawData,extension.Critical)
+            .EnumerateIPAddresses().Where(local.Contains).OrderBy(a=>a.AddressFamily==AddressFamily.InterNetwork?0:1).FirstOrDefault();
+        if(address==null)throw new InvalidOperationException("No current host address is covered by the Xur manager certificate. Check the host network and certificate before connecting T3.");
+        return new(new UriBuilder("https",address.ToString(),port).Uri.GetLeftPart(UriPartial.Authority),certificate.ExportCertificatePem());
+    }
+}
 
 public static class T3CodeEndpoints
 {

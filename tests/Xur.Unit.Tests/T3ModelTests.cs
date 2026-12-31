@@ -32,11 +32,16 @@ static class T3ModelTests
         var fail=false;var storagePresent=true;T3ModelSetup? configured=null;
         Task<T3SetupState> Setup(T3SetupRequest r)
         {
-            if(r.Action=="connection-status")return Task.FromResult(new T3SetupState(storagePresent?"Configured":"Missing","Storage inspected"));
+            if(r.Action=="connection-status")
+            {
+                var matches=storagePresent&&configured!=null&&r.Model==configured with{ApiKey=""};
+                return Task.FromResult(new T3SetupState(matches?"Configured":"Missing","Storage inspected"));
+            }
             if(!fail){configured=r.Model;storagePresent=true;}
             return Task.FromResult(new T3SetupState(fail?"Failed":"Succeeded",fail?"Tool check failed":"Connected"));
         }
-        T3Models New()=>new(directory,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,keys,Setup,()=>"public certificate only");
+        var manager=new T3ManagerEndpoint("https://192.0.2.10:9443","public certificate only");
+        T3Models New()=>new(directory,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,keys,Setup,()=>manager);
         try
         {
             var models=New();var available=await models.Available();
@@ -44,9 +49,23 @@ static class T3ModelTests
             var originalState=state;
             var qengine=workload with{Recipe=recipe with{Engine="QEngine",Image=EngineImages.For("QEngine","NVIDIA"),Vendor="NVIDIA",GpuCount=1}};
             state=state with{Active=profile with{Workloads=[qengine]},Profiles=[],Runtime=state.Runtime with{Instances=[instance with{Fingerprint=qengine.Fingerprint}]}};
-            engine.ModelsJson="""{"data":[{"id":"model","max_model_len":65536}]}""";
+            engine.ModelsJson="""{"data":[{"id":"model","max_model_len":262144}]}""";
             available=await models.Available();
-            check(available.Single() is {Engine:"QEngine",State:"Ready",ModelIds:["model"]}&&available[0].ContextLimits!["model"]==65536,"T3 discovers QEngine's served name and live context size");
+            check(available.Single() is {Engine:"QEngine",State:"Ready",ModelIds:["model"]}&&available[0].ContextLimits!["model"]==262144,"T3 discovers QEngine's served name and live context size");
+            var qDirectory=directory+"/qengine";
+            var qKeys=new ApiKeys(qDirectory);
+            T3ManagerEndpoint? direct=null;
+            var qModels=new T3Models(qDirectory,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,qKeys,Setup,
+                ()=>direct??throw new InvalidOperationException("No certified host address."));
+            var request=new T3ModelConnectRequest(qengine.Id,"opencode","model","https://xur.example.ts.net");
+            try{await qModels.Connect(request);throw new Exception("Accepted a missing manager endpoint");}
+            catch(InvalidOperationException){check(configured==null&&qKeys.List().Length==0,"An unavailable direct address stops setup before creating a coding key");}
+            direct=manager;
+            var saved=await qModels.Connect(request);
+            check(saved.Configured&&configured is {ModelId:"model",ContextTokens:262144}&&configured.BaseUrl==manager.Origin+"/api/t3-code/inference/"+saved.Id+"/v1"&&configured.Certificate==manager.Certificate,
+                "QEngine setup from a Tailscale browser uses the direct manager URL, certificate and live context");
+            await qModels.Connect(request with{Origin="https://192.0.2.10:9443"});
+            check(qKeys.List().Length==1,"Changing browser addresses preserves a verified T3 model connection");
             var llama=workload with{Recipe=workload.Recipe with{Engine="llama.cpp"}};
             state=state with{Active=profile with{Workloads=[llama]},Profiles=[profile with{Workloads=[llama]}],Runtime=state.Runtime with{Instances=[instance with{Fingerprint=llama.Fingerprint}]}};
             engine.ModelsJson="""{"models":[{"model":"deepseek-1017","meta":{"n_ctx_train":131072}}]}""";
@@ -68,7 +87,7 @@ static class T3ModelTests
             {bool denied=false;try{T3Models.ValidateOrigin(origin);}catch(InvalidOperationException){denied=true;}check(denied,"T3 rejects unreachable or unsafe endpoint origins: "+origin);}
             var connection=await models.Connect(new(workload.Id,"opencode","deepseek-1017","https://xur.test:8443"));
             check(configured?.ContextTokens==32768,"An automatic T3 context resolves to the active serving limit");
-            check(connection.Configured&&configured?.BaseUrl=="https://xur.test:8443/api/t3-code/inference/"+connection.Id+"/v1"&&configured.Certificate=="public certificate only","T3 connection receives a workload-bound endpoint and public TLS certificate");
+            check(connection.Configured&&configured?.BaseUrl==manager.Origin+"/api/t3-code/inference/"+connection.Id+"/v1"&&configured.Certificate=="public certificate only","T3 connection receives a workload-bound endpoint and public TLS certificate");
             check(!File.ReadAllText(directory+"/t3-connections.json").Contains(configured!.ApiKey)&&keys.Authenticate(configured.ApiKey)?.Scope=="coding","T3 connection records retain key IDs without bearer secrets");
             check((await New().Connect(new(workload.Id,"opencode","deepseek-1017","https://xur.test:8443",32768))).Id==connection.Id&&keys.List().Length==1,"T3 connections survive restart and repeated connect does not mint extra keys");
             var oldToken=configured.ApiKey;storagePresent=false;
