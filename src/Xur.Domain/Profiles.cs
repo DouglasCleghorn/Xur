@@ -3,7 +3,8 @@ namespace Xur.Domain;
 
 public record Recipe(string Id,string Name,string Image,string[] Command,int Port,string HealthPath,string Vendor,int GpuCount,long MemoryMiB,string Description,ModelAsset? Model=null,string Kind="Model",string Engine="llama.cpp",ModelFile[]? Files=null,HubModel? Hub=null,string? SettingsSource=null,ContainerConfiguration? Container=null)
 {
-    [System.Text.Json.Serialization.JsonIgnore] public bool UsesSeat => Kind is "Workstation" or "Moonlight";
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsStreamingClient => Kind is "Moonlight" or "SteamLink";
+    [System.Text.Json.Serialization.JsonIgnore] public bool UsesSeat => Kind=="Workstation" || IsStreamingClient;
 }
 public record ModelAsset(string Url,string Sha256,long Bytes,string License,string Upstream,string Revision);
 public record ModelFile(string Name,ModelAsset Asset);
@@ -19,9 +20,14 @@ public record HubModel(string Repository,string Revision,string License)
 }
 public record Workload(string Id,string Name,Recipe Recipe,string[] Gpus,string Route,StationUser? User=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null,[property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] MoonlightSettings? Moonlight=null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SteamLinkAutoConnect { get; init; }
+
     // Display names and routes do not change the runtime. GPU order defines tensor rank.
     public string Fingerprint => ContextTokens!=null?Canonical.Hash(new{Runtime=RuntimeFingerprint,NetworkShares=(NetworkShares??[]).OrderBy(m=>m.ConnectionId,StringComparer.Ordinal).ToArray(),ContextTokens}):NetworkShares is {Length:>0} ? Canonical.Hash(new{Runtime=RuntimeFingerprint,NetworkShares=NetworkShares.OrderBy(m=>m.ConnectionId,StringComparer.Ordinal).ToArray()}) : RuntimeFingerprint;
-    [System.Text.Json.Serialization.JsonIgnore] public string RuntimeFingerprint => Moonlight==null?BaseFingerprint:Canonical.Hash(new{BaseFingerprint,Moonlight});
+    [System.Text.Json.Serialization.JsonIgnore] public string RuntimeFingerprint => SteamLinkAutoConnect
+        ? Canonical.Hash(new{BaseFingerprint,SteamLinkAutoConnect})
+        : Moonlight==null?BaseFingerprint:Canonical.Hash(new{BaseFingerprint,Moonlight});
     string BaseFingerprint => (T3CodeWorkload.Is(Recipe) || UnslothWorkload.Is(Recipe)) ? Canonical.Hash(new{Recipe.Engine,Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.Kind=="Container" ? Canonical.Hash(new{Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.UsesSeat ? Devices?.Controllers is {Length:>0} ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray(),Controllers=Devices.Controllers.Order(StringComparer.Ordinal).ToArray()}}) : Devices!=null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray()}}) : User==null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus}) : Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User}) : Recipe.Files==null && Recipe.Hub==null
         ? Canonical.Hash(new { Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Vendor,Recipe.GpuCount,Recipe.MemoryMiB,Recipe.Model,Gpus })
         : Canonical.Hash(new {Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Vendor,Recipe.GpuCount,Recipe.MemoryMiB,Files=Recipe.Files?.Select(f=>new{f.Name,f.Asset.Sha256,f.Asset.Bytes}).ToArray(),Hub=Recipe.Hub?.RuntimeIdentity(),Gpus});
@@ -76,7 +82,7 @@ public static class ProfilePolicy
         if(profile.Workloads.Count(w=>w.Recipe.Kind=="Robotics")>1)
             throw new InvalidOperationException("Select one robotics workload per host.");
         if(profile.Workloads.Any(w=>w.Recipe.Kind=="Robotics") && profile.Workloads.Any(w=>w.Recipe.UsesSeat))
-            throw new InvalidOperationException("Run robotics in a profile without workstations or Moonlight clients so controllers and cameras stay exclusive to the robot.");
+            throw new InvalidOperationException("Run robotics in a profile without workstations or streaming clients so controllers and cameras stay exclusive to the robot.");
         var ids=new HashSet<string>();var routes=new HashSet<string>();var allocations=new HashSet<string>();
         foreach(var w in profile.Workloads)
         {
@@ -85,7 +91,7 @@ public static class ProfilePolicy
             ValidateRecipe(w.Recipe);
             NetworkSharePolicy.Validate(w);
             ModelContext.Validate(w);
-            MoonlightSettings.Validate(w);
+            ValidateClient(w);
             var minimumMemory=w.Recipe.MemoryMiB;
             if(w.Recipe.Engine=="QEngine")
             {
@@ -108,6 +114,14 @@ public static class ProfilePolicy
             }
         }
     }
+    public static void ValidateClient(Workload w)
+    {
+        MoonlightSettings.Validate(w);
+        if(w.SteamLinkAutoConnect && w.Recipe.Kind!="SteamLink")
+            throw new InvalidOperationException("Only Steam Link can reconnect to a paired Steam computer.");
+        if(w.Recipe.IsStreamingClient && w.User!=null)
+            throw new InvalidOperationException("Streaming clients manage their own local accounts.");
+    }
     public static void ValidateRecipe(Recipe r)
     {
         if(UnslothWorkload.Is(r)){UnslothWorkload.Validate(r);return;}
@@ -119,9 +133,13 @@ public static class ProfilePolicy
         }
         if(r.UsesSeat)
         {
-            var valid=r.Kind=="Moonlight"
-                ? r.Id==MoonlightSettings.RecipeId && r.Image=="host:moonlight" && r.Engine=="Moonlight" && r.Port==0 && r.HealthPath=="" && r.MemoryMiB==0
-                : r.Id=="gaming-workstation" && r.Image=="host:plasma" && r.Engine!="Moonlight";
+            var valid=r.Kind switch
+            {
+                "Moonlight" => r.Id==MoonlightSettings.RecipeId && r.Image=="host:moonlight",
+                "SteamLink" => r.Id=="steam-link-client" && r.Image=="host:steam-link",
+                _ => r.Id=="gaming-workstation" && r.Image=="host:plasma" && r.Engine is not ("Moonlight" or "SteamLink")
+            };
+            if(r.IsStreamingClient && (r.Engine!=r.Kind || r.Port!=0 || r.HealthPath!="" || r.MemoryMiB!=0))valid=false;
             if(!valid || r.GpuCount!=1 || r.Vendor!="Display" || r.Command is not {Length:0} || r.Files!=null || r.Model!=null || r.Hub!=null || r.Container!=null)
                 throw new InvalidOperationException("Invalid display workload recipe.");
             return;

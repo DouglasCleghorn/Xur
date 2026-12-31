@@ -108,6 +108,8 @@ static class ControlPanelRender
         Directory.CreateDirectory(root+"/catalog");File.WriteAllText(root+"/catalog/desktop.json",System.Text.Json.JsonSerializer.Serialize(stationRecipe));
         var moonlightRecipe=stationRecipe with{Id=MoonlightSettings.RecipeId,Name="Moonlight client",Image="host:moonlight",Kind="Moonlight",Engine="Moonlight"};
         File.WriteAllText(root+"/catalog/moonlight.json",System.Text.Json.JsonSerializer.Serialize(moonlightRecipe));
+        var steamLinkRecipe=new RecipeCatalog(Path.GetFullPath("catalog/steam-link")).Recipes.Single();
+        File.WriteAllText(root+"/catalog/steam-link.json",System.Text.Json.JsonSerializer.Serialize(steamLinkRecipe));
         File.WriteAllText(root+"/catalog/t3-code.json",System.Text.Json.JsonSerializer.Serialize(T3CodeTests.Recipe()));
         File.WriteAllText(root+"/catalog/unsloth.json",System.Text.Json.JsonSerializer.Serialize(UnslothWorkload.Recipe));
         using var store=new ProfileStore(root+"/state");var observer=new Observer();var manager=new ProfileManager(store,observer,new Gateway());
@@ -211,20 +213,22 @@ static class ControlPanelRender
                 observer.Snapshot=priorSnapshot;
             }
             observer.Snapshot=observer.Snapshot with{Gpus=[gpu with{ShortId="GPU 1",Cards=["/dev/dri/card0"]}]};
-            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor)),("moonlight-new",typeof(ClusterProfileEditor)),("moonlight",typeof(ProfileEditor)),("qengine",typeof(ProfileEditor))})
+            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor)),("moonlight-new",typeof(ClusterProfileEditor)),("moonlight",typeof(ProfileEditor)),("steam-link",typeof(ProfileEditor)),("qengine",typeof(ProfileEditor))})
             {
                 if(documentation && fixture=="moonlight-new")continue;
-                if(fixture=="moonlight")
+                if(fixture is "moonlight" or "steam-link")
                 {
                     if(documentation)continue;
-                    var client=new Workload("seat","TV",moonlightRecipe,[gpu.Pci],"client",Devices:new(true),Moonlight:new(NodeId:new string('b',32),StationId:"4"));
+                    var client=fixture=="steam-link"
+                        ? new Workload("seat","TV",steamLinkRecipe,[gpu.Pci],"client",Devices:new(true)){SteamLinkAutoConnect=true}
+                        : new Workload("seat","TV",moonlightRecipe,[gpu.Pci],"client",Devices:new(true),Moonlight:new(NodeId:new string('b',32),StationId:"4"));
                     store.Save(new Profile("1","Living room",4,[client]));
                     var saved=observer.Snapshot;
                     observer.Snapshot=saved with {Gpus=[saved.Gpus[0] with{Displays=["HDMI-A-1"]}],Instances=[new(client.Id,client.Fingerprint,"test",1,"boot","","running",client.Gpus)]};
                     var card=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<Xur.Control.Components.Pages.Workstations>()).ToHtmlString());
-                    await File.WriteAllTextAsync(Path.Combine(output,"workstations-moonlight.html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'></head><body><main>"+card+"</main></body></html>");
+                    await File.WriteAllTextAsync(Path.Combine(output,"workstations-"+fixture+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'></head><body><main>"+card+"</main></body></html>");
                     var details=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<FixtureProfileView>()).ToHtmlString());
-                    await File.WriteAllTextAsync(Path.Combine(output,"profile-view-moonlight.html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'></head><body><main>"+details+"</main></body></html>");
+                    await File.WriteAllTextAsync(Path.Combine(output,"profile-view-"+fixture+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'></head><body><main>"+details+"</main></body></html>");
                     observer.Snapshot=observer.Snapshot with{Instances=[]};
                 }
                 if(fixture=="qengine")

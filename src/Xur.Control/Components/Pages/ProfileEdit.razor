@@ -20,7 +20,7 @@
 @if(Device.Installer) { <p>Profiles are available after installation.</p> }
 else if(state!=null && profile!=null)
 {
-    <ModelDownloadStorage Expanded="@(initialClient == null && (!profile.Workloads.Any(w => w.Moonlight != null) || profile.Workloads.Any(w => w.Recipe.Kind == "Model")))" />
+    <ModelDownloadStorage Expanded="@(initialClient == null && (!profile.Workloads.Any(w => w.Recipe.IsStreamingClient) || profile.Workloads.Any(w => w.Recipe.Kind == "Model")))" />
     <form method="post" action="/profiles/save" id="profile-form">
         <AntiforgeryToken />
         <input type="hidden" name="revision" value="@profile.Revision" />
@@ -30,12 +30,14 @@ else if(state!=null && profile!=null)
         @for(var i=0;i<rows.Length;i++)
         {
             var w=rows[i];var row=i;var primary=w==null || w.Devices?.Primary==true;var isStation=initialClient==null && w?.Recipe.Kind is null or "Workstation";var newStation=isStation && !stations.Any(s=>s.Id==w?.Id);
-            <section class="panel workload-editor">
+            var isClient=initialClient!=null || w?.Recipe.IsStreamingClient==true;
+            <section class="panel workload-editor" data-client="@(isClient?"":null)">
                 <input type="hidden" name="workloadId" value="@w?.Id" />
                 <div class="workload-choice">
                 <label class="catalog-picker">Workload type<select class="catalog-engine searchable" data-placeholder="Search workload types…">
                     <option value="Workstation" selected="@(initialClient == null && w?.Recipe.Engine is null or "Plasma")">Workstation</option>
                     <option value="Moonlight" selected="@(initialClient != null || w?.Recipe.Engine=="Moonlight")">Moonlight client</option>
+                    <option value="SteamLink" selected="@(w?.Recipe.Kind=="SteamLink")">Steam Link client</option>
                     <option value="llama.cpp" selected="@(w?.Recipe.Engine=="llama.cpp")">llama.cpp · GGUF models</option>
                     <option value="QEngine" selected="@(w?.Recipe.Engine=="QEngine")">QEngine · NVIDIA GPUs</option>
                     <option value="audio.cpp" selected="@(w?.Recipe.Engine=="audio.cpp")">audio.cpp · Audio models</option>
@@ -103,7 +105,7 @@ else if(state!=null && profile!=null)
                 </div>
                 <div class="gpu-actions" hidden><button type="button" class="secondary add-gpu">Add GPU</button><span class="gpu-mode secondary-text"></span></div>
                 <p class="gpu-empty" hidden>No display adapters are available. <a href="/diagnostics">Open Diagnostics</a></p>
-                <p class="moonlight-display-warning secondary-text" hidden>Connect a monitor or TV to this GPU before loading the profile.</p>
+                <p class="client-display-warning secondary-text" hidden>Connect a monitor or TV to this GPU before loading the profile.</p>
                 <label class="station-new-name" hidden="@(!newStation)">Workstation name<input name="stationName" maxlength="80" value="@(w?.Recipe.Kind=="Workstation"?w.Name:"")" placeholder="My desktop" /></label>
                 <div class="station-user-choice" hidden="@(!newStation)"><label>User<select name="stationUser" class="searchable" data-placeholder="Search users…">
                     @if(w is {Recipe.Kind:"Workstation",User:null}) { <option value="legacy" selected>Existing workstation user</option> }
@@ -111,9 +113,15 @@ else if(state!=null && profile!=null)
                     @foreach(var account in accounts) { <option value="@account.Username" selected="@(w?.User?.Username==account.Username)">@account.Name</option> }
                 </select></label><button type="button" class="secondary add-profile-user">Add user</button></div>
                 <MoonlightFields Row="row" Settings="w?.Moonlight ?? initialClient" />
+                <fieldset class="steam-link-settings" hidden="@(w?.Recipe.Kind!="SteamLink")" disabled="@(w?.Recipe.Kind!="SteamLink")">
+                    <legend>Steam Remote Play</legend>
+                    <p>Enable Remote Play in Steam on your gaming PC. On first launch, Xur downloads Steam Link from Flathub. Choose your PC on the connected display and enter the PIN in Steam.</p>
+                    <label class="inline-option"><input type="checkbox" name="steam-link-auto-@row" value="true" checked="@(w?.SteamLinkAutoConnect==true)" /> Connect automatically to the selected computer on launch</label>
+                    <p>Steam Link saves pairings and streaming settings for this client. Quit Steam Link to return to the console.</p>
+                </fieldset>
                 <details class="station-devices" hidden="@(w!=null && !w.Recipe.UsesSeat)" open="@isStation">
                     <summary>Controllers, USB devices, hubs and audio</summary>
-                    <label class="inline-option"><input type="checkbox" class="station-primary" name="primary-@row" value="true" checked="@primary" /> <span class="station-primary-label">@(w?.Moonlight != null || initialClient != null ? "Primary client" : "Primary workstation")</span></label>
+                    <label class="inline-option"><input type="checkbox" class="station-primary" name="primary-@row" value="true" checked="@primary" /> <span class="station-primary-label">@(isClient ? "Primary client" : "Primary workstation")</span></label>
                     <p class="secondary-text">The primary receives unassigned input and built-in audio. Display audio follows its GPU. USB audio follows its device or hub.</p>
                     <p class="secondary-text station-primary-help" hidden="@(!primary)">Saved USB selections apply when you choose another primary.</p>
                     <div class="station-usb-settings" hidden>

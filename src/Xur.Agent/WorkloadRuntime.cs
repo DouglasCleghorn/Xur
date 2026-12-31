@@ -72,7 +72,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     ParallelStopGate? stopGate;
     ParallelStopGate Stops=>LazyInitializer.EnsureInitialized(ref stopGate,()=>new ParallelStopGate(gate));
     readonly StationRuntime station=new(consoles);
-    readonly MoonlightRuntime moonlight=new(Path.GetDirectoryName(directory)!);
+    readonly StreamingClientRuntime clients=new(Path.GetDirectoryName(directory)!);
     readonly SemaphoreSlim receipts=new(1,1);
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     static string Name(string id)=>"xur-workload-"+id;
@@ -189,9 +189,9 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         if(w.Recipe.Kind=="Robotics")
             return await robotWeb.Inspect(w);
         if(w.Recipe.Kind=="Workstation")return await station.Inspect(w);
-        if(w.Recipe.Kind=="Moonlight")
+        if(w.Recipe.IsStreamingClient)
         {
-            if(await moonlight.Inspect(w) is {} client)return client;
+            if(await clients.Inspect(w) is {} client)return client;
             return ClosedClient(w,await ReadSeatMarker(w),BootId());
         }
         var native=T3CodeWorkload.Is(w.Recipe)?await NativeT3.Inspect(w):null;
@@ -590,10 +590,10 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         var saved=Definitions().Single(w=>w.Id==id);
         if(T3CodeWorkload.Is(saved.Recipe)&&(T3Mode()=="Native"||(await NativeT3.Inspect(saved))!=null))return Redaction.Logs(await NativeT3.Logs());
         if(saved.Recipe.Kind=="Workstation")return Redaction.Logs(await station.Logs(saved));
-        if(saved.Recipe.Kind=="Moonlight")
+        if(saved.Recipe.IsStreamingClient)
         {
             var failure=Path.Combine(directory,id+".error.log");
-            return Redaction.Logs((File.Exists(failure)?await File.ReadAllTextAsync(failure)+"\n":"")+await moonlight.Logs(id));
+            return Redaction.Logs((File.Exists(failure)?await File.ReadAllTextAsync(failure)+"\n":"")+await clients.Logs(saved));
         }
         if(saved.Recipe.Kind=="Robotics")return await robotWeb.Logs();
         var r=await Processes.Run("podman",["logs","--tail=200",Name(id)],10);var error=Path.Combine(directory,id+".error.log");var update=Path.Combine(directory,id+".update.log");return Redaction.Logs((File.Exists(error) ? File.ReadAllText(error)+"\n" : "")+(File.Exists(update)?File.ReadAllText(update)+"\n":"")+r.Output);

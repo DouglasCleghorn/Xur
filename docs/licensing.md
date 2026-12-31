@@ -29,6 +29,9 @@ Existing notices include:
 - The Moonlight client workload downloads [Moonlight Qt](https://packages.fedoraproject.org/pkgs/moonlight-qt/moonlight-qt/index.html)
   and missing libraries from Fedora into a dedicated account's home. The
   extracted runtime retains the packages' own licenses under `usr/share/licenses`.
+- The Steam Link client workload installs [Valve's proprietary Steam Link app](https://flathub.org/en/apps/com.valvesoftware.SteamLink)
+  from Flathub on first use. The app and runtime are distributed separately
+  from Xur and retain their own licenses and third-party notices.
 - Virtual-display protocol: `tools/Xur.VirtualDisplay/COPYING` and the copyright
   notices in `screencast.xml`.
 - Console runtime: upstream information in `tools/Xur.Console/upstream-lock.json`

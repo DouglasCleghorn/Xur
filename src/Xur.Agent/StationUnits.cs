@@ -8,7 +8,7 @@ public sealed class StationUnits(Func<string,string[],int,Task<ProcessResult>>? 
     Task<ProcessResult> Run(string[] args)=>runner!=null?runner("systemctl",args,10):Processes.Run("systemctl",args,10);
     public async Task Retire(string unit,bool stopActive=false)
     {
-        if(!System.Text.RegularExpressions.Regex.IsMatch(unit,@"^xur-(station|stream|moonlight|virtual-output|unit-probe)-[a-zA-Z0-9-]+\.service$"))
+        if(!System.Text.RegularExpressions.Regex.IsMatch(unit,@"^xur-(station|stream|moonlight|steam-link|virtual-output|unit-probe)-[a-zA-Z0-9-]+\.service$"))
             throw new InvalidOperationException("Invalid workstation service name.");
         async Task<Dictionary<string,string>> Observe()
         {

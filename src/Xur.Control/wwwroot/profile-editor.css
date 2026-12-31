@@ -11,14 +11,14 @@
 #profile-form .station-identity-choice{grid-column:1;display:block}
 #profile-form .station-identity-choice small{display:block;margin-top:8px;font-size:13px;max-width:55ch}
 #profile-form .recipe-choice,#profile-form .model-options,#profile-form .gpu-choices{grid-column:1/-1;grid-row:auto}
-#profile-form .workload-editor:has(.recipe-choice[hidden]) .gpu-choices{grid-column:2;grid-row:auto}
+#profile-form .workload-editor:has(.station-identity-choice:not([hidden])) .gpu-choices{grid-column:2;grid-row:auto}
 #profile-form .station-new-name{grid-column:1;grid-row:auto}
 #profile-form .station-new-name input{display:block;width:100%;margin-top:5px;min-height:39px;font-size:15px}
 #profile-form .station-user-choice{grid-column:2;grid-row:auto}
 #profile-form .station-devices{margin:0;padding-top:12px;border-top:1px solid var(--rule)}
 #profile-form .station-devices>summary{font-size:16px;font-weight:550;color:var(--text);padding:6px 0}
 #profile-form .station-devices[open]>summary{margin-bottom:6px}
-.profile-editor-page:has(.moonlight-settings:not([hidden])):not(:has(.moonlight-settings[hidden])) #data-storage:not([data-operation]){display:none}
+.profile-editor-page:has(.workload-editor[data-client]):not(:has(.workload-editor:not([data-client]))) #data-storage:not([data-operation]){display:none}
 #profile-form .station-devices .secondary-text{font-size:13px}
 #profile-form .usb-choice input{flex:none}
 #profile-form .usb-choice span{min-width:0}
@@ -27,7 +27,7 @@
 #profile-form .action-bar{margin:0;gap:10px}
 @media(max-width:800px){
  #profile-form .workload-editor{grid-template-columns:minmax(0,1fr);padding:16px;gap:18px}
- #profile-form .station-identity-choice,#profile-form .station-new-name,#profile-form .station-user-choice,#profile-form .workload-editor:has(.recipe-choice[hidden]) .gpu-choices{grid-column:1}
+ #profile-form .station-identity-choice,#profile-form .station-new-name,#profile-form .station-user-choice,#profile-form .workload-editor:has(.station-identity-choice:not([hidden])) .gpu-choices{grid-column:1}
  #profile-form .catalog-picker{max-width:none}
 }
 @media(max-width:700px){
@@ -44,9 +44,10 @@
 .gpu-choice .remove-gpu{flex:none;min-height:39px}
 #profile-form .gpu-actions{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 
-#profile-form .moonlight-settings{grid-column:1/-1;min-width:0;margin:0;padding:14px 0 0;border:0;border-top:1px solid var(--rule)}
-.moonlight-settings legend{padding:0 12px 0 0;font-size:16px;font-weight:550}
-.moonlight-settings p,.moonlight-settings small{margin:8px 0 0;font-size:14px;color:var(--muted)}
+#profile-form :is(.moonlight-settings,.steam-link-settings){grid-column:1/-1;min-width:0;margin:0;padding:14px 0 0;border:0;border-top:1px solid var(--rule)}
+:is(.moonlight-settings,.steam-link-settings) legend{padding:0 12px 0 0;font-size:16px;font-weight:550}
+:is(.moonlight-settings,.steam-link-settings) :is(p,small){margin:8px 0 0;font-size:14px;color:var(--muted)}
+.steam-link-settings .inline-option{margin-top:14px}
 .moonlight-destination,.moonlight-grid{display:grid;align-items:end;gap:12px;grid-template-columns:minmax(0,1fr) auto}
 .moonlight-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:16px}
 .moonlight-grid small{grid-column:1/-1;margin:0}
@@ -56,7 +57,6 @@
  .moonlight-destination,.moonlight-grid{grid-template-columns:minmax(0,1fr)}
  .moonlight-settings :is(input,select,button){min-height:44px;font-size:16px}
 }
-#profile-form:has(.moonlight-settings:not([hidden])) .action-bar{position:static}
-#profile-form .workload-editor:has(.moonlight-settings:not([hidden])) .gpu-choices,
-#profile-form .moonlight-display-warning{grid-column:1/-1}
-#profile-form .moonlight-display-warning{margin:-12px 0 0;color:var(--amber)}
+#profile-form:has(.workload-editor[data-client]) .action-bar{position:static}
+#profile-form .client-display-warning{grid-column:1/-1}
+#profile-form .client-display-warning{margin:-12px 0 0;color:var(--amber)}

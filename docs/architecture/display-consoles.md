@@ -4,22 +4,35 @@ See the [console menu guide](../usage/console-menu.md) for updates, power action
 and keyboard/controller navigation.
 
 Each connected output on an unassigned GPU displays the shared terminal menu.
-Loading a workstation or standalone Moonlight client releases the console on
+Loading a workstation or standalone streaming client releases the console on
 its selected GPU. Other cards retain their consoles. All connected outputs on
 the selected card belong to that session. Concurrent display workloads use
 different GPUs and logind seats. See [multiple workstations](multiple-workstations.md).
 
-The standalone [Moonlight client](../usage/moonlight-client.md) uses KMSDRM
-exclusively. On each launch Xur finds a connected DRM card on the assigned
+The [Moonlight client](../usage/moonlight-client.md) and
+[Steam Link client](../usage/steam-link-client.md) use KMSDRM exclusively.
+On each launch Xur finds a connected DRM card on the assigned
 GPU. Qt EGLFS uses that card for the picker and pairing dialogs. SDL uses its
 numeric card index for streaming. Xur clears desktop display variables and
 uses Qt's evdev input handlers within the restricted user slice. The native
-client opens the PAM session on its own logind seat. The app list, pairing
-and stream run sequentially so only one process claims the display at a time.
+client opens the PAM session on its own logind seat.
 There is no compositor fallback. Workstation sessions still use KWin.
 
-The workload account downloads the signed Fedora package and its missing
-dependencies into its private home. DNF resolves packages for the host's
+For Steam Link, the workload account installs the stable Flathub app and
+runtime with Flatpak's per-user installation. The EGLFS configuration lives
+in the app's private configuration directory. Flatpak exposes the udev
+device database read-only for input discovery and disables the X11 and
+Wayland sockets. Steam Link manages its own computer picker and pairing.
+An offline VM test with two virtual GPUs verified fullscreen startup on the
+second GPU. Both a virtual keyboard and a virtual Xbox controller navigated
+to the computer picker. Steam Link opened a stereo 48 kHz stream to a
+PulseAudio null sink. Pairing, gameplay, hardware decoding, physical
+controllers and audible output still need hardware testing.
+
+For Moonlight, the app list, pairing and stream run sequentially so only one
+process claims the display at a time. The workload account downloads the
+signed Fedora package and its missing dependencies into its private home.
+DNF resolves packages for the host's
 Fedora release. Xur verifies RPM signatures and digests against that release's
 local signing key before extraction. The installer checks library resolution
 and the Qt display plugins before switching the active runtime. It never

@@ -1,5 +1,18 @@
 # Screenshot and artwork register
 
+- 2026-12-30. Private captures on the working tree based on `1322d9b`.
+  Chromium fixtures in
+  `.build/evidence/moonlight/{setup,cluster,client,external,steam-link}-{1440,390}.png`
+  check both standalone clients, cluster selection and the Steam Link launch
+  option on desktop and mobile. Refreshed the profile and workstation
+  regressions in `.build/evidence/{profile-editor,workstation-design}/*.png`.
+  These use synthetic accounts, computers and devices. Offline VM captures
+  in `.build/evidence/steam-link/{virtual-display,other-display,keyboard,gamepad}.png`
+  show Steam Link 1.4.5.326 on the selected virtual GPU, the untouched first
+  display and keyboard and controller navigation to the computer picker. Review found no
+  personal data, pairing codes or credentials. Keep these local and refresh
+  after profile or direct display changes.
+
 - 2026-12-30. Private Chromium captures on the working tree based on `dbfb3d2`
   in `.build/evidence/moonlight/{setup,cluster,client,external}-{1440,390}.png`
   check cluster discovery, standalone client setup and external servers at
