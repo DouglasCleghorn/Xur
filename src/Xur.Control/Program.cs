@@ -105,7 +105,8 @@ async Task StartHost()
     var downloadClient=Xur.IO.HttpClients.Unix(Path.Combine(appliance.RunDirectory,"agent.sock"),TimeSpan.FromHours(8));
     var gatewayClient=LocalClient.Create(Path.Combine(appliance.RunDirectory,"gateway-admin.sock"));
     var profileManager=new ProfileManager(profileStore,new AgentWorkloadRuntime(runtimeClient,downloadClient),new LocalWorkloadGateway(gatewayClient),catalog,async()=>await runtimeClient.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [],
-        entry=>applicationLog.Write("ProfileSwitch",LogLevel.Information,JsonSerializer.Serialize(entry,new JsonSerializerOptions(JsonSerializerDefaults.Web))));
+        entry=>applicationLog.Write("ProfileSwitch",LogLevel.Information,JsonSerializer.Serialize(entry,new JsonSerializerOptions(JsonSerializerDefaults.Web))),
+        ()=>SeatInventory.Read(appliance));
     builder.Services.AddSingleton(profileManager);builder.Services.AddSingleton(catalog);
     builder.Services.AddSingleton(clusterRegistry);
     var profileAccess=new ProfileAccessSettings(Path.Combine(appliance.StateDirectory,"profile-access.json"));builder.Services.AddSingleton(profileAccess);

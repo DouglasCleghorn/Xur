@@ -7,8 +7,14 @@ recipe and GPU allocation in another profile reuses its workload identity; dupli
 also retains those identities. Unload profile stops all managed workloads and clears the loaded state while retaining saved profiles.
 Saving a profile does not change the running set until Load profile is approved.
 
+For workstations, Steam Link and Moonlight, **Seat** lets you select a
+[named set of displays and devices](seats.md). Use **Save as seat** to
+reuse the current hardware in another profile. Choose **Custom hardware**
+to keep the assignment local to this profile.
+
 Choose **Switch profile** in Xur's navigation for a keyboard, controller and
-touch-friendly picker. **Ctrl + Alt + P** opens it while the web manager has
+touch-friendly picker. Search by profile, workload or seat name.
+**Ctrl + Alt + P** opens it while the web manager has
 focus; hold the Xbox controller's **View + Menu** buttons together for one
 second. Use arrow keys or D-pad to move, Enter or A to review, and Escape or B
 to go back. Release the opening buttons before navigating. Selecting a profile
@@ -95,12 +101,12 @@ Manage shared identities on Workstations. USB input/audio follow explicit
 assignments, while the primary receives unassigned input and built-in audio.
 
 Choose [Steam Link client](steam-link-client.md) for Steam Remote Play.
-Select the GPU connected to the TV, then pair with your gaming PC in Steam
+Select the seat or GPU connected to the TV, then pair with your gaming PC in Steam
 Link. Enable automatic connection to open the selected computer on launch.
 Both streaming clients use the same controller and audio rules as a workstation.
 
 Choose [Moonlight client](moonlight-client.md) to receive a Sunshine stream.
-Select a connected display GPU and a remote computer, or choose a computer
+Select a seat or display GPU and a remote computer, or choose a computer
 in Moonlight. Xur manages local pairing storage. Changes to the
 destination or stream quality restart the client and preserve its pairing keys.
 
@@ -262,9 +268,10 @@ successful siblings keep their completed state and healthy routes remain availab
 **Resume** retries unfinished work. **Cancel change** stops queued actions;
 starts/stops already in flight finish at their safe boundary.
 
-Each simultaneous workstation needs a distinct GPU and user. Open **USB devices,
-hubs and audio** in its profile row to select devices/hubs or make it primary.
-Unique serials follow port moves; devices without serials stay bound to a port.
+Each simultaneous workstation needs a distinct GPU and user. Choose a
+[seat](seats.md) and expand **Primary input and audio** to set the primary.
+For custom hardware, open **Controllers, USB devices, hubs and audio** in
+the profile row. Unique serials follow port moves. Devices without serials stay bound to a port.
 The primary receives unassigned input and built-in audio. USB and display audio
 follow their assigned devices. Assignment changes may restart other desktops to
 release open device handles; Preview lists those stops before loading.

@@ -9,6 +9,12 @@ A named host configuration that selects workloads and, in the Persisted Compute
 design, assigns resources to independently running services.
 _Avoid_: Service collection, workstation
 
+**Seat**
+
+A named display GPU, its outputs and display audio, and the controllers and USB
+devices assigned with it. Profiles can attach the same seat to different
+workstations and streaming clients. The primary role belongs to the profile.
+
 **Resource assignment**:
 The GPUs and resource limits selected for a workload, distinct from whether the
 workload is intended to run.

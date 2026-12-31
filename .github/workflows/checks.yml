@@ -77,6 +77,7 @@ jobs:
           XUR_RENDER_OUTPUT=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/network-shares-ui.cjs
           XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/station-identity-ui.cjs
           XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures XUR_BROWSER_TOUCH=1 node tests/Xur.Integration.Tests/station-identity-ui.cjs
+          XUR_UI_FIXTURES=.build/evidence/profile-picker-fixtures node tests/Xur.Integration.Tests/seats-ui.cjs
   installer-usb:
     runs-on: ubuntu-latest
     steps:

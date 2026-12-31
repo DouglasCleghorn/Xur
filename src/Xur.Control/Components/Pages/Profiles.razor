@@ -39,7 +39,7 @@ else
         @foreach(var p in ProfileDisplay.Ordered(state))
         {
             var loaded=state.Active?.Id==p.Id;
-            <article class="profile-row @(loaded?"is-loaded":"")" data-profile="@p.Id" data-search="@(p.Name+" "+string.Join(" ",p.Workloads.Select(w=>w.Name+" "+w.Recipe.Name)))">
+            <article class="profile-row @(loaded?"is-loaded":"")" data-profile="@p.Id" data-search="@(p.Name+" "+string.Join(" ",p.Workloads.Select(w=>w.Name+" "+w.Recipe.Name+" "+w.SeatName)))">
                 <div class="profile-identity"><a class="profile-name" href="/profiles/view?id=@p.Id">@p.Name</a>
                     <ProfileBadges Profile="p" State="state" />
                 </div>

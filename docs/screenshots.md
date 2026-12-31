@@ -1,5 +1,18 @@
 # Screenshot and artwork register
 
+- 2026-12-30. Private Chromium captures for Seats on the working tree based
+  on `07137bb` (initial checks on the identical tree at `03db32e`).
+  `.build/evidence/seats/{new,list,edit,conflict,attached,dialog}-{1440,900,390,320}.png`
+  cover the seat list, hardware editor, conflict feedback and profile picker.
+  `.build/evidence/seats/.taste-skill/look/{seats,seats-edit}/*.jpg`
+  cover layout and scrolling from 320 to 1440 pixels. Refreshed the control
+  panel in `.build/fast/control-panel/{desktop,mobile}.png` and the streaming
+  and workstation families in
+  `.build/evidence/{moonlight,profile-editor,workstation-design}/*.png`.
+  All use synthetic profiles, accounts, serials and devices. No personal
+  information, real pairing codes or credentials appear. Keep local and
+  refresh when profiles, seats or navigation change.
+
 - 2026-12-30. Private captures on the working tree based on `1322d9b`.
   Chromium fixtures in
   `.build/evidence/moonlight/{setup,cluster,client,external,steam-link}-{1440,390}.png`

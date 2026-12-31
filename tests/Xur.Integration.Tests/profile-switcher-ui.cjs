@@ -7,7 +7,8 @@ const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=re
  const workload=(id,name,kind)=>({id,name,fingerprint:id+'-v1',recipe:{name:kind==='Model'?'Qwen assistant':'Gaming workstation',kind}});
  const assistant=workload('assistant','Assistant','Model'),gaming=workload('gaming','Gaming workstation','Workstation'),studio=workload('studio','Studio workstation','Workstation');
  const profiles=[{id:'1',name:'Gaming desk',revision:1,workloads:[gaming,assistant]},{id:'2',name:'Studio desk',revision:1,workloads:[studio,assistant]},{id:'3',name:'<img src=x onerror=alert(1)>',revision:1,workloads:[]}];
- const state={profiles,active:profiles[0],runtime:{instances:profiles[0].workloads.map(w=>({id:w.id,fingerprint:w.fingerprint,state:'running'})),gpus:[]},operation:null};
+ studio.seatId='tv';
+ const state={profiles,seatNames:{tv:'Living room'},active:profiles[0],runtime:{instances:profiles[0].workloads.map(w=>({id:w.id,fingerprint:w.fingerprint,state:'running'})),gpus:[]},operation:null};
  const browser=await chromium.launch({headless:true});
  try{
   for(const [width,height]of [[1280,800],[390,844]]){
@@ -39,6 +40,11 @@ const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=re
     return route.fulfill({body:fs.readFileSync(file),contentType:name.endsWith('.css')?'text/css':name.endsWith('.js')?'application/javascript':name.endsWith('.ttf')?'font/ttf':name.endsWith('.svg')?'image/svg+xml':'text/html'});
    });
    await page.goto('http://127.0.0.1:18866/');await page.addScriptTag({path:'tests/Xur.Integration.Tests/profile-switcher-checks.js'});
+   await page.locator('[data-profile-switcher-open]').first().evaluate(button=>button.click());
+   await page.locator('#switcher-search').fill('living room');
+   await page.locator('.switcher-choice').filter({hasText:'Living room'}).waitFor();
+   assert.equal(await page.locator('.switcher-choice').count(),1);
+   await page.keyboard.press('Escape');
    console.log(JSON.stringify({...await page.evaluate(()=>window.runProfileSwitcherChecks()),width,height}));
    await page.addScriptTag({path:'tests/Xur.Integration.Tests/display-power-checks.js'});console.log(JSON.stringify(await page.evaluate(()=>window.runDisplayPowerChecks())));await page.goto('http://127.0.0.1:18866/profiles');
    await page.locator('[data-profile="1"] .profile-name').click();

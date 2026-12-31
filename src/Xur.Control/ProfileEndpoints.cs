@@ -6,6 +6,7 @@ public static class ProfileEndpoints
 {
     public static void MapProfiles(this WebApplication app,Appliance appliance,ProfileManager manager,RecipeCatalog catalog)
     {
+        static bool AcceptsJson(HttpRequest request)=>request.GetTypedHeaders().Accept?.Any(a=>a.MediaType.Value=="application/json")==true;
         async Task<IResult> Safe(Func<Task<IResult>> action)
         {
             if(appliance.Installer)return Results.Conflict(new {error="Profiles are available after installation."});
@@ -62,6 +63,27 @@ public static class ProfileEndpoints
             } catch(InvalidOperationException e) {return Results.Redirect("/workstations?error="+Uri.EscapeDataString(e.Message));}
         });
         app.MapGet("/api/workstations/identities",()=>Safe(async()=>Results.Json(await manager.Stations())));
+        app.MapGet("/api/seats",()=>Safe(async()=>Results.Json(await manager.Seats())));
+        app.MapPost("/seats/save",(HttpRequest request)=>Safe(async()=>
+        {
+            var form=await request.ReadFormAsync();
+            if(!long.TryParse(form["revision"],out var revision))throw new InvalidOperationException("Reload Seats before saving.");
+            var seat=await manager.SaveSeat(form["id"].ToString(),revision,form["name"].ToString(),form["gpu"].ToString(),
+                form["usb"].Select(s=>s!).ToArray(),form["controller"].Select(s=>s!).ToArray());
+            return AcceptsJson(request)?Results.Json(seat):Results.Redirect("/seats?saved="+seat.Id);
+        }));
+        app.MapPost("/seats/delete",async Task<IResult>(HttpRequest request)=>
+        {
+            if(appliance.Installer)return Results.Conflict();
+            try
+            {
+                var form=await request.ReadFormAsync();
+                if(!long.TryParse(form["revision"],out var revision))throw new InvalidOperationException("Reload Seats before deleting.");
+                await manager.DeleteSeat(form["id"].ToString(),revision);
+                return Results.Redirect("/seats?deleted=true");
+            }
+            catch(InvalidOperationException e){return Results.Redirect("/seats?error="+Uri.EscapeDataString(e.Message));}
+        });
         app.MapGet("/api/station-allocations",()=>Safe(()=>Relay("/station-allocations")));
         app.MapGet("/api/station-devices",()=>Safe(()=>Relay("/station-devices")));
         app.MapGet("/api/station-users",()=>Safe(()=>Relay("/station-users")));
@@ -134,10 +156,21 @@ public static class ProfileEndpoints
                     if(!int.TryParse(contextText,out var parsed))throw new InvalidOperationException("Enter a whole number for the serving context.");
                     contextTokens=parsed;
                 }
-                selections.Add(new(ids[i],recipes[i] ?? "",f["gpus-"+i].ToArray().Select(s=>s!).ToArray(),user,stationId,stationName,recipe?.UsesSeat==true?new StationDevices(f["primary-"+i]=="true",f["usb-"+i].Select(s=>s!).ToArray(),f["controller-"+i].Select(s=>s!).ToArray()):null,f["network-"+i].Select(s=>new NetworkShareMount(s!,!f["network-write-"+i].Contains(s))).ToArray(),contextTokens,MoonlightForm.Read(f,i,recipes[i]),recipe?.Kind=="SteamLink" && f["steam-link-auto-"+i]=="true"));
+                var seatId=recipe?.UsesSeat==true?f["seat-"+i].ToString():"";
+                long? seatRevision=null;
+                if(seatId.Length>0)
+                {
+                    if(!long.TryParse(f["seat-revision-"+i],out var version))throw new InvalidOperationException("Reload the profile to review this seat.");
+                    seatRevision=version;
+                }
+                selections.Add(new(ids[i],recipes[i] ?? "",f["gpus-"+i].Select(s=>s!).ToArray(),user,stationId,stationName,
+                    recipe?.UsesSeat==true?new StationDevices(f["primary-"+i]=="true",f["usb-"+i].Select(s=>s!).ToArray(),f["controller-"+i].Select(s=>s!).ToArray()):null,
+                    f["network-"+i].Select(s=>new NetworkShareMount(s!,!f["network-write-"+i].Contains(s))).ToArray(),contextTokens,
+                    MoonlightForm.Read(f,i,recipes[i]),recipe?.Kind=="SteamLink" && f["steam-link-auto-"+i]=="true",seatId.Length>0?seatId:null,seatRevision));
             }
             if(!long.TryParse(f["revision"],out var revision))throw new InvalidOperationException("Reload the profile form.");
-            await manager.SaveSelection(f["id"].ToString(),revision,selections.ToArray(),f.ContainsKey("name")?f["name"].ToString():null);return Results.Redirect("/profiles");
+            await manager.SaveSelection(f["id"].ToString(),revision,selections.ToArray(),f.ContainsKey("name")?f["name"].ToString():null);
+            return AcceptsJson(c.Request)?Results.NoContent():Results.Redirect("/profiles");
         }));
         app.MapPost("/profiles/delete",async Task<IResult>(HttpContext c)=> {
             if(appliance.Installer)return Results.Conflict();

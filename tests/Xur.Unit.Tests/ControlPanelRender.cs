@@ -294,6 +294,37 @@ static class ControlPanelRender
             streams=[new("w1","Ready",true)];
             var workstations=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<Xur.Control.Components.Pages.Workstations>()).ToHtmlString());
             await File.WriteAllTextAsync(Path.Combine(output,"workstations-populated.html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'></head><body><main>"+workstations+"</main></body></html>");
+            if(!documentation)
+            {
+                var tv=new SeatDefinition("tv","Living room",3,gpu.Pci,["usb:"+new string('a',64)],["controller:"+new string('a',64)]);
+                var office=new SeatDefinition("desk","Office",1,"0000:02:00.0",["usb:"+new string('b',64)],[]);
+                observer.Snapshot=new("fixture",[
+                    gpu with{ShortId="GPU 1",Cards=["/dev/dri/card0"],Displays=["card0-HDMI-A-1"]},
+                    gpu with{ShortId="GPU 2",Pci=office.Gpu,Name="Radeon Graphics",Cards=["/dev/dri/card1"],Displays=["card1-DP-1"]}
+                ],[]);
+                async Task RenderSeat(string name,Type page)
+                {
+                    navigation.Page=name.StartsWith("profile-")?"profiles/edit":name=="workstation-seats"?"workstations":"seats";
+                    RenderFragment body=b=>{b.OpenComponent(0,page);b.CloseComponent();};
+                    var html=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<Xur.Control.Components.Layout.MainLayout>(
+                        ParameterView.FromDictionary(new Dictionary<string,object?>{{"Body",body}}))).ToHtmlString());
+                    html=System.Text.RegularExpressions.Regex.Replace(html,"(<form\\b[^>]*>)","$1<input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"fixture-only\">");
+                    var styles=name.StartsWith("profile-")?"profile-editor":navigation.Page;
+                    await File.WriteAllTextAsync(Path.Combine(output,name+".html"),"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Seats · Xur</title><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/profile-switcher.css'><link rel=stylesheet href='/"+styles+".css'></head><body>"+html+"</body></html>");
+                }
+                await RenderSeat("seats-new",typeof(Xur.Control.Components.Pages.Seats));
+                store.Put("seat",tv.Id,tv);store.Put("seat",office.Id,office);
+                var play=tv.Assign(new Workload("stream","Steam Link client",steamLinkRecipe,[],"tv",Devices:new(true)));
+                var movie=new Profile("1","Play on TV",7,[play]);
+                store.Save(movie);store.Put("active","current",movie);
+                store.Save(new Profile("7","Gaming and office",1,[tv.Assign(gaming),office.Assign(guest)]));
+                await RenderSeat("seats",typeof(Xur.Control.Components.Pages.Seats));
+                await RenderSeat("seats-edit",typeof(SeatEditor));
+                await RenderSeat("profile-seats",typeof(ProfileEditor));
+                await RenderSeat("profile-seats-empty",typeof(EmptyProfileEditor));
+                await RenderSeat("profile-seats-view",typeof(FixtureProfileView));
+                await RenderSeat("workstation-seats",typeof(Xur.Control.Components.Pages.Workstations));
+            }
         }
         finally
         {
@@ -317,12 +348,13 @@ static class ControlPanelRender
     }
     sealed class FixtureProfileView:Xur.Control.Components.Pages.ProfileView { protected override async Task OnParametersSetAsync(){Id="1";await base.OnParametersSetAsync();} }
     sealed class ProfileEditor:Xur.Control.Components.Pages.ProfileEdit { protected override async Task OnInitializedAsync(){Id="1";await base.OnInitializedAsync();} }
+    sealed class SeatEditor:Xur.Control.Components.Pages.Seats { protected override async Task OnInitializedAsync(){Edit="tv";await base.OnInitializedAsync();} }
     sealed class EmptyProfileEditor:Xur.Control.Components.Pages.ProfileEdit { protected override async Task OnInitializedAsync(){Id="2";await base.OnInitializedAsync();} }
     sealed class ClusterProfileEditor:Xur.Control.Components.Pages.ProfileEdit { protected override async Task OnInitializedAsync(){Id="2";Node=new string('b',32);Desktop="4";await base.OnInitializedAsync();} }
     sealed class Navigation:NavigationManager
     {
         public Navigation(){Initialize("http://home.test/","http://home.test/");}
-        public string Page {set=>Uri=BaseUri+value;}
+        public string Page {get=>ToBaseRelativePath(Uri);set=>Uri=BaseUri+value;}
         protected override void NavigateToCore(string uri,bool forceLoad){}
     }
     sealed class Observer:IWorkloadRuntime

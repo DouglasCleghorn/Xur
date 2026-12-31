@@ -21,9 +21,10 @@ for an independent Xur server. Connecting to it grants no cluster access.
 1. Connect the display to the GPU you plan to assign. On the computer running
    the game, start Sunshine or load a Xur **Workstation** profile.
 2. On the receiving Xur server, open **Profiles**, create or edit a profile and
-   select **Moonlight client**. Choose **Display GPU**, including an integrated
+   select **Moonlight client**. Choose the TV's [seat](seats.md) or use
+   **Custom hardware → Display GPU** to select a GPU, including an integrated
    GPU if it drives your TV. A single client gets unassigned input and built-in
-   audio automatically. Expand **Controllers, USB devices, hubs and audio** to
+   audio automatically. For custom hardware, expand **Controllers, USB devices, hubs and audio** to
    change [device assignments](controllers.md). A client can share a profile
    with another client or a workstation on a separate GPU.
 3. Select the destination. For an external server, enter a DNS name or IP

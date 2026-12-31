@@ -135,6 +135,7 @@ static partial class StreamingClientTests
             }
             await ProfileFlow(root,catalog,recipe,check);
             await SteamLink(root,catalog,w,check);
+            await Seats(root,catalog,check);
             var fake = new Commands();
             await new StreamingClientRuntime(root,fake.Run).Launch(w,Gpu,account);
             var prepare=fake.Calls.Single(a=>a.Contains(MoonlightPackage.Prepare));

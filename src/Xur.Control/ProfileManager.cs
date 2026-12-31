@@ -1,7 +1,7 @@
 using Xur.Domain;
 namespace Xur.Control;
 
-public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime runtime,IWorkloadGateway gateway,RecipeCatalog? catalog=null,Func<Task<StationAccount[]>>? users=null,Action<ProfileSwitchEvent>? audit=null)
+public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime runtime,IWorkloadGateway gateway,RecipeCatalog? catalog=null,Func<Task<StationAccount[]>>? users=null,Action<ProfileSwitchEvent>? audit=null,Func<Task<StationDeviceInventory>>? inventory=null)
 {
     readonly SemaphoreSlim gate=new(1,1);
     Task? worker;
@@ -29,7 +29,13 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         var available=await users();
         if(selected.Any(u=>!available.Any(a=>a.Username==u.Username&&a.Uid==u.Uid)))throw new InvalidOperationException("A workstation user changed or is unavailable. Select the user again.");
     }
-    Profile StationNames(Profile profile)=>profile with {Workloads=profile.Workloads.Where(w=>!T3CodeWorkload.Is(w.Recipe)).Select(w=>w.Recipe.Kind=="Workstation" && store.Get<StationDefinition>("station",w.Id) is {} station?w with{Name=station.Name}:w).ToArray()};
+    Profile StationNames(Profile profile,IReadOnlyDictionary<string,string>? seats=null)=>profile with {Workloads=profile.Workloads.Where(w=>!T3CodeWorkload.Is(w.Recipe)).Select(w=>
+    {
+        if(w.Recipe.Kind=="Workstation" && store.Get<StationDefinition>("station",w.Id) is {} station)w=w with{Name=station.Name};
+        if(w.SeatId==null)return w;
+        var label=seats==null?store.Get<SeatDefinition>("seat",w.SeatId)?.Name:seats.GetValueOrDefault(w.SeatId);
+        return w with{SeatName=label??"Unavailable seat"};
+    }).ToArray()};
     public async Task<StationDefinition[]> Stations()
     {await gate.WaitAsync();try{return store.List<StationDefinition>("station");}finally{gate.Release();}}
     public bool UpdateBusy => worker is {IsCompleted:false}||Transfer is {Busy:true};
@@ -48,7 +54,15 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     {
         using var span = RequestTrace.Source.StartActivity("Read profile state");
         var observation=await runtime.ObserveForDisplay(stop);
-        await gate.WaitAsync(stop);try { return new(store.List<Profile>("profile").Select(StationNames).ToArray(),store.Get<Profile>("active","current") is {} active?StationNames(active):null,observation,View(store.Get<Journal>("journal","current"))); }
+        await gate.WaitAsync(stop);
+        try
+        {
+            var seats=store.List<SeatDefinition>("seat").ToDictionary(s=>s.Id,s=>s.Name);
+            var profiles=store.List<Profile>("profile").Select(p=>StationNames(p,seats)).ToArray();
+            var active=store.Get<Profile>("active","current");
+            return new(profiles,active==null?null:StationNames(active,seats),observation,View(store.Get<Journal>("journal","current")))
+                {SeatNames=seats.Count==0?null:seats};
+        }
         finally { gate.Release(); }
     }
     public async Task<Profile> Save(Profile profile)
@@ -57,7 +71,8 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         {
             Idle();profile=RepairRecipes(profile);if(store.Get<Profile>("deleted-profile",profile.Id)!=null)throw new InvalidOperationException("This profile was deleted. Create a new profile.");foreach(var w in profile.Workloads)catalog?.Verify(w.Recipe);var current=store.Get<Profile>("profile",profile.Id);
             if(profile.Revision!=(current?.Revision ?? 0))throw new InvalidOperationException("This profile changed. Reload before saving.");
-            ProfilePolicy.Validate(profile,await runtime.Observe());await ValidateUsers(profile);
+            profile=profile with {Workloads=profile.Workloads.Select(w=>ResolveSeat(w)).ToArray()};
+            ProfilePolicy.Validate(profile,await runtime.Observe());await ValidateSeatOverlap(profile);await ValidateUsers(profile);
             var next=profile with {Revision=profile.Revision+1};store.Save(next);return next;
         } finally {gate.Release();}
     }
@@ -101,9 +116,10 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
                 if(recipe.Kind=="Workstation" && selection.StationId!=null)old=null;
                 if(recipe.Kind=="Workstation" && user==null && station==null && (old==null || old.Recipe.Kind!="Workstation" || old.User!=null))throw new InvalidOperationException("Select a workstation user.");
                 var candidate=new Workload("",recipe.Name,recipe,selection.Gpus,"",user,recipe.UsesSeat?selection.Devices:null,selection.NetworkShares,selection.ContextTokens,selection.Moonlight){SteamLinkAutoConnect=selection.SteamLinkAutoConnect};
+                candidate=ResolveSeat(candidate with{SeatId=selection.SeatId},selection.SeatRevision);
                 // Selecting the same runtime in another profile keeps its exact
                 // identity/allocation/route, rather than creating a second model.
-                if(recipe.Kind!="Workstation" || selection.StationId==null)old??=known.FirstOrDefault(w=>w.Fingerprint==candidate.Fingerprint && !used.Contains(w.Id));
+                if(recipe.Kind!="Workstation" || selection.StationId==null)old??=known.FirstOrDefault(w=>w.SeatId==candidate.SeatId && w.Fingerprint==candidate.Fingerprint && !used.Contains(w.Id));
                 var key=station?.Id ?? old?.Id ?? store.Allocate("workload");
                 if(recipe.Kind=="Workstation") {
                     var label=station?.Name ?? selection.StationName?.Trim();
@@ -115,7 +131,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
                 workloads.Add(candidate with {Id=key,Route=old?.Route ?? "workload-"+key});
             }
             var next=current with {Name=name?.Trim()??current.Name,Revision=current.Revision+1,Workloads=workloads.ToArray()};
-            ProfilePolicy.Validate(next,observed);await ValidateUsers(next);store.Save(next,definitions.ToArray());return next;
+            ProfilePolicy.Validate(next,observed);await ValidateSeatOverlap(next);await ValidateUsers(next);store.Save(next,definitions.ToArray());return next;
         }finally{gate.Release();}
     }
     bool PeripheralHandoff(Profile target,RuntimeObservation observed)
@@ -147,7 +163,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         {
             var stations=workloads.Where(w=>w.Recipe.UsesSeat).OrderBy(w=>w.Id).ToArray();
             var primary=stations.SingleOrDefault(w=>w.Devices?.Primary==true)?.Id??(stations.Length==1?stations[0].Id:null);
-            return Canonical.Hash(new{Primary=primary,Claims=stations.Where(w=>w.Devices?.Primary!=true && w.Devices?.Usb is {Length:>0}).Select(w=>new{w.Id,Usb=w.Devices!.Usb!.Order().ToArray()}).ToArray(),Controllers=stations.Where(w=>w.Devices?.Controllers is {Length:>0}).Select(w=>new{w.Id,Controllers=w.Devices!.Controllers!.Order().ToArray()}).ToArray()});
+            return Canonical.Hash(new{Primary=primary,Claims=stations.Where(w=>StationDevicePolicy.ClaimsUsb(w) && w.Devices?.Usb is {Length:>0}).Select(w=>new{w.Id,Usb=w.Devices!.Usb!.Order().ToArray()}).ToArray(),Controllers=stations.Where(w=>w.Devices?.Controllers is {Length:>0}).Select(w=>new{w.Id,Controllers=w.Devices!.Controllers!.Order().ToArray()}).ToArray()});
         }
         return previous.Count>0&&Signature(previous)!=Signature(target.Workloads);
     }
@@ -161,7 +177,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         {
             Idle(storage);var target=store.Get<Profile>("profile",id) ?? throw new InvalidOperationException("Profile not found.");
             target=StationNames(storage?target:SaveRepairs(target));
-            var observed=await runtime.Observe();ProfilePolicy.Validate(target,observed);await ValidateUsers(target);
+            var observed=await runtime.Observe();ProfilePolicy.Validate(target,observed);await ValidateSeatOverlap(target);await ValidateUsers(target);
             return SavePreview(target,observed,includeReview,unload:false);
         } finally {gate.Release();}
     }
@@ -201,7 +217,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         if(active!=null)active=StationNames(active);
         var needsFallback=steps.Any(s=>s.Kind=="Stop" && active?.Workloads.Any(w=>w.Id==s.WorkloadId)!=true &&
             !target.Workloads.Any(w=>w.Id==s.WorkloadId));
-        var fallback=needsFallback?store.List<Profile>("profile").Select(StationNames).ToArray():[];
+        var fallback=needsFallback?store.List<Profile>("profile").Select(p=>StationNames(p)).ToArray():[];
         return (plan,new ProfileState(fallback,active,observed,null));
     }
     bool TargetMatches(ProfilePlan plan)
@@ -222,7 +238,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
                 throw new InvalidOperationException("The preview changed or expired. Review the profile again.");
             var now=await runtime.Observe();
             if(now.Generation!=plan.ObservationGeneration)throw new InvalidOperationException("Workloads or GPU inventory changed. Review again.");
-            ProfilePolicy.Validate(plan.Target,now);await ValidateUsers(plan.Target);
+            ProfilePolicy.Validate(plan.Target,now);await ValidateSeatOverlap(plan.Target);await ValidateUsers(plan.Target);
             var journal=new Journal(plan,now,0,"Applying",null,DateTimeOffset.UtcNow,Origin:origin);store.Put("journal","current",journal);
             Audit(journal,"accepted");
             worker=Task.Run(Run);return View(journal)!;
@@ -275,7 +291,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         catch(Exception e){Console.Error.WriteLine("Profile switch logging failed: "+Redaction.Logs(e.Message));}
     }
 }
-public record WorkloadSelection(string? Id,string Recipe,string[] Gpus,StationUser? User=null,string? StationId=null,string? StationName=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null,MoonlightSettings? Moonlight=null,bool SteamLinkAutoConnect=false);
+public record WorkloadSelection(string? Id,string Recipe,string[] Gpus,StationUser? User=null,string? StationId=null,string? StationName=null,StationDevices? Devices=null,NetworkShareMount[]? NetworkShares=null,int? ContextTokens=null,MoonlightSettings? Moonlight=null,bool SteamLinkAutoConnect=false,string? SeatId=null,long? SeatRevision=null);
 
 public sealed class AgentWorkloadRuntime(HttpClient client,HttpClient? downloadClient=null):IWorkloadRuntime
 {

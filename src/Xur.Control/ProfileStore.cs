@@ -65,6 +65,22 @@ public sealed class ProfileStore : IDisposable
             Put("plan",journal.Plan.Id,journal.Plan);Put("journal","current",journal);tx.Commit();
         }finally{transaction=null;}
     }
+    // A seat edit and its dependent saved revisions must become visible together.
+    // Active snapshots and already accepted plans retain the hardware they started with.
+    internal void SaveSeat(SeatDefinition seat,IEnumerable<Profile> revisions)
+    {
+        using var tx=db.BeginTransaction();transaction=tx;
+        try
+        {
+            Put("seat",seat.Id,seat);
+            foreach(var p in revisions)
+            {
+                Put("revision",p.Id+"/"+p.Revision,p);
+                Put("profile",p.Id,p);
+            }
+            tx.Commit();
+        }finally{transaction=null;}
+    }
     static string IdentityTable(string kind)=>kind switch {"profile"=>"profile_keys","workload"=>"workload_keys",_=>throw new ArgumentException("Unknown identity kind")};
     public string Allocate(string kind)
     {

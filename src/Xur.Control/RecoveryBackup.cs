@@ -68,7 +68,7 @@ public sealed class RecoveryBackup(string root="/")
                     }
                 }
                 else absent.Add("/var/lib/xur-streaming");
-                await Generated("configuration.json",JsonSerializer.SerializeToUtf8Bytes(new{schema=1,configuration.Profiles,configuration.Workstations},Json));
+                await Generated("configuration.json",JsonSerializer.SerializeToUtf8Bytes(new{schema=1,configuration.Profiles,configuration.Workstations,seats=configuration.Seats??[]},Json));
                 await Generated("RESTORE.md",Encoding.UTF8.GetBytes(RestoreGuide));
                 var metadata=new{
                     schema=1,kind="xur-recovery-configuration",backupId=Guid.NewGuid().ToString("N"),startedAtUtc=started,completedAtUtc=DateTimeOffset.UtcNow,

@@ -11,7 +11,7 @@ Keep it in private, preferably encrypted storage. Do not attach it to bug report
 ## Contents
 
 - `files/var/lib/xur/profiles.db`: a complete SQLite online snapshot, including
-  committed WAL data, profile revisions, workstation identities and journals.
+  committed WAL data, profile revisions, seats, workstation identities and journals.
   Xur checks the snapshot with `PRAGMA integrity_check` before archiving it.
 - `files/`: original paths for Xur settings and selected recipes; GPU labels/power
   settings; account/password and API records; session-signing, HTTPS and Hugging
@@ -20,7 +20,7 @@ Keep it in private, preferably encrypted storage. Do not attach it to bug report
   records; storage mounts; local SSH, firewall, container, systemd and authorization
   configuration; machine identity; Tailscale state; and Moonlight pairing keys,
   certificates and streaming port reservations.
-- `configuration.json`: a readable copy of profiles and workstation definitions
+- `configuration.json`: a readable copy of profiles, seats and workstation definitions
   taken under the same lock as the database snapshot.
 - `metadata.json`: format version, backup ID, UTC start/completion timestamps,
   Xur application/version, host/OS/architecture, consistency limits, exclusions,
