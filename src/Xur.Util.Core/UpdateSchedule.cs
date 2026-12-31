@@ -200,6 +200,7 @@ public sealed class UpdateSchedule(string directory, Runtime runtime, DurableFil
         try
         {
             var before = (await execute("status"))!;
+            if (JsonValues.Text(before["problem"]) is {} problem) throw new UserError(problem);
             if (JsonValues.Text(before["current"]?["image"]) != OsUpdate.Channel)
                 throw new UserError("The booted deployment does not track the configured upstream channel");
             var queued = before["pending"] != null || JsonValues.Boolean(before["rollbackQueued"]);
@@ -210,6 +211,7 @@ public sealed class UpdateSchedule(string directory, Runtime runtime, DurableFil
             if (queued) window["state"] = "Cancelled";
             else if (phase == "Running") window["state"] = "Complete";
             else if (!JsonNode.DeepEquals(config, ReadSettings())) return;
+            else if (JsonValues.Text(after?["problem"]) is {} issue) throw new UserError(issue);
             else if (after!["pending"] != null || JsonValues.Boolean(after["rollbackQueued"]) || after["available"] == null ||
                 JsonValues.Text(after["available"]?["digest"]) == JsonValues.Text(after["current"]?["digest"]))
                 window["state"] = "UpToDate";

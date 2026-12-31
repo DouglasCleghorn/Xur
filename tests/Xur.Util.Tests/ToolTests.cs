@@ -105,7 +105,7 @@ static class ToolTests
                 runtime.Commands[1].SequenceEqual(new[]{bundle.PathOf("host/xurutil"),"app-update","status"}),
                 "Both detached status commands run the selected bundle's native CLI directly");
         }
-        foreach (var scenario in new[] { "normal", "os-fails", "queued", "current", "not-staged", "busy", "rollback" })
+        foreach (var scenario in new[] { "normal", "layered", "unverified", "os-fails", "queued", "current", "not-staged", "busy", "rollback" })
         {
             using var fixture = new Fixture(); var calls = new List<(string Tool, string Action)>(); var staged = false;
             Task<JsonObject?> Invoke(string tool, string action, CancellationToken token)
@@ -114,12 +114,14 @@ static class ToolTests
                 if (tool == "os-update" && scenario == "os-fails") throw new UserError("Offline");
                 if (tool == "os-update" && action == "stage" && scenario != "not-staged") staged = true;
                 var key = tool == "os-update" ? "digest" : "id";
+                var layered = tool == "os-update" && scenario == "layered";
                 return Task.FromResult<JsonObject?>(action != "status" ? null : new JsonObject
                 {
+                    ["layered"] = layered, ["problem"] = tool == "os-update" && scenario == "unverified" ? "Unknown image" : null,
                     ["busy"] = tool == "os-update" && scenario == "busy", ["rollbackQueued"] = tool == "os-update" && scenario == "rollback",
                     ["pending"] = tool == "os-update" && (staged || scenario == "queued") ? new JsonObject { ["version"] = "next" } : null,
                     ["server"] = scenario == "queued" ? "" : "server", ["current"] = new JsonObject { [key] = "old" },
-                    ["available"] = new JsonObject { [key] = scenario == "current" ? "old" : "new" }
+                    ["available"] = new JsonObject { [key] = layered ? null : scenario == "current" ? "old" : "new" }
                 });
             }
             var updates = new UpdateAll(fixture.Root, "", new FakeRuntime(), new DurableFiles(), Invoke);
@@ -128,7 +130,9 @@ static class ToolTests
             Verify.That(results.Count == 2 && !calls.Any(c => c.Action is "reboot" or "rollback"), "Both components produce receipts and never reboot or roll back automatically");
             Verify.That(DurableFiles.ReadJson(fixture.PathOf("operation.json"))!.ToJsonString() == result.ToJsonString(), "Final update receipt is durable");
             if (scenario == "normal") Verify.That(calls.IndexOf(("os-update", "stage")) < calls.IndexOf(("app-update", "update")), "OS stages before the application update");
-            if (scenario is "os-fails" or "not-staged" or "busy")
+            if (scenario == "layered") Verify.That(staged && JsonValues.Text(result["stage"]) == "Complete", "A verified rpm-ostree diff can be staged without inventing a digest");
+            if (scenario == "unverified") Verify.That(!calls.Contains(("os-update", "check")) && !staged, "Unknown deployments are read-only in Update All");
+            if (scenario is "os-fails" or "not-staged" or "busy" or "unverified")
                 Verify.That(JsonValues.Text(result["stage"]) == "Failed" && calls.Contains(("app-update", "update")), "OS failures remain visible without skipping application updates");
             if (scenario == "queued") Verify.That(calls.Count == 2 && results.All(r => JsonValues.Text(r?["stage"]) == "Skipped"), "Queued OS and unconfigured app only report status");
             if (scenario == "rollback") Verify.That(!calls.Contains(("os-update", "check")) && calls.Contains(("app-update", "update")), "A queued rollback also leaves the OS untouched");

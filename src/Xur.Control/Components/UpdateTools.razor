@@ -1,0 +1,51 @@
+@inject Appliance Device
+<section class="update-tools" aria-labelledby="tools-heading">
+    <header>
+        <h2 id="tools-heading">Tools and engines</h2>
+        <label class="tool-filter"><UpdateIcon Name="search" />
+            <input type="search" placeholder="Filter tools" aria-label="Filter tools" @bind="query" @bind:event="oninput" />
+        </label>
+        <button class="update-secondary" @onclick="Read" disabled="@loading"><UpdateIcon Name="refresh" />Refresh</button>
+    </header>
+    @if (tools == null)
+    {
+        <p role="status">@(loading ? "Reading versions…" : "Could not read tool versions. Refresh to try again.")</p>
+    }
+    else
+    {
+        <p>Engine versions are catalog defaults. Saved workloads keep their selected images.</p>
+        var matches = tools.Where(Matches).OrderBy(t => t.UpdatesWith switch { "OS" => 0, "Xur" => 1, _ => 2 }).ToArray();
+        @if (matches.Length == 0) { <p role="status">No tools match this filter.</p> }
+        else
+        {
+            <div class="tool-columns" aria-hidden="true"><span>Component</span><span>Version</span><span>Updated with</span></div>
+            @foreach (var tool in matches)
+            {
+                <details class="tool-update-row" @key="tool.Id">
+                    <summary>
+                        <span>@tool.Name</span><strong>@tool.Version</strong>
+                        <span>@(tool.UpdatesWith=="OS" ? "Operating system" : tool.UpdatesWith)</span><UpdateIcon Name="expand" />
+                    </summary>
+                    <p>@tool.Detail @if (tool.Downloaded.HasValue) { <b>@(tool.Downloaded.Value ? "Downloaded" : "Not downloaded")</b> }</p>
+                    @if (tool.Image!=null) { <code>@tool.Image</code> }
+                </details>
+            }
+        }
+    }
+</section>
+
+@code {
+    ToolUpdateInfo[]? tools;
+    string query = "";
+    bool loading;
+    bool Matches(ToolUpdateInfo tool) => new[]{tool.Name,tool.Version,tool.UpdatesWith}.Any(s => s.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase));
+    protected override Task OnInitializedAsync() => Read();
+    async Task Read()
+    {
+        if (loading) return;
+        loading=true;
+        try { tools = await Device.Agent.GetFromJsonAsync<ToolUpdateInfo[]>("/tool-updates"); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or JsonException) { tools=null; }
+        finally { loading=false; }
+    }
+}

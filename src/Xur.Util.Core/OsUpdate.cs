@@ -4,8 +4,9 @@ using Xur.IO;
 
 namespace Xur.Util;
 
-/// <summary>Standalone bootc operations, with durable progress and a separate power guard.</summary>
-public sealed class OsUpdate(string state, string configuration, string installed, Runtime runtime, DurableFiles files)
+/// <summary>Standalone OS operations, with durable progress and a separate power guard.</summary>
+public sealed class OsUpdate(string state, string configuration, string installed, Runtime runtime, DurableFiles files,
+    string runDirectory = "/run", string releaseFile = "/etc/os-release")
 {
     public UpdateSchedule Schedule { get; } = new(state, runtime, files);
     public static OsUpdate Installed() => new("/var/lib/xur/updates", "/etc/xur/upstream.json", "/var/lib/xur/installed", new Runtime(), new DurableFiles());
@@ -22,25 +23,57 @@ public sealed class OsUpdate(string state, string configuration, string installe
             ["digest"] = digest, ["image"] = reference,
             ["downloadOnly"] = JsonValues.Boolean(value["downloadOnly"]) };
     }
-    public static JsonObject Snapshot(JsonObject raw)
+    public static JsonObject Snapshot(JsonObject raw, JsonObject? rpm = null)
     {
         var status = raw["status"] as JsonObject ?? throw new InvalidDataException("Invalid bootc status.");
-        return new() { ["current"] = Entry(status["booted"]), ["pending"] = Entry(status["staged"]), ["previous"] = Entry(status["rollback"]),
+        var result = new JsonObject { ["current"] = Entry(status["booted"]), ["pending"] = Entry(status["staged"]), ["previous"] = Entry(status["rollback"]),
             ["available"] = Entry(new JsonObject { ["image"] = status["booted"]?["cachedUpdate"]?.DeepClone() }),
-            ["rollbackQueued"] = JsonValues.Text(raw["spec"]?["bootOrder"]) == "rollback" };
+            ["rollbackQueued"] = JsonValues.Text(raw["spec"]?["bootOrder"]) == "rollback" || JsonValues.Boolean(status["rollbackQueued"]) };
+        OsDeployments.Resolve(result, status, rpm);
+        return result;
     }
-    async Task<JsonObject> BootStatus(CancellationToken token) => Snapshot(JsonNode.Parse(await runtime.Run(["bootc", "status", "--json"], 30, token))!.AsObject());
+    async Task<JsonObject> BootStatus(CancellationToken token)
+    {
+        var raw = JsonNode.Parse(await runtime.Run(["bootc", "status", "--json"], 30, token))!.AsObject();
+        JsonObject? rpm = null;
+        if (raw["status"] is JsonObject status && OsDeployments.NeedsRpm(status))
+        {
+            try { rpm = JsonNode.Parse(await runtime.Run(["rpm-ostree", "status", "--json"], 10, token)) as JsonObject; }
+            catch (Exception e) when (!token.IsCancellationRequested && e is IOException or System.Text.Json.JsonException
+                or OperationCanceledException or System.ComponentModel.Win32Exception) { /* Unverified images stay read-only. */ }
+        }
+        var result = Snapshot(raw, rpm);
+        if (result["current"] == null)
+        {
+            // A release label can explain what is running, but can never authorize a change.
+            try
+            {
+                var release = File.ReadLines(releaseFile).Select(line => line.Split('=', 2)).Where(p => p.Length == 2).ToArray();
+                foreach (var key in new[] { "OSTREE_VERSION", "VERSION", "VERSION_ID" })
+                    if (release.FirstOrDefault(p => p[0] == key)?[1].Trim().Trim('"', '\'') is { Length: > 0 } version)
+                    { result["releaseVersion"] = version; break; }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return result;
+    }
     bool Automatic() => !File.Exists(PathOf("settings.json")) || JsonValues.RequiredBoolean(DurableFiles.ReadObject(PathOf("settings.json"))["automatic"]);
-    public bool PowerBlocked() => FileLease.Busy(PathOf("power.lock"));
+    // systemd owns the runtime directory until the native writer has exited,
+    // including when the client that started it is interrupted.
+    bool Deploying => Directory.Exists(Path.Combine(runDirectory, "xur-os-deploy"));
+    public bool PowerBlocked() => FileLease.Busy(PathOf("power.lock")) || Deploying;
     public async Task<JsonObject> Observe(CancellationToken token = default)
     {
-        var busy = FileLease.Busy(PathOf("lock"));
+        var busy = FileLease.Busy(PathOf("lock")) || Deploying;
         var result = busy ? DurableFiles.ReadJson(PathOf("deployment.json")) as JsonObject : null;
         result ??= await BootStatus(token);
         result["automatic"] = Automatic(); result["operation"] = DurableFiles.ReadJson(PathOf("operation.json"));
         result["logs"] = Tail(PathOf("operation.log")); result["busy"] = busy;
         if (!busy && result["operation"] is JsonObject operation && JsonValues.Text(operation["stage"]) == "Running")
         { operation["stage"] = "Interrupted"; operation["message"] = "Operation interrupted. Current deployment status is shown above."; }
+        if (!busy && result["pending"] == null && !JsonValues.Boolean(result["rollbackQueued"]) &&
+            result["operation"] is JsonObject last && JsonValues.Text(last["message"]) == "Reboot to finish")
+            last["message"] = "No deployment is currently queued.";
         return result;
     }
     static string Tail(string path)
@@ -50,10 +83,13 @@ public sealed class OsUpdate(string state, string configuration, string installe
         using var reader = new StreamReader(stream, Encoding.UTF8); var text = reader.ReadToEnd();
         return text.Length > 24000 ? text[^24000..] : text;
     }
-    public static void VerifyStage(JsonObject after)
+    public static void VerifyStage(JsonObject after, JsonObject? before = null)
     {
+        if (JsonValues.Text(after["problem"]) is {} problem) throw new UserError(problem);
         if (after["pending"] is not null && JsonValues.Text(after["pending"]?["image"]) != Channel) throw new UserError("Unexpected staged image");
-        if (after["pending"] is null && after["available"] is not null && JsonValues.Text(after["available"]?["digest"]) != JsonValues.Text(after["current"]?["digest"]))
+        if (JsonValues.Boolean(after["pending"]?["downloadOnly"])) throw new UserError("The image was downloaded but is not ready to boot.");
+        bool Expected(JsonNode? candidate) => candidate != null && JsonValues.Text(candidate["digest"]) != JsonValues.Text(after["current"]?["digest"]);
+        if (after["pending"] is null && (Expected(before?["available"]) || Expected(after["available"])))
             throw new UserError("An OS update is available but no deployment was staged. Review the update log and retry.");
     }
     public void RequireInstalled(uint? user = null)
@@ -89,34 +125,56 @@ public sealed class OsUpdate(string state, string configuration, string installe
         if (action is not ("check" or "stage" or "rollback")) throw new UserError("Unknown update action");
         Directory.CreateDirectory(state, (UnixFileMode)0x1c0);
         using var lease = FileLease.TryAcquire(PathOf("lock")) ?? throw new UserError("An OS update operation is already running");
+        if (Deploying) throw new UserError("An OS deployment is still running.");
         var before = await BootStatus(token); files.WriteJson(PathOf("deployment.json"), before);
+        if (JsonValues.Text(before["problem"]) is {} problem) throw new UserError(problem);
         if (JsonValues.Text(before["current"]?["image"]) != Channel) throw new UserError("The booted deployment does not track the configured upstream channel");
         if (before["pending"] is not null || JsonValues.Boolean(before["rollbackQueued"]))
-        throw new UserError("A deployment is already queued. Reboot before changing it");
+            throw new UserError("A deployment is already queued. Reboot before changing it");
         if (action == "rollback" && before["previous"] is null) throw new UserError("No previous deployment is available");
         var operation = new JsonObject { ["id"] = Guid.NewGuid().ToString("N"), ["action"] = action, ["stage"] = "Running", ["updated"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d, ["message"] = "" };
         files.WriteJson(PathOf("operation.json"), operation);
         await using var log = new FileStream(PathOf("operation.log"), FileMode.Create, FileAccess.Write, FileShare.Read);
-        async Task Run(string[] command, int seconds)
+        var layered = JsonValues.Boolean(before["layered"]);
+        async Task Run(string[] arguments, int seconds)
         {
-            // Stream both pipes to disk: multi-hour pulls must not accumulate in memory.
-            await runtime.RunLogged(command, log, seconds, token);
+            // PID 1 must exec the install_exec_t binary directly to enter
+            // install_t. A child of xurutil cannot write a newer policy's labels.
+            var tool = layered ? "rpm-ostree" : "bootc";
+            string[] guard = action == "check" ? [] : ["--property=RuntimeDirectory=xur-os-deploy"];
+            var exit = await runtime.RunLogged(["systemd-run", "--collect", "--wait", "--pipe", "--quiet",
+                "--service-type=exec", $"--property=RuntimeMaxSec={seconds}", ..guard,
+                "--", "/usr/bin/" + tool, ..arguments], log, seconds + 60, token);
+            // rpm-ostree upgrade --check implies --unchanged-exit-77.
+            if (exit != 0 && !(layered && action == "check" && exit == 77))
+                throw new IOException(tool + " failed. Review the OS update log.");
         }
         try
         {
-            if (action == "check") await Run(["bootc", "upgrade", "--check"], 600);
+            if (action == "check") await Run(["upgrade", "--check"], 600);
             if (action == "stage")
             {
                 using var guard = await FileLease.Acquire(PathOf("power.lock"), token);
-                await Run(["bootc", "switch", "--enforce-container-sigpolicy", Channel], 7200);
-                if ((await BootStatus(token))["pending"] is null) await Run(["bootc", "upgrade"], 7200);
+                // rpm-ostree follows the verified signed origin and preserves
+                // local packages and initramfs settings. Never reset or rebase it.
+                if (layered) await Run(["upgrade"], 7200);
+                else
+                {
+                    await Run(["switch", "--enforce-container-sigpolicy", Channel], 7200);
+                    var switched = await BootStatus(token);
+                    if (JsonValues.Text(switched["problem"]) is {} issue) throw new UserError(issue);
+                    if (JsonValues.Boolean(switched["rollbackQueued"]) || JsonValues.Boolean(switched["layered"]))
+                        throw new UserError("The deployment changed during the update. Check the boot order.");
+                    if (switched["pending"] == null) await Run(["upgrade"], 7200);
+                }
             }
             if (action == "rollback")
-            { using var guard = await FileLease.Acquire(PathOf("power.lock"), token); await Run(["bootc", "rollback"], 300); }
+            { using var guard = await FileLease.Acquire(PathOf("power.lock"), token); await Run(["rollback"], 300); }
             var after = await BootStatus(token);
+            if (JsonValues.Text(after["problem"]) is {} error) throw new UserError(error);
             if (action == "rollback" && !JsonValues.Boolean(after["rollbackQueued"])) throw new UserError("Boot order did not change");
             if (after["pending"] is not null && JsonValues.Text(after["pending"]?["image"]) != Channel) throw new UserError("Unexpected staged image");
-            if (action == "stage") VerifyStage(after);
+            if (action == "stage") VerifyStage(after, before);
             operation["stage"] = "Complete";
             operation["message"] = after["pending"] is not null || JsonValues.Boolean(after["rollbackQueued"]) ? "Reboot to finish" : action == "stage" ? "Already up to date" : "Check complete";
         }

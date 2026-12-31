@@ -27,7 +27,7 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
     UpdateAllStatus? all;
     bool Busy => all?.Busy==true || application?.Busy==true || os?.Busy==true;
     bool Ready => !installer && all!=null && application!=null && os!=null && !Busy;
-    bool RebootRequired => os?.Pending!=null || os?.RollbackQueued==true;
+    bool RebootRequired => os?.ReadyToReboot==true;
     public bool Closed {get;private set;}
 
     public ConsoleScreen Screen
@@ -67,22 +67,24 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
                 case "os":
                     title="OS updates";
                     body=os==null ? "Could not load OS update status. Refresh to retry." :
-                        $"Installed: {os.Current?.Version ?? "Unknown"}\nAvailable: {os.Available?.Version ?? "Not checked / unavailable"}\n"+
+                        $"Installed: {os.InstalledVersion}\nAvailable: {os.Available?.Version ?? "Not checked / unavailable"}\n"+
                         $"Pending: {(os.RollbackQueued ? os.Previous?.Version : os.Pending?.Version) ?? "None"}\n"+
                         $"Automatic updates: {(os.Automatic?"On":"Paused")}\n{os.Operation?.Stage ?? "Idle"}: {os.Operation?.Message}";
-                    options.AddRange([new('c',"Check for updates",Ready),
-                        new('d',"Update OS",Ready && !RebootRequired && os?.Available!=null && os.Available.Digest!=os.Current?.Digest),
+                    if(os?.Problem is {} problem)body+="\n"+problem;
+                    var verified=os is {Current:not null,Problem:null,Pending:null,RollbackQueued:false};
+                    options.AddRange([new('c',"Check for updates",Ready && verified),
+                        new('d',"Update OS",Ready && verified && !RebootRequired && os?.Available!=null && os.Available.Digest!=os.Current?.Digest),
                         new('a',os?.Automatic==true?"Pause automatic updates":"Enable automatic updates",Ready)]);
                     options.Add(new('l',"Set automatic update schedule",os!=null));
                     if(os?.Schedule is {} timing)body+=$"\nSchedule: {timing.Time} · {os.Timezone}\nAdvance notice: {timing.WarningMinutes} minutes";
                     if(RebootRequired)options.Add(new('r',"Reboot to finish",Ready));
-                    if(os?.Previous!=null && !RebootRequired)options.Add(new('b',"Roll back OS",Ready));
+                    if(os?.Previous!=null && !RebootRequired)options.Add(new('b',"Roll back OS",Ready && verified));
                     options.AddRange([new('v',"Refresh status"),new('0',"Back to updates")]);
                     break;
                 default:
                     title="Updates";
                     body=installer ? "Updates are available after installation." :
-                        $"Xur: {application?.Current.Version ?? "Status unavailable"} · {Channel}\nOS: {os?.Current?.Version ?? "Status unavailable"}\n"+
+                        $"Xur: {application?.Current.Version ?? "Status unavailable"} · {Channel}\nOS: {os?.InstalledVersion ?? "Status unavailable"}\n"+
                         (RebootRequired?"Reboot required to finish the queued OS change.\n":"")+
                         (all==null?"Update All status unavailable. Refresh to retry.\n":
                             $"Update All: {(all.Busy?"Running":all.Operation?.Stage ?? "Idle")}\n{all.Operation?.Message}\n"+

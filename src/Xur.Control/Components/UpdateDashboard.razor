@@ -1,0 +1,236 @@
+<div class="updates" data-live="@RendererInfo.IsInteractive.ToString().ToLowerInvariant()">
+    <header class="updates-heading">
+        <h1>Updates</h1>
+        <button @onclick="UpdateAll" disabled="@(Busy || all == null)">
+            <UpdateIcon Name="download" />@(sending == "all" || all?.Busy == true ? "Updating…" : "Update all")
+        </button>
+    </header>
+    @if (error != null || offline || all == null || os == null || app == null)
+    {
+        <div class="updates-warning" role="alert">
+            <UpdateIcon Name="alert" />
+            <span>@(error ?? (offline ? "Live status is unavailable. Reconnecting…" : "Some update information is unavailable."))</span>
+            <button class="quiet" @onclick="Refresh">Refresh status</button>
+        </div>
+    }
+    @if (all?.Busy == true)
+    {
+        <p class="update-working" role="status">@all.Operation?.Message<progress aria-label="Updating all components"></progress></p>
+    }
+    <div class="updates-layout">
+        <div class="update-components">
+            <section id="os-update" class="update-component" aria-labelledby="os-heading">
+                <header>
+                    <span class="update-symbol"><UpdateIcon Name="system" /></span>
+                    <div><h2 id="os-heading">Operating system</h2><span class="update-meta">Bazzite @(os?.Layered == true ? "with local packages" : "")</span></div>
+                    @if (os != null && !Queued)
+                    {
+                        <button class="update-secondary" disabled="@(Busy || !CanChangeOs)" @onclick='() => ChangeOs("check")'>
+                            <UpdateIcon Name="refresh" />@(sending == "check" ? "Checking…" : "Check for updates")
+                        </button>
+                    }
+                </header>
+                @if (os == null)
+                {
+                    <p>Could not read the OS version. Refresh to try again.</p>
+                }
+                else
+                {
+                    var target = os.RollbackQueued ? os.Previous : os.Pending ?? (OsAvailable && CanChangeOs ? os.Available : null);
+                    var pending = os.ReadyToReboot;
+                    <div class="update-versions">
+                        <div><span>Running</span><strong>@os.InstalledVersion</strong></div>
+                        @if (target != null || Queued)
+                        {
+                            <span class="version-link @(pending ? "ready" : "")" aria-hidden="true"></span>
+                            <div class="version-target"><span>@(os.RollbackQueued ? "Rollback queued" : pending ? "Next boot" : os.Pending?.DownloadOnly == true ? "Downloaded" : Queued ? "Unverified" : "Available")</span>
+                                <strong>@(target?.Version ?? "Unavailable")</strong></div>
+                        }
+                        else if (os.Problem == null && !Failed && !os.Busy && os.Operation is { Stage:"Complete", Action:"check" })
+                        {
+                            <span class="update-good"><UpdateIcon Name="check" />Up to date</span>
+                        }
+                    </div>
+                    <div aria-live="polite">
+                        @if (os.Busy)
+                        {
+                            <div class="update-working" role="status">@(os.Operation?.Stage == "Running" ? ActionName(os.Operation.Action) : "Starting OS operation")…<progress aria-label="OS operation"></progress></div>
+                        }
+                        else if (os.Problem != null || os.Current == null)
+                        {
+                            <div class="updates-warning"><UpdateIcon Name="alert" /><div><strong>OS updates unavailable</strong>
+                                <p>@(os.Problem ?? "Xur could not verify the running image.") <a href="/diagnostics">Open diagnostics</a></p></div></div>
+                        }
+                        else if (os.Pending?.DownloadOnly == true)
+                        {
+                            <p>The image has only been downloaded. It is not ready to boot.</p>
+                        }
+                        else if (pending)
+                        {
+                            <p class="update-good"><UpdateIcon Name="check" />Ready for the next reboot</p>
+                        }
+                        else if (Failed)
+                        {
+                            <div class="updates-warning"><UpdateIcon Name="alert" /><div>
+                                <strong>@(StageFailed ? "OS update failed" : os.Operation?.Action == "rollback" ? "Rollback failed" : "Update check failed")</strong>
+                                <p>@OsError</p>
+                            </div></div>
+                        }
+                    </div>
+                    @if (os.Problem == null && !os.Busy && (pending || OsAvailable && CanChangeOs || StageFailed && CanChangeOs))
+                    {
+                        <div class="update-decision">
+                            @if (pending)
+                            {
+                                @if (confirm == "reboot")
+                                {
+                                    <p>Reboot now? All running workstations and AI services will stop. Save your work first.</p>
+                                    <button class="secondary" @onclick="Cancel">Cancel</button>
+                                    <button disabled="@Busy" @onclick="Reboot">Reboot now</button>
+                                }
+                                else
+                                {
+                                    <button @onclick='() => confirm = "reboot"' disabled="@Busy"><UpdateIcon Name="refresh" />Reboot to finish</button>
+                                    <span>Running workloads will stop.</span>
+                                }
+                            }
+                            else
+                            {
+                                <button @onclick='() => ChangeOs("stage")' disabled="@Busy"><UpdateIcon Name="download" />@(sending == "stage" ? "Starting…" : StageFailed ? "Retry staging" : "Stage update")</button>
+                                <span>Staging won’t restart this server.</span>
+                            }
+                        </div>
+                    }
+                    <div class="update-details">
+                        @if (os.Operation != null || os.Logs?.Length > 0)
+                        {
+                            <details>
+                                <summary><UpdateIcon Name="expand" />Update log</summary>
+                                @if (os.Operation is {} op) { <p>@When(op.Updated) &nbsp; @op.Stage &nbsp; <code>@op.Id</code></p> }
+                                @if (!string.IsNullOrWhiteSpace(os.Logs)) { <pre tabindex="0">@os.Logs</pre> }
+                                else { <p>@os.Operation?.Message</p> }
+                            </details>
+                        }
+                        @if (os.Current != null)
+                        {
+                            <details>
+                                <summary><UpdateIcon Name="expand" />Image and rollback</summary>
+                                <p>@(os.Layered ? "rpm-ostree keeps local packages and initramfs settings during upgrades." : "bootc tracks the stable Bazzite image.")</p>
+                                <code>@os.Current.Image</code><code>@os.Current.Digest</code>
+                                @if (os.Previous != null && CanChangeOs)
+                                {
+                                    <div class="update-decision">
+                                        <span>Previous deployment <b>@os.Previous.Version</b></span>
+                                        <button class="secondary" @onclick='() => confirm = "os"' disabled="@Busy">Roll back OS</button>
+                                    </div>
+                                    @if (confirm == "os")
+                                    {
+                                        @if (os.Previous.Version == os.Current.Version)
+                                        {
+                                            <p>Both deployments use the same OS version. Local packages and boot settings can differ.</p>
+                                        }
+                                        <p>Queue the previous deployment for the next boot? Application data is retained.</p>
+                                        <div class="actions"><button class="secondary" @onclick="Cancel">Cancel</button><button disabled="@Busy" @onclick='() => ChangeOs("rollback")'>Queue rollback</button></div>
+                                    }
+                                }
+                            </details>
+                        }
+                    </div>
+                }
+            </section>
+
+            <section id="application-update" class="update-component" aria-labelledby="application-heading">
+                <header>
+                    <img src="/icons/xur-icon.svg" width="44" height="44" alt="" />
+                    <div><h2 id="application-heading">Xur application</h2><a class="update-meta" href="/settings#update-channel">@Channel channel</a></div>
+                    @if (app != null)
+                    {
+                        <button class="update-secondary" @onclick='() => ChangeApp("check")' disabled="@(Busy || string.IsNullOrEmpty(app.Server))">
+                            <UpdateIcon Name="refresh" />@(sending == "app-check" ? "Checking…" : "Check for updates")
+                        </button>
+                    }
+                </header>
+                @if (app == null)
+                {
+                    <p>Could not read the Xur version. Refresh to try again.</p>
+                }
+                else
+                {
+                    <div class="update-versions">
+                        <div><span>Running</span><strong>@app.Current.Version</strong></div>
+                        @if (AppAvailable)
+                        {
+                            <span class="version-link" aria-hidden="true"></span>
+                            <div class="version-target"><span>Available</span><strong>@app.Available!.Version</strong></div>
+                        }
+                        else if (app.Available != null && !app.Busy && app.Operation?.Stage is not ("Failed" or "Interrupted"))
+                        {
+                            <span class="update-good"><UpdateIcon Name="check" />Up to date</span>
+                        }
+                    </div>
+                    @if (app.Busy)
+                    {
+                        <div class="update-working" role="status">@app.Operation?.Message The manager will reconnect automatically.<progress aria-label="Updating Xur"></progress></div>
+                    }
+                    else if (app.Operation?.Stage is "Failed" or "Interrupted")
+                    {
+                        <p class="updates-warning" role="alert"><UpdateIcon Name="alert" />@app.Operation.Message</p>
+                    }
+                    @if (AppAvailable && !app.Busy)
+                    {
+                        <div class="update-decision"><button @onclick='() => ChangeApp("update")' disabled="@Busy"><UpdateIcon Name="download" />Update Xur</button><span>The manager will reconnect automatically.</span></div>
+                    }
+                    <div class="update-details">
+                        <details><summary><UpdateIcon Name="expand" />Source and rollback</summary>
+                            <p>@(app.Development ? "Local build testing" : "GitHub Releases") &nbsp; <a href="/settings#update-channel">Change channel</a></p>
+                            @if (app.Operation is {} op) { <p>@op.Message <code>@op.Id</code></p> }
+                            @if (app.Previous != null)
+                            {
+                                <div class="update-decision">
+                                    <span>Previous version <b>@app.Previous.Version</b></span>
+                                    <button class="secondary" @onclick='() => confirm = "app"' disabled="@Busy">Roll back Xur</button>
+                                </div>
+                                @if (confirm == "app")
+                                {
+                                    <p>Restore @app.Previous.Version and restart the manager?</p>
+                                    <div class="actions"><button class="secondary" @onclick="Cancel">Cancel</button><button disabled="@Busy" @onclick='() => ChangeApp("rollback")'>Restore version</button></div>
+                                }
+                            }
+                        </details>
+                    </div>
+                }
+            </section>
+        </div>
+        <div class="updates-side">
+            @if (scheduleStatus != null)
+            {
+                <UpdateScheduleEditor Status="scheduleStatus" Busy="@(Busy || os == null)" Save="Configure" />
+            }
+            @if (all?.Operation is {} last)
+            {
+                <section class="update-history" aria-labelledby="batch-heading">
+                    <h2 id="batch-heading"><UpdateIcon Name="history" />@(all.Busy ? "Updating all components" : "Last combined update")</h2>
+                    <p>@When(last.Updated) <span>@last.Stage</span></p>
+                    @foreach (var result in last.Results)
+                    {
+                        <div class="update-result">
+                            <span>@result.Name</span>
+                            <span class="@(result.Stage == "Failed" ? "update-bad" : result.Stage == "Complete" ? "update-good" : "")">
+                                <UpdateIcon Name='@(result.Stage == "Complete" ? "check" : result.Stage == "Failed" ? "alert" : "clock")' />@result.Stage
+                            </span>
+                        </div>
+                    }
+                    <details>
+                        <summary><UpdateIcon Name="expand" />Run details</summary>
+                        <p>@last.Message</p>
+                        @foreach (var result in last.Results) { <p><b>@result.Name</b> @result.Message</p> }
+                    </details>
+                </section>
+            }
+        </div>
+    </div>
+    <UpdateTools />
+</div>
+@code {
+    void Cancel() => confirm = null;
+}

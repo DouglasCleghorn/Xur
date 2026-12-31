@@ -23,12 +23,19 @@ mutations require authentication and CSRF protection; bearer API clients use
 `GET /api/updates` and `POST /api/updates` with an action from the command list.
 The browser cannot supply an image reference or arbitrary shell command.
 
-The page shows installed, available, staged and previous deployments, automatic
-update settings, operation state and logs. Checks do not restart applications.
-Update stages Bazzite's signed stable channel for the next reboot. Reboot to
-finish uses the existing reconnect page and retains the session signing key.
-Rollback queues the previous OS deployment; it does not roll back application
-data. A pending deployment is never replaced automatically.
+**Running** identifies the deployment in use. **Available** means a check found
+an update. Choose **Stage update** to prepare the signed Bazzite image. Wait for
+**Next boot** before rebooting. If staging fails, expand **Update log** and
+address the error before choosing **Retry staging**. Rebooting alone cannot
+apply an image that failed to stage. **Last combined update** records the
+outcome of Update all, even if the boot order has since changed.
+
+The Blazor Server view refreshes status and logs in place and keeps unsaved
+schedule edits. **Reboot to finish** asks for confirmation, then uses the
+existing reconnect page and retains the session signing key. **Image and
+rollback** shows the image origin, digest and previous deployment. Rolling
+back the OS leaves application data intact. A pending deployment is never
+replaced automatically.
 
 A persistent `xur-os-update.timer` runs the native scheduler every minute,
 independently of the manager and Agent. It fetches directly from Bazzite's upstream
@@ -40,17 +47,17 @@ Existing installations keep their saved On/Paused setting and any saved
 schedule. Installations without a saved schedule use this Sunday default.
 
 Set the time, days and 5–120 minutes of advance notice under **Updates →
-Automatic update schedule**, or **Console → Updates → Operating system →
+Automatic OS updates → Edit schedule**, or **Console → Updates → Operating system →
 Set automatic update schedule**. Saving a schedule preserves On/Paused.
-Pause automatic updates cancels an announced window and disables future windows.
+Turning off automatic updates cancels an announced window and disables future windows.
 Reboot remains an explicit operator action.
 
 Before each window the host checks whether a newer OS deployment is available.
 When an update is available, Xur shows a banner throughout the web manager,
 a notice on the physical or serial console and a Plasma notification on each
 running workstation. The banner appears in the initial page HTML. Visible tabs
-check for a new notice every 30 seconds and refresh an active notice every five
-seconds. Hidden tabs resume when you return. **Skip this window** cancels that one
+share a server-side notice check every five seconds. Hidden tabs resume when
+you return. **Skip this window** cancels that one
 window for the whole host and leaves the recurring schedule enabled. On the
 console, open Updates and choose Skip this window; the CLI equivalent is
 `xur updates skip`. Workstation notifications run as the desktop user inside
@@ -92,13 +99,24 @@ when upstream changes that script.
 The installer masks Bazzite's competing `uupd.timer` and bootc's auto-apply timer
 so they cannot bypass Xur's pause or trigger competing update operations. The
 installed scheduler invokes the bundled native `xurutil` OS updater for checks
-and staging. The native updater invokes upstream bootc, enforces signatures, serializes
-operations with a file lock, and retains a durable receipt. The manager observes
-actual bootc state after interruption instead of assuming a command succeeded.
-Staging first ensures the fixed channel has signature enforcement, then runs
-`bootc upgrade` if switching to that same channel did not stage a deployment.
-An available update with no staged deployment is reported as a failure, including
-through Update All.
+and staging. The updater serializes operations with a file lock, keeps a durable
+receipt and reads the actual boot order after each change. Systemd launches the
+native executable directly so it can enter the installer SELinux domain and
+apply new file labels while enforcement stays on. A transient service keeps
+power actions blocked during deployment writes even if the caller disconnects.
+
+For ordinary images Xur enforces the signature policy with `bootc switch`,
+then runs `bootc upgrade` if the switch left the boot order unchanged. For
+deployments with local RPMs or a regenerated initramfs, bootc can omit the
+image. Xur matches the OSTree checksum, deployment serial, stateroot and boot
+role in `rpm-ostree status --json`. It checks the signed stable origin and
+manifest digest before using `rpm-ostree upgrade` to preserve local changes.
+A cached diff can report an available version without a target digest.
+
+When Xur cannot verify the running image, the OS release label is displayed
+if available and deployment changes are blocked. The API reports the reason
+in `problem`. If an available update fails to produce a staged deployment, both
+the OS update and Update all report the failure.
 
 The OS update includes upstream kernel, NVIDIA driver and desktop components.
 It does not update the selected Xur application bundle or selected model

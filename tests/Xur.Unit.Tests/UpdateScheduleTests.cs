@@ -20,9 +20,14 @@ static class UpdateScheduleTests
             {"server":"private server","current":{"id":"current","version":"1"},"busy":false,"publicKey":"private key",
              "available":{"id":"next","version":"2","sequence":42,"sha256":"private checksum","bytes":12345}}
             """,JsonSerializerOptions.Web)!;
-        var progress=UpdateProgress.From(new(null,null,null,null,false,true,true,null,"private operation log"),application,null);
+        var os=new OsUpdateStatus(null,null,null,null,false,true,true,null,"private operation log");
+        var progress=UpdateProgress.From(os,application,null);
         check(progress is {Current:"current",OsBusy:true} && !JsonSerializer.Serialize(progress).Contains("private"),
             "Update progress excludes logs, keys, release metadata and repository settings");
+        check(progress!=UpdateProgress.From(os with {Logs="next line"},application,null) &&
+            progress!=UpdateProgress.From(os with {Schedule=new("03:00",[6])},application,null) &&
+            progress!=UpdateProgress.From(os,application with {Available=null},null),
+            "Log, schedule and release changes reach live views even if operation IDs stay the same");
         var calls=new List<(string Action,JsonObject? Request)>();
         var updater=new Xur.Agent.OsUpdates((action,request,_)=>{calls.Add((action,request));return Task.FromResult<JsonObject?>(null);},
             (_,_,_,_)=>throw new Exception("A settings request spawned a process"));

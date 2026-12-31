@@ -13,7 +13,7 @@ if(args is ["--terminal-probe",var terminal])
     Console.WriteLine("Console daemon remains detached from the terminal");return;
 }
 if(args is ["--password-probe",var expected]) { Console.WriteLine("Ready");var value=ConsolePassword.Read();if(value!=(expected=="cancel"?"/cancel":"  correct horse "))throw new Exception("Password input mismatch");Console.WriteLine("Matched");return; }
-if(args is ["--updates-render",var renderOutput]) { await UpdatesRender.Run(renderOutput);return; }
+if(args is ["--updates-fixture"]) { await UpdatesRender.Run();return; }
 if(args is ["--workload-settings-smoke"]) { await WorkloadSettingsSmoke.Run();return; }
 if(args is ["--station-timezone"]) { Console.WriteLine(Xur.Agent.TimezoneSettings.StationEnvironment);return; }
 if(args is ["--station-units-smoke"]) { await StationUnitsTests.Smoke();return; }
@@ -209,6 +209,11 @@ Check(updateBlocked,"A queued OS deployment cannot be silently replaced");
 updateState=updateState with {Pending=null,Previous=null};updateBlocked=false;
 try{await updater.Start("rollback");}catch(InvalidOperationException){updateBlocked=true;}
 Check(updateBlocked,"Rollback requires an observed previous deployment");
+updateState=updateState with {Current=null,Problem="Unverified deployment",ReleaseVersion="44"};
+updateBlocked=false;
+try{await updater.Start("stage");}catch(InvalidOperationException){updateBlocked=true;}
+Check(updateBlocked && updateState.InstalledVersion=="44" && updateCalls.Count(x=>x.StartsWith("systemd-run"))==1,
+    "An OS release label can be displayed but never authorizes a deployment");
 await ConsoleMaintenanceTests.Run(Check);
 await UpdateScheduleTests.Run(Check);
 await LiveFeedTests.Run(Check);
