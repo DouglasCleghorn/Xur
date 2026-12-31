@@ -23,6 +23,12 @@ public sealed class UpdateAll(string root, string host, Runtime runtime, Durable
             obj["stage"] = "Interrupted";
             obj["message"] = "Update All was interrupted. Review Updates before trying again.";
         }
+        // Old receipts described the boot order at the time of the run.
+        // Only live OS status can tell the operator to reboot now.
+        if (operation?["results"] is JsonArray results)
+            foreach (var row in results.OfType<JsonObject>())
+                if (JsonValues.Text(row["message"]) is "Reboot to finish." or "An OS deployment is already queued. Reboot to finish.")
+                    row["message"] = "A deployment was queued at the time of this run.";
         return new() { ["busy"] = busy, ["operation"] = operation };
     }
     async Task<JsonObject?> Invoke(string tool, string action, CancellationToken token)
@@ -55,24 +61,33 @@ public sealed class UpdateAll(string root, string host, Runtime runtime, Durable
                 Progress("Checking " + name);
                 var state = await Invoke(tool, "status", token) ?? throw new IOException("Missing update status");
                 if (JsonValues.Boolean(state["busy"])) throw new UserError("Another update is already running. Try again after it finishes.");
+                if (tool == "os-update" && state["problem"] != null)
+                    throw new UserError(JsonValues.Text(state["problem"]) ?? "Cannot verify the running OS image.");
                 if (tool == "os-update" && (state["pending"] is not null || JsonValues.Boolean(state["rollbackQueued"])))
-                { message = "An OS deployment is already queued. Reboot to finish."; outcome = "Skipped"; }
+                {
+                    message = JsonValues.Boolean(state["pending"]?["downloadOnly"]) ? "The image was only downloaded." : "A deployment was already queued.";
+                    outcome = "Skipped";
+                }
+                else if (tool == "os-update" && state["current"] is null)
+                    throw new UserError("Cannot verify the running OS image.");
                 else if (tool == "app-update" && string.IsNullOrEmpty(JsonValues.Text(state["server"])))
-                { message = "Set an update server on the Updates page."; outcome = "Skipped"; }
+                { message = "Choose an update channel in Settings."; outcome = "Skipped"; }
                 else
                 {
                     await Invoke(tool, "check", token);
                     state = await Invoke(tool, "status", token) ?? throw new IOException("Missing update status");
                     var key = tool == "os-update" ? "digest" : "id";
-                    if (state["available"] is JsonObject available && JsonValues.RequiredText(available[key]) != JsonValues.RequiredText(state["current"]?[key]))
+                    if (tool == "os-update" && JsonValues.Text(state["problem"]) is {} problem) throw new UserError(problem);
+                    var layered = tool == "os-update" && JsonValues.Boolean(state["layered"]);
+                    if (state["available"] is JsonObject available && (layered || JsonValues.RequiredText(available[key]) != JsonValues.RequiredText(state["current"]?[key])))
                     {
-                        var expected = JsonValues.RequiredText(available[key]);
+                        var expected = JsonValues.Text(available[key]);
                         Progress("Updating " + name);
                         await Invoke(tool, tool == "os-update" ? "stage" : "update", token);
                         state = await Invoke(tool, "status", token) ?? throw new IOException("Missing update status");
-                        if (tool == "os-update" && state["pending"] is null && JsonValues.Text(state["current"]?[key]) != expected)
+                        if (tool == "os-update" && state["pending"] is null && (expected == null || JsonValues.Text(state["current"]?[key]) != expected))
                             throw new UserError("The OS update did not stage a deployment. Review the operating system update log.");
-                        message = state["pending"] is not null ? "Reboot to finish." : "Updated.";
+                        message = state["pending"] is not null ? "Staged for the next boot." : "Updated.";
                     }
                     else message = "Up to date.";
                     outcome = "Complete";

@@ -58,7 +58,9 @@ public static class LiveSources
 
         feed.Add("notice", TimeSpan.FromSeconds(5), async stop =>
             await UpdateWindowNotice.Read(device, stop) ?? throw new IOException("Update status unavailable."));
-        Agent("updates", 3, "/updates/progress");
+        feed.Add("updates", TimeSpan.FromSeconds(3), async stop =>
+            await device.Agent.GetFromJsonAsync<UpdateProgress>("/updates/progress", stop)
+                ?? throw new IOException("Update status unavailable."));
         Agent("system", 5, "/system");
         Agent("gpu-sample", 10, "/gpu-telemetry/latest");
         feed.Add("jobs", TimeSpan.FromSeconds(3), async stop =>

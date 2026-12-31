@@ -1,0 +1,97 @@
+<section class="update-schedule" id="update-schedule" aria-labelledby="schedule-heading">
+    <h2 id="schedule-heading"><UpdateIcon Name="calendar" />Automatic OS updates</h2>
+    <div class="schedule-toggle">
+        <span>@(Status.Automatic ? "On" : "Paused")</span>
+        <button type="button" role="switch" aria-label="Automatic OS updates" aria-checked="@(Status.Automatic ? "true" : "false")"
+                disabled="@(Busy || saving)" @onclick="Toggle"><span></span></button>
+    </div>
+    @if (!Editing)
+    {
+        <div class="schedule-next">
+            <strong>@DaysText at @Schedule.Time</strong>
+            @if (Status.Automatic && (Status.Window?.StartsAt ?? Status.NextWindow) is {} next)
+            {
+                <span>Next window @DateTimeOffset.FromUnixTimeSeconds((long)next).ToLocalTime().ToString("ddd, MMM d 'at' HH:mm")</span>
+            }
+            <span>@Status.Timezone</span>
+        </div>
+        <p>Xur gives @Schedule.WarningMinutes minutes’ notice before staging an available update. You choose when to reboot.</p>
+        <button class="update-secondary" @onclick="Edit" disabled="@(Busy || saving)">Edit schedule</button>
+    }
+    else
+    {
+        <form class="schedule-form" @onsubmit="Submit" @onsubmit:preventDefault>
+            <fieldset disabled="@(Busy || saving)">
+                <legend>Days</legend>
+                <div class="schedule-days">
+                    @for (var index=0; index<7; index++)
+                    {
+                        var day=index;
+                        <label><input name="days" type="checkbox" value="@day" @bind="Days![day]" aria-label="@Names[day]" />
+                            <span>@(Names[day][..3])</span></label>
+                    }
+                </div>
+                <label>Server time<input name="time" type="time" value="@Time" @onchange="e => Time = e.Value?.ToString() ?? string.Empty" required /></label>
+                <span class="update-meta">@Status.Timezone</span>
+                <label>Notice in minutes<input name="warningMinutes" type="number" min="5" max="120" required @bind="Minutes" /></label>
+            </fieldset>
+            <div class="actions">
+                <button disabled="@(Busy || saving)">@(saving ? "Saving…" : "Save schedule")</button>
+                <button type="button" class="quiet" disabled="@saving" @onclick="Cancel">Cancel</button>
+            </div>
+        </form>
+    }
+    @if (message != null) { <p role="status" class="@(failed ? "update-bad" : "update-good")">@message</p> }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public OsUpdateStatus Status { get; set; } = null!;
+    [Parameter] public bool Busy { get; set; }
+    [Parameter, EditorRequired] public Func<OsUpdateAction, Task<string?>> Save { get; set; } = null!;
+    [PersistentState(RestoreBehavior = RestoreBehavior.SkipInitialValue)] public bool Editing { get; set; }
+    [PersistentState(RestoreBehavior = RestoreBehavior.SkipInitialValue)] public string? Time { get; set; }
+    [PersistentState(RestoreBehavior = RestoreBehavior.SkipInitialValue)] public int Minutes { get; set; }
+    [PersistentState(RestoreBehavior = RestoreBehavior.SkipInitialValue)] public bool[]? Days { get; set; }
+    static readonly string[] Names = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+    OsUpdateSchedule Schedule => Status.Schedule ?? new("03:00",[6],15);
+    string DaysText => Schedule.Days.Length switch
+    {
+        7 => "Every day", 1 => Names[Schedule.Days[0]],
+        _ => string.Join(", ", Schedule.Days.Select(i => Names[i][..3]))
+    };
+    bool saving, failed;
+    string? message;
+    void Edit()
+    {
+        Time=Schedule.Time;
+        Minutes=Schedule.WarningMinutes;
+        Days=Enumerable.Range(0,7).Select(Schedule.Days.Contains).ToArray();
+        Editing=true;
+        message=null;
+    }
+    void Cancel() { Editing=false; message=null; }
+    Task Toggle() => Apply(new(Status.Automatic ? "disable" : "enable"));
+    async Task Submit()
+    {
+        var selected=Enumerable.Range(0,7).Where(i => Days![i]).ToArray();
+        if (selected.Length==0) { failed=true; message="Choose at least one day."; return; }
+        // Blazor normalizes time inputs to HH:mm:ss. The scheduler accepts minutes.
+        if (!TimeOnly.TryParse(Time, System.Globalization.CultureInfo.InvariantCulture, out var time))
+        { failed=true; message="Choose a valid server time."; return; }
+        await Apply(new("schedule",new(time.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),selected,Minutes)));
+    }
+    async Task Apply(OsUpdateAction action)
+    {
+        if (Busy || saving) return;
+        saving=true;
+        message=null;
+        try
+        {
+            var rejection=await Save(action);
+            failed=rejection!=null;
+            message=rejection;
+            if (!failed && action.Action=="schedule") { Editing=false; message="Schedule saved."; }
+        }
+        finally { saving=false; }
+    }
+}

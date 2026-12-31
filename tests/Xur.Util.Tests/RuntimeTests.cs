@@ -14,13 +14,18 @@ static class RuntimeTests
     }
     public static async Task OsUpdates()
     {
-        foreach(var scenario in new[]{"switch-stages","upgrade-stages","noop","signature-fails","rollback","queued","disabled","check","check-fails"})
+        await LayeredDeployments();
+        foreach(var scenario in new[]{"switch-stages","upgrade-stages","switch-unverified","noop","signature-fails","rollback","queued","disabled","check","check-fails"})
         {
             using var fixture=new Fixture();fixture.Write("installed","");fixture.Write("upstream.json",new JsonObject{["channel"]=OsUpdate.Channel}.ToJsonString());
             var state=fixture.PathOf("updates");Directory.CreateDirectory(state);
             var commands=new List<string[]>();var staged=scenario=="queued";var rolled=false;
             var runtime=new OsRuntime();OsUpdate? updater=null;
-            runtime.OnRun=(command,seconds)=>Task.FromResult(Encoding.UTF8.GetBytes(Status(staged,scenario!="noop",rolled).ToJsonString()));
+            runtime.OnRun=(command,seconds)=>{
+                var status=Status(staged,scenario!="noop",rolled);
+                if(scenario=="switch-unverified" && commands.Count!=0)status["status"]!["staged"]=new JsonObject();
+                return Task.FromResult(Encoding.UTF8.GetBytes(status.ToJsonString()));
+            };
             runtime.Logged=(command,log,seconds,token)=>
             {
                 commands.Add(command);
@@ -34,12 +39,13 @@ static class RuntimeTests
             updater=new(state,fixture.PathOf("upstream.json"),fixture.PathOf("installed"),runtime,new DurableFiles());
             if(scenario=="disabled")new DurableFiles().WriteJson(Path.Combine(state,"settings.json"),new JsonObject{["automatic"]=false});
             var action=scenario is "rollback"?"rollback":scenario is "queued" or "disabled"?"auto":scenario is "check" or "check-fails"?"check":"stage";
-            if(scenario is "signature-fails" or "check-fails")await Verify.Reject(()=>updater.Execute(action,user:0),"Command failure propagates and is persisted");
+            if(scenario is "signature-fails" or "check-fails" or "switch-unverified")await Verify.Reject(()=>updater.Execute(action,user:0),"Command failure propagates and is persisted");
             else await updater.Execute(action,user:0);
             Verify.That(!updater.PowerBlocked(),"Successful and failed deployments release the power guard");
             if(scenario is "queued" or "disabled")Verify.That(commands.Count==0,"Queued deployments and disabled automatic updates do not run commands");
             if(scenario=="switch-stages")Verify.That(commands.Count==1&&commands[0].SequenceEqual(new[]{"bootc","switch","--enforce-container-sigpolicy",OsUpdate.Channel}),"Switch persists signature enforcement and skips a redundant upgrade");
             if(scenario=="upgrade-stages")Verify.That(commands.Count==2&&commands[1].SequenceEqual(new[]{"bootc","upgrade"}),"An identical switch spec still runs a same-channel upgrade");
+            if(scenario=="switch-unverified")Verify.That(commands.Count==1,"Never issue an upgrade over an unknown staged deployment");
             if(scenario is "signature-fails" or "check-fails")Verify.That(JsonValues.Text(DurableFiles.ReadObject(Path.Combine(state,"operation.json"))["stage"])=="Failed","Failure state survives process exit");
             if(scenario is "switch-stages" or "upgrade-stages" or "rollback")Verify.That(JsonValues.Text(DurableFiles.ReadObject(Path.Combine(state,"operation.json"))["message"])=="Reboot to finish","Queued deployments report reboot completion without requesting a reboot");
             using(var operation=FileLease.TryAcquire(Path.Combine(state,"lock")))
@@ -53,6 +59,7 @@ static class RuntimeTests
         }
         await Verify.Reject(()=>Task.Run(()=>OsUpdate.VerifyStage(new(){["current"]=new JsonObject{["digest"]="old"},["available"]=new JsonObject{["digest"]="new"}})),"No-op staging cannot report a new deployment");
         await Verify.Reject(()=>Task.Run(()=>OsUpdate.VerifyStage(new(){["pending"]=new JsonObject{["image"]="wrong"}})),"Unexpected staged images are rejected");
+        await Verify.Reject(()=>Task.Run(()=>OsUpdate.VerifyStage(new(){["pending"]=new JsonObject{["image"]=OsUpdate.Channel,["downloadOnly"]=true}})),"A download alone does not complete staging");
         var malformed=Status();malformed["status"]!["booted"]!["image"]!["imageDigest"]=null;
         await Verify.Reject(()=>Task.Run(()=>OsUpdate.Snapshot(malformed)),"Incomplete bootc deployment metadata is rejected");
         using(var fixture=new Fixture())
@@ -77,6 +84,83 @@ static class RuntimeTests
             await Verify.Reject(()=>CommandRunner.RunLogged("/bin/sh",["-c","sleep 20"],log,30,deadline.Token),"Logged commands kill their process tree on cancellation");
         }
     }
+    static async Task LayeredDeployments()
+    {
+        using var fixture = new Fixture();
+        fixture.Write("installed", "");
+        fixture.Write("upstream.json", new JsonObject { ["channel"] = OsUpdate.Channel }.ToJsonString());
+        fixture.Write("release", "VERSION=\"44 (Kinoite)\"\nOSTREE_VERSION='44.20261012.0'\n");
+        fixture.Write("updates/operation.json", """{"stage":"Complete","message":"Reboot to finish"}""");
+        var runtime = new OsRuntime();
+        var updater = new OsUpdate(fixture.PathOf("updates"),fixture.PathOf("upstream.json"),fixture.PathOf("installed"),
+            runtime,new DurableFiles(),fixture.Root,fixture.PathOf("release"));
+        const string source = "ostree-image-signed:docker://" + OsUpdate.Channel;
+        static JsonObject Slot(string commit) => new()
+        {
+            ["image"]=null, ["incompatible"]=true,
+            ["ostree"]=new JsonObject { ["stateroot"]="default", ["checksum"]=commit, ["deploySerial"]=0 }
+        };
+        static JsonObject Row(string commit, bool booted, bool staged) => new()
+        {
+            ["checksum"]=commit, ["serial"]=0, ["osname"]="default", ["booted"]=booted, ["staged"]=staged,
+            ["version"]=staged ? "45.20261228" : "44.20261012.1", ["container-image-reference"]=source,
+            ["container-image-reference-digest"]="sha256:"+new string(staged?'b':'a',64),
+            ["requested-local-packages"]=new JsonArray("gpu-local"), ["regenerate-initramfs"]=true
+        };
+        var slots = new JsonObject { ["booted"]=Slot("running"), ["rollback"]=Slot("older") };
+        var raw = new JsonObject { ["status"]=slots, ["spec"]=new JsonObject { ["image"]=null } };
+        var running = Row("running",true,false);
+        var deployments = new JsonArray(Row("older",false,false),running);
+        var rpm = new JsonObject { ["deployments"]=deployments };
+        var writes = new List<string>();
+        runtime.OnRun=(command,_)=>Task.FromResult(Encoding.UTF8.GetBytes((command[0]=="bootc" ? raw : rpm).ToJsonString()));
+        runtime.Logged=(command,_,_,_)=>{writes.Add(string.Join(' ',command));return Task.CompletedTask;};
+        var status=await updater.Observe();
+        Verify.That(JsonValues.Boolean(status["layered"]) && JsonValues.Text(status["current"]?["version"])=="44.20261012.1" &&
+            status["previous"]!=null && status["pending"]==null && JsonValues.Text(status["operation"]?["message"])!="Reboot to finish",
+            "The running and pinned layered deployments can share a digest, and old receipts never request a reboot");
+        foreach(var (field,bad) in new (string,JsonNode)[]{("serial",1),("osname","other"),("checksum","wrong"),("booted",false),
+            ("container-image-reference",source.Replace("signed","unverified")),("container-image-reference",source+"-other"),
+            ("container-image-reference-digest","")})
+        {
+            var original=running[field];running[field]=bad;
+            var blocked=await updater.Observe();
+            Verify.That(blocked["current"]==null && blocked["problem"]!=null && JsonValues.Text(blocked["releaseVersion"])=="44.20261012.0",
+                "Unmatched "+field+" permits only the display version");
+            await Verify.Reject(()=>updater.Execute("stage",user:0),"Unverified "+field+" blocks writes","verify");
+            running[field]=original;
+        }
+        Verify.That(writes.Count==0,"No command was authorized by a release label");
+        runtime.Exit=77;
+        await updater.Execute("check",user:0);
+        Verify.That(writes.Single()=="rpm-ostree upgrade --check","Exit 77 means no rpm-ostree update");
+        await Verify.Reject(()=>updater.Execute("stage",user:0),"Exit 77 is not success for writes","failed");
+        runtime.Exit=0;
+        var cached=new JsonObject { ["version"]="45.20261228", ["update-sha256"]="older", ["manifest-diff"]=new JsonObject() };
+        rpm["cached-update"]=cached;
+        Verify.That((await updater.Observe())["available"]==null,"Discard diffs for other deployments");
+        cached["update-sha256"]="running";
+        var candidate=(await updater.Observe())["available"];
+        Verify.That(JsonValues.Text(candidate?["version"])=="45.20261228" && candidate?["digest"]==null,"Show the matching candidate without reusing the installed digest");
+        await Verify.Reject(()=>updater.Execute("stage",user:0),"A successful exit cannot substitute for a queued deployment","no deployment");
+        writes.Clear();
+        runtime.Logged=(command,_,_,_)=>
+        {
+            writes.Add(string.Join(' ',command));
+            slots["staged"]=Slot("next");deployments.Insert(0,Row("next",false,true));
+            return Task.CompletedTask;
+        };
+        await updater.Execute("stage",user:0);
+        Verify.That(writes.Single()=="rpm-ostree upgrade" && JsonValues.Text((await updater.Observe())["pending"]?["version"])=="45.20261228",
+            "Stage via the signed layered origin without switching, resetting or rebooting");
+        await Verify.Reject(()=>updater.Execute("stage",user:0),"Layered queue is protected","queued");
+        deployments.RemoveAt(0);
+        await Verify.Reject(()=>updater.Execute("stage",user:0),"Missing staged metadata cannot allow overwrites","verify");
+        Directory.CreateDirectory(fixture.PathOf("xur-os-deploy"));
+        Verify.That(updater.PowerBlocked() && JsonValues.Boolean((await updater.Observe())["busy"]),
+            "A running native writer keeps the guard after losing its client");
+    }
+
     public static async Task Progress()
     {
         using var fixture=new Fixture();using var errors=new StringWriter();var path=fixture.PathOf("progress.json");var progress=new DownloadProgress(path,errors);
@@ -109,6 +193,21 @@ static class RuntimeTests
     sealed class OsRuntime:FakeRuntime
     {
         public Func<string[],Stream,int,CancellationToken,Task>? Logged;
-        public override Task RunLogged(string[] command,Stream log,int seconds,CancellationToken token=default)=>Logged!(command,log,seconds,token);
+        public int Exit { get; set; }
+        public override async Task<int> RunLogged(string[] command,Stream log,int seconds,CancellationToken token=default)
+        {
+            var split=Array.IndexOf(command,"--");
+            Verify.That(split>0 && command[0]=="systemd-run" && command.Contains("--pipe") && command.Contains("--wait")
+                && command.Contains("--collect") && command.Contains("--service-type=exec") &&
+                command.Contains("--property=RuntimeMaxSec="+(seconds-60)) &&
+                command.Contains("--property=RuntimeDirectory=xur-os-deploy")==!command.Contains("--check"),
+                "Wait on a bounded system service and retain a power guard only for writes");
+            var native=command[(split+1)..];
+            Verify.That(native[0] is "/usr/bin/bootc" or "/usr/bin/rpm-ostree",
+                "systemd executes the install_exec_t binary directly, with no wrapper or shell");
+            native[0]=Path.GetFileName(native[0]);
+            await Logged!(native,log,seconds,token);
+            return Exit;
+        }
     }
 }

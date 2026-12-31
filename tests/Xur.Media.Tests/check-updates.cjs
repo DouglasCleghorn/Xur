@@ -19,17 +19,19 @@ const fs=require('node:fs');
     await new Promise(r=>setTimeout(r,1000));
    }throw Error('OS operation timed out');
   }
-  await page.getByRole('heading',{name:'Operating system',exact:true}).locator('..').getByRole('button',{name:'Check for updates',exact:true}).click();
+  await page.locator('.updates[data-live=true]').waitFor();
+  await page.locator('#os-update').getByRole('button',{name:'Check for updates',exact:true}).click();
   await new Promise(r=>setTimeout(r,2000));let state=await idle();
   if(state.operation?.action!=='check'||state.operation?.stage!=='Complete')throw Error('Real upstream check did not complete');
-  await page.getByRole('button',{name:'Pause automatic updates',exact:true}).waitFor({state:'visible'});
-  await page.waitForFunction(()=>{const button=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Pause automatic updates');return button && !button.disabled;},null,{timeout:20000});
-  await page.getByRole('button',{name:'Pause automatic updates',exact:true}).click();await new Promise(r=>setTimeout(r,1000));state=await idle();
+  const automatic=checked=>page.getByRole('switch',{name:'Automatic OS updates',checked});
+  await automatic(true).click();await automatic(false).waitFor();state=await idle();
   if(state.automatic)throw Error('Pause did not persist');
-  await page.reload();await page.getByRole('button',{name:'Enable automatic updates',exact:true}).click();await new Promise(r=>setTimeout(r,1000));state=await idle();
+  await page.reload();await automatic(false).click();await automatic(true).waitFor();state=await idle();
   if(!state.automatic)throw Error('Enable did not persist');
   for(const [label,width,height] of [['desktop',1440,1000],['mobile',390,844]]){
-   await page.setViewportSize({width,height});await page.goto(base+'/updates');await page.screenshot({path:`.build/evidence/ui/updates-${label}.png`,fullPage:true});
+   await page.setViewportSize({width,height});await page.goto(base+'/updates');await page.locator('.updates[data-live=true]').waitFor();
+   await page.locator('#os-update .update-versions strong').first().waitFor();
+   await page.screenshot({path:`.build/evidence/ui/updates-${label}.png`,fullPage:true});
    if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))throw Error('Updates page overflows viewport');
   }
   const anonymous=await browser.newContext();

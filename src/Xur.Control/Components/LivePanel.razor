@@ -64,6 +64,7 @@
     [JSInvokable]
     public void Subscribe(string[] topics)
     {
+        Connection.SetVisible(topics.Length > 0);
         requested = topics.Where(t => t != null && Feed.Contains(t)).ToHashSet();
         // One-shot results belong to the requesting grids. Only accept opaque
         // scan IDs, bounded by the agent's concurrent scan limit.

@@ -74,7 +74,10 @@ public sealed class OsUpdates
         // A cached display snapshot can never authorize a deployment.
         var status=await Status(token);
         if(status.Busy)throw new InvalidOperationException("An OS update operation is already running.");
-        if(action is "stage" or "rollback" && (status.Pending!=null || status.RollbackQueued))
+        if(status.Problem!=null || status.Current==null)
+            throw new InvalidOperationException(status.Problem ?? "Cannot verify the running OS image.");
+        if(status.Pending?.DownloadOnly==true)throw new InvalidOperationException("The image was only downloaded. Check the deployment status.");
+        if(status.Pending!=null || status.RollbackQueued)
             throw new InvalidOperationException("An OS deployment is already queued. Reboot to finish.");
         if(action=="rollback" && status.Previous==null)throw new InvalidOperationException("No previous deployment is available.");
         var result=await run("systemd-run",["--unit=xur-os-manual","--collect","--no-block","--property=Type=oneshot",

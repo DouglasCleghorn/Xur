@@ -205,6 +205,15 @@ public sealed class LiveConnection(AuthenticationStateProvider authentication, L
     public bool Connected { get; private set; }
     public bool SignedOut => signedOut;
     public event Action? Changed;
+    public bool Visible { get; private set; } = true;
+    public event Action? VisibilityChanged;
+
+    public void SetVisible(bool visible)
+    {
+        if (Visible == visible) return;
+        Visible = visible;
+        VisibilityChanged?.Invoke();
+    }
 
     void EndSession(string id)
     {

@@ -1,5 +1,17 @@
 # Screenshot and artwork register
 
+- 2026-12-30. Private Updates captures from the working tree based on
+  `dc19e6d`, with browser regression captures refreshed on `227cd6d`.
+  Screenshots from the local Blazor Server fixture in
+  `.build/evidence/updates/*.png` cover installed versions with local packages,
+  staging failures, the next boot, scheduling, logs and the tool list.
+  Original browser captures are in
+  `~/.t3/userdata/browser-artifacts/browser-screenshot-localhost-*.png`.
+  The layout and font reviews in `.build/evidence/updates/.taste-skill/look/**/*.jpg`
+  cover 320 to 1440 pixels. All use simulated agent data and public version
+  labels. No host identifiers, private journal entries, credentials or user
+  data appear. Keep local and refresh when the update controls or shell change.
+
 - 2026-12-30. Local before and after comparison of the Links map on the
   working tree based on `dc19e6d`. The baseline shows the direct Links list
   before adding the map. `.build/evidence/links/topology/` contains
