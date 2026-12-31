@@ -134,7 +134,7 @@ public static class ProfileEndpoints
                     if(!int.TryParse(contextText,out var parsed))throw new InvalidOperationException("Enter a whole number for the serving context.");
                     contextTokens=parsed;
                 }
-                selections.Add(new(ids[i],recipes[i] ?? "",f["gpus-"+i].ToArray().Select(s=>s!).ToArray(),user,stationId,stationName,recipe?.UsesSeat==true?new StationDevices(f["primary-"+i]=="true",f["usb-"+i].Select(s=>s!).ToArray(),f["controller-"+i].Select(s=>s!).ToArray()):null,f["network-"+i].Select(s=>new NetworkShareMount(s!,!f["network-write-"+i].Contains(s))).ToArray(),contextTokens,MoonlightForm.Read(f,i,recipes[i])));
+                selections.Add(new(ids[i],recipes[i] ?? "",f["gpus-"+i].ToArray().Select(s=>s!).ToArray(),user,stationId,stationName,recipe?.UsesSeat==true?new StationDevices(f["primary-"+i]=="true",f["usb-"+i].Select(s=>s!).ToArray(),f["controller-"+i].Select(s=>s!).ToArray()):null,f["network-"+i].Select(s=>new NetworkShareMount(s!,!f["network-write-"+i].Contains(s))).ToArray(),contextTokens,MoonlightForm.Read(f,i,recipes[i]),recipe?.Kind=="SteamLink" && f["steam-link-auto-"+i]=="true"));
             }
             if(!long.TryParse(f["revision"],out var revision))throw new InvalidOperationException("Reload the profile form.");
             await manager.SaveSelection(f["id"].ToString(),revision,selections.ToArray(),f.ContainsKey("name")?f["name"].ToString():null);return Results.Redirect("/profiles");

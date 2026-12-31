@@ -23,7 +23,7 @@ if(args is ["--website-render",var websiteOutput]) { await ControlPanelRender.Ru
 if(args is ["--console-overlay-render",var overlayOutput]) { ConsoleKeyboardOverlayTests.Capture(overlayOutput);return; }
 var results = new List<string>();
 void Check(bool value,string name) { if(!value) throw new Exception(name); results.Add(name); }
-if(args is ["--moonlight"]){await MoonlightTests.Run(Check);Console.WriteLine(string.Join("\n",results));return;}
+if(args is ["--moonlight" or "--streaming-clients"]){await StreamingClientTests.Run(Check);Console.WriteLine(string.Join("\n",results));return;}
 if(args is ["--nvml",var fixture]){await NvmlTests.Driver(fixture,Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="NVML",passed=results}));return;}
 if(args is ["--files"]){await FileEndpointTests.Run(Check);await FolderSizeCacheTests.Run(Check);ClientLibraryTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Files",passed=results}));return;}
 if(args is ["--update-schedule"]){await UpdateScheduleTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="UpdateSchedule",passed=results}));return;}
@@ -83,7 +83,7 @@ WorkstationUpdateTests.Run(Check);
 await NvidiaDeviceTests.Run(Check);
 await NvLinkTopologyTests.Run(Check);
 StationStreamingTests.Run(Check);
-await MoonlightTests.Run(Check);
+await StreamingClientTests.Run(Check);
 Check(Xur.Agent.ServerPower.Configuration.Contains("--what=sleep ")&&!Xur.Agent.ServerPower.Configuration.Contains("--what=shutdown"),"Server sleep protection leaves reboot and shutdown available");
 Check(LocalConsole.WebAddresses([]).Contains("Waiting for network"),"Console explains network address acquisition instead of showing an empty list");
 Check(LocalConsole.WebAddresses(["https://192.0.2.1:8443/"]).Contains("192.0.2.1"),"Console shows acquired addresses immediately");

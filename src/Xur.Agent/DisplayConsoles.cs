@@ -75,7 +75,7 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
         {
             Workload? w;try{w=JsonSerializer.Deserialize<Workload>(await File.ReadAllTextAsync(p));}catch{continue;}
             if(w?.Recipe.UsesSeat!=true)continue;
-            var unit=w.Recipe.Kind=="Moonlight"?MoonlightRuntime.Unit(w.Id):"xur-station-"+w.Id+".service";
+            var unit=w.Recipe.IsStreamingClient?StreamingClientRuntime.Unit(w):"xur-station-"+w.Id+".service";
             var state=await SystemServices.State(unit,runner);
             if(state is "active" or "activating" or "deactivating")foreach(var pci in w.Gpus)result.Add(pci);
         }

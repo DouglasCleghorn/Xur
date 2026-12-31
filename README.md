@@ -10,10 +10,10 @@ Xur uses the upstream Bazzite KDE NVIDIA-open operating system, with a separate,
 signed application bundle for its web interface and workload manager.
 
 **Status: preview development.** Single-workstation gaming and Sunshine hosting
-have been exercised on RTX 3090 hardware. The native Moonlight client and cluster
-pairing still need a two-machine hardware test. Multiple workstations and USB/hub
-assignment are implemented; physical isolation and reboot acceptance testing are
-still in progress. See [current documentation and validation status](docs/README.md)
+have been exercised on RTX 3090 hardware. The Moonlight and Steam Link clients
+and cluster pairing still need two-machine hardware tests. Multiple workstations
+and USB/hub assignment are implemented. Physical isolation and reboot acceptance
+testing are still in progress. See [current documentation and validation status](docs/README.md)
 and [multiseat validation](docs/architecture/multiple-workstations.md).
 
 [Getting started](docs/usage/getting-started.md) ·
@@ -29,15 +29,16 @@ and [multiseat validation](docs/architecture/multiple-workstations.md).
 - **Run local or streamed desktops.** Assign a GPU and user to each workstation.
   Sunshine streams to Moonlight with required encryption. Named workstations keep
   pairing across profile changes, including GPU reassignment.
-- **Play on another Xur PC.** Load a [native Moonlight client](docs/usage/moonlight-client.md)
-  profile on the PC connected to your TV. It runs without a local workstation
-  or desktop login. Join servers you own to a
+- **Play on another Xur PC.** Load a [Steam Link client](docs/usage/steam-link-client.md)
+  for Steam Remote Play or a [Moonlight client](docs/usage/moonlight-client.md)
+  for Sunshine. Both run directly on the TV's GPU without a local workstation
+  or desktop login. With Moonlight, join servers you own to a
   [cluster](docs/architecture/clustering.md) for desktop discovery and automatic
   pairing, or connect directly to an external streaming server.
 - **Assign peripherals.** Choose USB devices or a hub and its supported input/audio
   descendants. Unique serial numbers follow port moves; devices without reliable
-  serials use their physical connection. A primary workstation or Moonlight client receives unassigned
-  input and built-in audio.
+  serials use their physical connection. A primary workstation or streaming
+  client receives unassigned input and built-in audio.
 - **Serve and test models.** Browse downloaded models, scan attached storage, copy
   active LLM endpoint URLs, test chat, and retain benchmark results with workload
   and sampled VRAM context. Model data persists between reboots.

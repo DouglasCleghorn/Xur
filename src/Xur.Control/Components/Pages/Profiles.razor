@@ -62,11 +62,11 @@ else
         @foreach(var w in state.Runtime.Instances)
         {
             var definition=Definition(w.Id);
-            <article class="runtime-row"><div><strong>@WorkloadName(w.Id)</strong><span class="secondary-text">@(definition?.Moonlight!=null?"Moonlight client":definition?.Recipe.Kind=="Workstation"?"Workstation":definition?.Recipe.Engine)</span></div>
+            <article class="runtime-row"><div><strong>@WorkloadName(w.Id)</strong><span class="secondary-text">@(definition?.Recipe.IsStreamingClient==true?definition.Recipe.Name:definition?.Recipe.Kind=="Workstation"?"Workstation":definition?.Recipe.Engine)</span></div>
                 <span class="state-label @(w.State=="running"?"running":"pending")">@w.State</span>
                 <details class="runtime-details"><summary>Details</summary>
                     @if(w.Pid>0) { <p>Process @w.Pid</p> }
-                    @if(definition?.Moonlight!=null && w.State=="exited") { <p>Moonlight closed. Load this profile again to reconnect.</p> }
+                    @if(definition?.Recipe.IsStreamingClient==true && w.State=="exited") { <p>@(definition.Recipe.Kind=="SteamLink"?"Steam Link":"Moonlight") closed. Load this profile again to reconnect.</p> }
                     @if(definition is {Recipe.UsesSeat:false}) { @if(definition.Recipe.Kind=="Container" && !T3CodeWorkload.Is(definition.Recipe) && !UnslothWorkload.Is(definition.Recipe) && definition.Recipe.Port>0) { <a href="@("/inference/"+definition.Route+"/")">Open service</a> } else if(definition.Recipe.Engine=="audio.cpp") { <a href="@("/inference/"+definition.Route+"/")">Open audio.cpp</a> } else if(definition.Recipe.Kind=="Model") { <code>/inference/@definition.Route/v1/</code> } }</details>
                 @if(definition!=null && T3CodeWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/t3-code">Connect to T3 Code</a> }
                 @if(definition!=null && UnslothWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/unsloth">Open Unsloth Studio</a> }

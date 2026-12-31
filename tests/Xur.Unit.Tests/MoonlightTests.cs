@@ -13,34 +13,39 @@ using Xur.Agent;
 using Xur.Control;
 using Xur.Domain;
 
-static class MoonlightTests
+static partial class StreamingClientTests
 {
     static readonly GpuDevice Gpu = new("0000:01:00.0","AMD","Display","amdgpu","",8192,[],[],["/dev/dri/card1"],["card1-HDMI-A-1"]);
     static StationAccount Account(Workload w)
     {
         var user=StationAccounts.Username(w);
-        return new(user,1005,"Xur Moonlight","/var/home/"+user);
+        return new(user,1005,w.Recipe.Name,"/var/home/"+user);
     }
     static readonly MoonlightSettings External = new("games.local",48089,"Steam Big Picture","2560x1440",120,45000);
-    static bool Direct(string[] args, Workload w, int index=1) =>
-        args.Contains("--property=PAMName=login") && args.Contains("--setenv=XDG_SEAT="+StationSeats.Seat(w.Id)) &&
+    static bool Direct(string[] args, Workload w, int index=1)
+    {
+        var steamLink=w.Recipe.Kind=="SteamLink";
+        var directory=Account(w).Home+(steamLink?SteamLinkPackage.Directory:MoonlightPackage.Directory);
+        return args.Contains("--property=PAMName=login") && args.Contains("--setenv=XDG_SEAT="+StationSeats.Seat(w.Id)) &&
         args.Contains("--setenv=QT_QPA_PLATFORM=eglfs") && args.Contains("--setenv=QT_QPA_EGLFS_INTEGRATION=eglfs_kms") &&
-        args.Contains("--setenv=QT_QPA_EGLFS_KMS_CONFIG="+Account(w).Home+MoonlightPackage.Directory+"/eglfs.json") &&
+        args.Contains("--setenv=QT_QPA_EGLFS_KMS_CONFIG="+directory+"/eglfs.json") &&
         args.Contains("--setenv=QT_QPA_EGLFS_NO_LIBINPUT=1") && args.Contains("--setenv=SDL_VIDEODRIVER=kmsdrm") &&
         args.Contains("--setenv=SDL_VIDEO_DRIVER=kmsdrm") && args.Contains("--setenv=SDL_KMSDRM_DEVICE_INDEX="+index) &&
-        args.Contains(Account(w).Home+MoonlightPackage.Directory+"/current/usr/bin/moonlight");
-    static bool NoDesktop(Commands fake) => !fake.Calls.SelectMany(a=>a).Any(a=>
-        a.Contains("kwin",StringComparison.OrdinalIgnoreCase) || a.Contains("flatpak",StringComparison.OrdinalIgnoreCase) ||
+        args.Contains(steamLink?"/usr/bin/flatpak":directory+"/current/usr/bin/moonlight");
+    }
+    static bool NoDesktop(Commands fake, string excludedClient="flatpak") => !fake.Calls
+        .Where(args=>!args.Any(a=>a.StartsWith("--unit=xur-console-"))).SelectMany(a=>a).Any(a=>
+        a.Contains("kwin",StringComparison.OrdinalIgnoreCase) || a.Contains(excludedClient,StringComparison.OrdinalIgnoreCase) ||
         a.Contains("xur-moonlight-display-") || a.Contains("--setenv=WAYLAND_DISPLAY=") || a.Contains("--setenv=DISPLAY=") ||
         a.Contains("plasma") || a.Contains("xur-station-") || a.Contains("sunshine"));
 
     public static async Task Run(Action<bool,string> check)
     {
-        var root = Path.GetFullPath(".build/evidence/moonlight-tests-" + Guid.NewGuid().ToString("N"));
+        var root = Path.GetFullPath(".build/evidence/streaming-client-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            var catalog = new RecipeCatalog(Path.GetFullPath("catalog/moonlight"),Path.GetFullPath("catalog/workstations"));
+            var catalog = new RecipeCatalog(Path.GetFullPath("catalog"));
             var recipe = catalog.Recipes.Single(r => r.Id == MoonlightSettings.RecipeId);
             var w = new Workload("seat", "TV", recipe, [Gpu.Pci], "tv", Devices:new(true), Moonlight:External);
             void Validate(Workload item) => ProfilePolicy.Validate(new("tv","TV",1,[item]),new("one",[Gpu],[]));
@@ -88,11 +93,11 @@ static class MoonlightTests
                 "Restore the selected client at boot without reopening a closed client after an agent restart");
             bool RejectDisplay(GpuDevice gpu)
             {
-                try{MoonlightRuntime.DisplayCard(gpu);return false;}catch(InvalidOperationException){return true;}
+                try{StreamingClientRuntime.DisplayCard(gpu);return false;}catch(InvalidOperationException){return true;}
             }
             check(RejectDisplay(Gpu with{Displays=[]}) && RejectDisplay(Gpu with{Displays=["card10-HDMI-A-1"]}) &&
                 RejectDisplay(Gpu with{Cards=["/tmp/card1"]}) &&
-                MoonlightRuntime.DisplayCard(Gpu with{Cards=["/dev/dri/card0","/dev/dri/card1"]})=="/dev/dri/card1",
+                StreamingClientRuntime.DisplayCard(Gpu with{Cards=["/dev/dri/card0","/dev/dri/card1"]})=="/dev/dri/card1",
                 "Only a connected DRM card belonging to the chosen GPU can take the seat");
             check(new[] { "https://example.org", "host:8443", "-other", "two computers", "host/evil", "x\n" }
                 .All(host => Reject(w with {Moonlight = External with {Host = host}})) &&
@@ -128,9 +133,10 @@ static class MoonlightTests
                 var changed=await manager.SaveSelection(saved.Id,saved.Revision,[new(selected.Id,recipe.Id,[Gpu.Pci],Devices:new(true),Moonlight:new())]);
                 check(changed.Workloads.Single().Id==selected.Id,"Changing a destination keeps this client's paired computers");
             }
-            await ProfileFlow(root,catalog,check);
+            await ProfileFlow(root,catalog,recipe,check);
+            await SteamLink(root,catalog,w,check);
             var fake = new Commands();
-            await new MoonlightRuntime(root,fake.Run).Launch(w,Gpu,account);
+            await new StreamingClientRuntime(root,fake.Run).Launch(w,Gpu,account);
             var prepare=fake.Calls.Single(a=>a.Contains(MoonlightPackage.Prepare));
             check(prepare.Contains("--wait") && !prepare.Contains("--property=PAMName=login") &&
                 prepare[^2]==account.Home+MoonlightPackage.Directory && prepare[^1]=="""{"device":"/dev/dri/card1"}""" &&
@@ -141,15 +147,15 @@ static class MoonlightTests
             await NativeCommands(root,w,check);
             await Handoff(root,w,fake,check);
             fake = new Commands { Paired=false };
-            await new MoonlightRuntime(root,fake.Run).Launch(w,Gpu,account);
-            check(Direct(fake.Calls.Single(a=>a.Contains(MoonlightRuntime.ExternalPair)),w) && NoDesktop(fake) && !fake.Calls.Any(a=>a.Contains("--pin")),
+            await new StreamingClientRuntime(root,fake.Run).Launch(w,Gpu,account);
+            check(Direct(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.ExternalPair)),w) && NoDesktop(fake) && !fake.Calls.Any(a=>a.Contains("--pin")),
                 "An external server keeps its interactive pairing prompt");
             fake = new Commands();
             var moved=Gpu with {Cards=["/dev/dri/card0","/dev/dri/card12"], Displays=["card12-DP-1"]};
-            await new MoonlightRuntime(root,fake.Run).Launch(w with {Moonlight=new()},moved,account);
+            await new StreamingClientRuntime(root,fake.Run).Launch(w with {Moonlight=new()},moved,account);
             check(!fake.Calls.Any(a=>a.Contains("list")||a.Contains("stream")) && NoDesktop(fake) &&
                 fake.Calls.Single(a=>a.Contains(MoonlightPackage.Prepare))[^1]=="""{"device":"/dev/dri/card12"}""" &&
-                Direct(fake.Calls.Single(a=>a.Contains("--unit="+MoonlightRuntime.Unit(w.Id))),w,12),
+                Direct(fake.Calls.Single(a=>a.Contains("--unit="+StreamingClientRuntime.Unit(w))),w,12),
                 "The picker follows DRM renumbering for Qt and SDL without starting a desktop");
             await Protocol(root,w,check);
         }
@@ -189,7 +195,7 @@ static class MoonlightTests
             File.ReadAllText(path+"/eglfs.json").Trim()=="""{"device":"/dev/dri/card12"}""",
             "Changing DRM cards rewrites the EGLFS device and preserves native pairings");
         var client=bin+"/moonlight";
-        Task<ProcessResult> ExternalPrompt()=>Processes.Run("/bin/bash",["-c",MoonlightRuntime.ExternalPair,"xur",client,..w.Moonlight!.StreamArguments()]);
+        Task<ProcessResult> ExternalPrompt()=>Processes.Run("/bin/bash",["-c",StreamingClientRuntime.ExternalPair,"xur",client,..w.Moonlight!.StreamArguments()]);
         var external=await ExternalPrompt();
         check(external.ExitCode==0 && external.StandardOutput.StartsWith("<pair><games.local:48089><stream><games.local:48089><Steam Big Picture>"),
             "The external pairing dialog hands the display back before streaming with the original app argument");
@@ -198,9 +204,9 @@ static class MoonlightTests
         check(rejected.ExitCode!=0 && !rejected.StandardOutput.Contains("stream"),"An unconfirmed external pairing cannot start a stream");
     }
 
-    static async Task ProfileFlow(string root,RecipeCatalog catalog,Action<bool,string> check)
+    static async Task ProfileFlow(string root,RecipeCatalog catalog,Recipe recipe,Action<bool,string> check)
     {
-        using var store=new ProfileStore(Path.Combine(root,"forms"));
+        using var store=new ProfileStore(Path.Combine(root,"forms-"+recipe.Kind));
         var runtime=new Runtime();
         var manager=new ProfileManager(store,runtime,new Gateway(),catalog);
         var empty=await manager.Create();
@@ -217,16 +223,19 @@ static class MoonlightTests
             using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false}){BaseAddress=new Uri(app.Urls.Single())};
             using var request=new FormUrlEncodedContent([
                 new("id",empty.Id),new("revision",empty.Revision.ToString()),
-                new("workloadId",""),new("recipe","moonlight-client"),new("gpus-0",Gpu.Pci),new("primary-0","true"),
-                new("moonlight-target-0","picker"),new("controller-0","controller:"+new string('f',64)),
+                new("workloadId",""),new("recipe",recipe.Id),new("gpus-0",Gpu.Pci),new("primary-0","true"),
+                new("moonlight-target-0","picker"),new("steam-link-auto-0","true"),new("controller-0","controller:"+new string('f',64)),
                 new("workloadId",""),new("recipe","gaming-workstation"),new("gpus-1",Runtime.Other.Pci),
                 new("stationId",""),new("stationName","Desk"),new("stationUser","temporary")]);
             using var response=await http.PostAsync("/profiles/save",request);
             check(response.StatusCode==HttpStatusCode.Redirect,"Saving a mixed client profile does not require the workstation account service");
             var profile=(await manager.State()).Profiles.Single();
-            check(profile.Workloads is [{Moonlight.Picker:true,User:null,Devices.Primary:true,Devices.Controllers.Length:1},
-                {Recipe.Kind:"Workstation",Name:"Desk",User.Temporary:true}] && (await manager.Stations()).Length==1,
-                "Form rows bind display devices to the client and the only workstation identity to the desktop");
+            check(profile.Workloads is [{User:null,Devices.Primary:true,Devices.Controllers.Length:1} receiver,
+                {Recipe.Kind:"Workstation",Name:"Desk",User.Temporary:true}] && (await manager.Stations()).Length==1 &&
+                receiver.Recipe.Id==recipe.Id && (recipe.Kind=="SteamLink"
+                    ? receiver is {SteamLinkAutoConnect:true,Moonlight:null}
+                    : receiver is {SteamLinkAutoConnect:false,Moonlight.Picker:true}),
+                recipe.Name+" binds its own settings and devices without a workstation identity");
             async Task Apply(ProfilePlan plan)
             {
                 await manager.Apply(new(plan.Id,plan.Digest));await manager.Wait();
@@ -240,7 +249,7 @@ static class MoonlightTests
             check(reload.Steps.Any(s=>s.Kind=="Start" && s.WorkloadId==id) && reload.Steps.Any(s=>s.Kind=="Keep" && s.WorkloadId!=id),
                 "Reloading a closed client leaves an unchanged desktop running");
             await Apply(reload);
-            check(runtime.Running[id].InstanceId!=before.InstanceId && runtime.Running.Count==2,"Reload starts a fresh Moonlight instance");
+            check(runtime.Running[id].InstanceId!=before.InstanceId && runtime.Running.Count==2,"Reload starts a fresh "+recipe.Name+" instance");
             await Apply(await manager.PreviewUnload());
             check(runtime.Running.Count==0,"Unloading a mixed profile stops the client and workstation");
         }
@@ -254,29 +263,30 @@ static class MoonlightTests
         var tools=Directory.CreateDirectory(root+"/tools").FullName;
         File.WriteAllText(tools+"/kmscon","");File.WriteAllText(tools+"/client","");
         var consoles=new DisplayConsoles(receipts,root+"/run",fake.Run,()=>Task.FromResult(new[]{Gpu}),tools,root+"/sys");
-        var runtime=new MoonlightRuntime(root,fake.Run);
+        var runtime=new StreamingClientRuntime(root,fake.Run);
         await consoles.FinishHandoff(Gpu.Pci);
-        check(!await runtime.Closed(w.Id) && fake.ConsoleStarts==0 && (await runtime.Inspect(w))?.State=="running",
-            "A standalone display suppresses the local console while Moonlight is running");
-        fake.Active.Remove(MoonlightRuntime.Unit(w.Id));
-        check(await runtime.Closed(w.Id),"Closing the native client releases the only display owner");
+        check(!await runtime.Closed(w) && fake.ConsoleStarts==0 && (await runtime.Inspect(w))?.State=="running",
+            "A standalone display suppresses the local console while "+w.Recipe.Name+" is running");
+        fake.Active.Remove(StreamingClientRuntime.Unit(w));
+        check(await runtime.Closed(w),"Closing the native client releases the only display owner");
         await consoles.Release(Gpu.Pci);
-        await runtime.StopUnits(w.Id);
+        await runtime.StopUnits(w);
         await consoles.FinishHandoff(Gpu.Pci);
-        check(!fake.Active.Contains(MoonlightRuntime.Unit(w.Id)) && fake.ConsoleStarts==1 && NoDesktop(fake),
+        bool DirectOnly(Commands commands)=>w.Recipe.Kind=="SteamLink"?SteamLinkOnly(commands):NoDesktop(commands);
+        check(!fake.Active.Contains(StreamingClientRuntime.Unit(w)) && fake.ConsoleStarts==1 && DirectOnly(fake),
             "After the client closes the local console starts once");
-        foreach(var stage in new[]{"prepare","list","start","exit"})
+        foreach(var stage in w.Recipe.Kind=="SteamLink"?new[]{"prepare","start","exit"}:new[]{"prepare","list","start","exit"})
         {
             fake=new Commands{FailAt=stage};
             var attempt=new DisplayConsoles(receipts,root+"/run",fake.Run,()=>Task.FromResult(new[]{Gpu}),tools,root+"/sys");
             var failed=false;
             await attempt.Release(Gpu.Pci);
-            try{await new MoonlightRuntime(root,fake.Run).Launch(w,Gpu,Account(w));}
+            try{await new StreamingClientRuntime(root,fake.Run).Launch(w,Gpu,Account(w));}
             catch(InvalidOperationException e){failed=stage!="list" || e.Message.Contains("KMSDRM on /dev/dri/card1");}
             finally{await attempt.FinishHandoff(Gpu.Pci);}
-            check(failed && NoDesktop(fake) && fake.ConsoleStarts==1 &&
-                fake.Calls.Count(a=>a.Contains("stream"))==(stage is "prepare" or "list"?0:1),
-                "A Moonlight "+stage+" failure returns the console without a fallback or second client");
+            check(failed && DirectOnly(fake) && fake.ConsoleStarts==1 &&
+                fake.Calls.Count(a=>a.Contains("--unit="+StreamingClientRuntime.Unit(w)))==(stage is "prepare" or "list"?0:1),
+                "A "+w.Recipe.Name+" "+stage+" failure returns the console without a fallback or second client");
         }
     }
 
@@ -353,15 +363,15 @@ static class MoonlightTests
             check((await local.Resolve(target,transport:seat.Transport)).Address=="192.168.2.3:48089",
                 "Cluster launch resolves the live desktop and its non-default port");
             var fake=new Commands{Paired=false};
-            await new MoonlightRuntime(root+"/2",fake.Run,seat.Transport).Launch(workload with{Moonlight=target},Gpu,Account(workload));
+            await new StreamingClientRuntime(root+"/2",fake.Run,seat.Transport).Launch(workload with{Moonlight=target},Gpu,Account(workload));
             check(approvals.Count==1 && approvals[0].Address==local.Local.Node.Address && approvals[0].NodeId==local.Local.Node.Id &&
                 approvals[0].StationId=="7" && approvals[0].Pin?.Length==4 && fake.Calls.Any(a=>a.Contains("stream")&&a.Contains("192.168.2.3:48089")) &&
-                Direct(fake.Calls.Single(a=>a.Contains(MoonlightRuntime.PairDialog)),workload) && NoDesktop(fake) &&
+                Direct(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.PairDialog)),workload) && NoDesktop(fake) &&
                 fake.Calls.FindIndex(a=>a.Contains("stop")) < fake.Calls.FindLastIndex(a=>a.Contains("list")),
                 "A cluster profile pairs automatically and verifies the saved client before streaming");
             fake=new Commands{Paired=false,ClosePairEarly=true};
             bool interrupted=false;
-            try {await new MoonlightRuntime(root+"/2",fake.Run,seat.Transport).Launch(workload with{Moonlight=target},Gpu,Account(workload));}
+            try {await new StreamingClientRuntime(root+"/2",fake.Run,seat.Transport).Launch(workload with{Moonlight=target},Gpu,Account(workload));}
             catch(InvalidOperationException){interrupted=true;}
             check(interrupted && fake.Calls.Any(a=>a.Contains("stop")) && !fake.Calls.Any(a=>a.Contains("stream")),
                 "Closing the native pairing window early cancels the approval and prevents streaming");
@@ -418,8 +428,8 @@ static class MoonlightTests
             if(args.Contains("--unit=xur-moonlight-pair-seat.service") && !ClosePairEarly)return dialog.Task;
             if(exe=="systemd-run" && args.FirstOrDefault(a=>a.StartsWith("--unit=")) is {} unit)
             {
-                if(args.Contains(MoonlightPackage.Prepare))return Task.FromResult(new ProcessResult(FailAt=="prepare"?1:0,""));
-                if(unit.StartsWith("--unit=xur-moonlight-client-") && FailAt is "start" or "exit")
+                if(args.Contains(MoonlightPackage.Prepare)||args.Contains(SteamLinkPackage.Prepare))return Task.FromResult(new ProcessResult(FailAt=="prepare"?1:0,""));
+                if(unit.Contains("-client-") && FailAt is "start" or "exit")
                     return Task.FromResult(new ProcessResult(FailAt=="start"?1:0,""));
                 if(unit.StartsWith("--unit=xur-console-"))ConsoleStarts++;
                 Active.Add(unit[7..]);

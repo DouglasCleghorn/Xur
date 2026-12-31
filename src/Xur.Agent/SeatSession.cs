@@ -38,7 +38,7 @@ internal static class SeatSession
     {
         // Do not touch a user if client setup failed before registering a
         // seat (for example, a conflicting local account or a missing display).
-        var ownsSession=w.Recipe.Kind!="Moonlight" || StationSeats.Registered(w.Id);
+        var ownsSession=!w.Recipe.IsStreamingClient || StationSeats.Registered(w.Id);
         var user=StationAccounts.Username(w);
         var identity=ownsSession?HostAccount.Find(user):null;
         if(identity is {} account)

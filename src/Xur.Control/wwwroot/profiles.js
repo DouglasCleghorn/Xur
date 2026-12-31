@@ -77,7 +77,7 @@
   function open(filter=''){
    const version=++request;clearTimeout(timer);render(filter);if(select.name!=='recipe')return;
    const row=select.closest('.workload-editor'),engine=row.querySelector('.catalog-engine').value;
-   if(engine==='audio.cpp'||engine==='Moonlight'||engine==='Workstation'||engine==='Podman'||engine==='Unsloth'||engine==='XLeRobot')return;
+   if(usesSeat(engine)||engine==='audio.cpp'||engine==='Podman'||engine==='Unsloth'||engine==='XLeRobot')return;
    timer=setTimeout(async()=>{
     try{
      const models=await api('search?engine='+encodeURIComponent(engine)+'&q='+encodeURIComponent(filter));
@@ -124,7 +124,7 @@
    if(userRow?.isConnected){const select=userRow.querySelector('[name=stationUser]');select.value=account.username;select.dispatchEvent(new CustomEvent('choices-changed'));}userDialog.close();
   }catch(e){message.textContent=e.message;message.hidden=false;}finally{submit.disabled=false;}
  });
- const renumber=()=>[...rows.children].forEach((row,i)=>{row.querySelectorAll('[data-moonlight]').forEach(s=>s.name='moonlight-'+s.dataset.moonlight+'-'+i);row.querySelectorAll('.gpu-choices select').forEach(s=>s.name='gpus-'+i);row.querySelectorAll('.station-usb,.station-usb-settings input').forEach(s=>s.name='usb-'+i);row.querySelectorAll('.station-controller').forEach(s=>s.name='controller-'+i);row.querySelector('.station-primary').name='primary-'+i;row.querySelectorAll('.network-folder').forEach(s=>s.name='network-'+i);row.querySelectorAll('.network-folder-write').forEach(s=>s.name='network-write-'+i);});
+ const renumber=()=>[...rows.children].forEach((row,i)=>{row.querySelector('.steam-link-settings input').name='steam-link-auto-'+i;row.querySelectorAll('[data-moonlight]').forEach(s=>s.name='moonlight-'+s.dataset.moonlight+'-'+i);row.querySelectorAll('.gpu-choices select').forEach(s=>s.name='gpus-'+i);row.querySelectorAll('.station-usb,.station-usb-settings input').forEach(s=>s.name='usb-'+i);row.querySelectorAll('.station-controller').forEach(s=>s.name='controller-'+i);row.querySelector('.station-primary').name='primary-'+i;row.querySelectorAll('.network-folder').forEach(s=>s.name='network-'+i);row.querySelectorAll('.network-folder-write').forEach(s=>s.name='network-write-'+i);});
  function usbChoices(row){
   const primary=row.querySelector('.station-primary');
   // Disabled checkboxes need hidden fields to retain saved selections on submit.
@@ -144,7 +144,8 @@
   if(!rows.querySelector('.station-primary:checked:not(:disabled)'))row.querySelector('.station-primary').checked=true;
   usbChoices(row);
  }
- const usesSeat=kind=>kind==='Workstation'||kind==='Moonlight';
+ const streamingClient=kind=>kind==='Moonlight'||kind==='SteamLink';
+ const usesSeat=kind=>kind==='Workstation'||streamingClient(kind);
  function adjustable(recipe){return ['Unsloth','llama.cpp','QEngine'].includes(recipe?.dataset.engine);}
  function gpuLimits(recipe,count){
   const data=recipe?.dataset,memory=data?.memoryByCount?.split(',').map(Number);
@@ -163,7 +164,7 @@
   const compatible=(option,vendor,total=count)=>option.dataset.compute==='true'&&(!vendor||option.dataset.vendor===vendor)&&
    (flexible&&!qengine||Number(option.dataset.memory)>=Number(memory?.[total-1]||recipe.dataset.memory));
   selectors.forEach((select,index)=>{
-   const label=select.closest('label'),title=recipe?.dataset.kind==='Moonlight'?'Display GPU':'GPU '+(index+1);
+   const label=select.closest('label'),title=streamingClient(recipe?.dataset.kind)?'Display GPU':'GPU '+(index+1);
    label.firstChild.textContent=title;
    const others=[...rows.querySelectorAll('.gpu-choices select')].filter(s=>s!==select).map(s=>s.value);
    const peerVendor=selectors.find(s=>s!==select&&s.value)?.selectedOptions[0]?.dataset.vendor;
@@ -177,7 +178,7 @@
    // Newly added GPU rows still receive an available default.
    if(!select.value&&(assignDefaults||select.dataset.cleared!=='true')){
     const available=[...select.options].filter(o=>o.value&&!o.hidden&&!o.disabled);
-    const preferred=available.find(o=>recipe.dataset.kind==='Moonlight'?o.dataset.connected==='true':o.dataset.vendor===recipe.dataset.vendor)??available[0];
+    const preferred=available.find(o=>streamingClient(recipe.dataset.kind)?o.dataset.connected==='true':o.dataset.vendor===recipe.dataset.vendor)??available[0];
     if(preferred){delete select.dataset.cleared;select.value=preferred.value;select.dispatchEvent(new Event('change'));}
    }
    enhance(select);
@@ -198,7 +199,7 @@
    else mode.textContent=count===0?'Runs on CPU.':nvidia?'At least one NVIDIA GPU required.':'Use GPUs from the same vendor.';
   }
   row.querySelector('.gpu-empty').hidden=!(usesSeat(recipe?.dataset.kind) && count>0 && ![...group.querySelectorAll('option')].some(o=>o.value&&!o.hidden&&!o.disabled));
-  row.querySelector('.moonlight-display-warning').hidden=recipe?.dataset.kind!=='Moonlight'||!selectors[0]?.value||selectors[0].selectedOptions[0]?.dataset.connected==='true';
+  row.querySelector('.client-display-warning').hidden=!streamingClient(recipe?.dataset.kind)||!selectors[0]?.value||selectors[0].selectedOptions[0]?.dataset.connected==='true';
   renumber();hint(row);
  }
  function refreshGpus(){for(const row of rows.children)gpus(row,undefined,false);}
@@ -276,7 +277,8 @@
   row.querySelector('.recipe-choice').hidden=seat;row.querySelector('.station-devices').hidden=!seat;
   const devices=row.querySelector('.station-devices');
   devices.open=station||!!devices.querySelector(':scope > [role=alert],.station-controller:checked,.station-usb:checked');
-  row.querySelector('.station-primary-label').textContent=engine==='Moonlight'?'Primary client':'Primary workstation';
+  row.toggleAttribute('data-client',streamingClient(engine));
+  row.querySelector('.station-primary-label').textContent=streamingClient(engine)?'Primary client':'Primary workstation';
   for(const control of row.querySelectorAll('[name=stationUser],[name=stationName],[name=stationId]'))control.disabled=!station;
   const primary=row.querySelector('.station-primary');primary.disabled=!seat;if(!seat)primary.checked=false;usbChoices(row);
   row.querySelector('.station-user-choice').hidden=!station||!!row.querySelector('[name=stationId]').value;row.querySelector('.station-new-name').hidden=!station||!!row.querySelector('[name=stationId]').value;row.querySelector('.station-identity-choice').hidden=!station;
@@ -286,9 +288,10 @@
    if(!option.value)option.textContent=station?'Select workstation':engine==='Unsloth'?'Select Unsloth':engine==='Podman'?'Select container':engine==='XLeRobot'?'Select robot':'Select model';
   }
   if(select.selectedOptions[0]?.hidden)select.value='';
-  if(engine==='Unsloth' && !select.value)select.value=[...select.options].find(o=>o.value&&!o.hidden)?.value??'';
+  if((seat||engine==='Unsloth') && !select.value)select.value=[...select.options].find(o=>o.value&&!o.hidden)?.value??'';
   moonlight(row,engine==='Moonlight');
-  if(seat)select.value=[...select.options].find(o=>o.value===(engine==='Moonlight'?'moonlight-client':'gaming-workstation')&&!o.hidden)?.value??'';
+  const steam=row.querySelector('.steam-link-settings');
+  steam.hidden=steam.disabled=engine!=='SteamLink';
   select.dispatchEvent(new CustomEvent('choices-changed'));
  }
  function savedModelOptions(row){
@@ -378,7 +381,7 @@
    const select=row.querySelector('[name=recipe]');select.value='';
    select.querySelectorAll('[data-remote]').forEach(option=>option.remove());
    const gpu=row.querySelector('.gpu-choices select');
-   if(event.target.value==='Moonlight' && gpu?.selectedOptions[0]?.dataset.connected==='false')gpu.value='';
+   if(streamingClient(event.target.value) && gpu?.selectedOptions[0]?.dataset.connected==='false')gpu.value='';
    row.querySelector('.model-options').replaceChildren();error(row,'');filterRecipes(row);gpus(row);refreshGpus();
    if(usesSeat(event.target.value))defaultPrimary(row);
   }
@@ -401,6 +404,7 @@
   const row=template.cloneNode(true);row.querySelector('[name=workloadId]').value='';row.querySelectorAll('.network-folder-choices input').forEach(input=>{input.checked=false;if(input.type==='hidden')input.remove();});row.querySelector('[name=stationId]').value='';row.querySelector('[name=stationName]').value='';row.querySelectorAll('.station-devices input').forEach(input=>input.checked=false);row.querySelector('[name=recipe]').value='';row.querySelector('.catalog-engine').value='Workstation';row.querySelector('[name=stationUser] option[value=legacy]')?.remove();row.querySelector('[name=stationUser]').value='temporary';
   const fields=row.querySelector('.moonlight-settings');
   const defaults={target:'picker',host:'',port:'47989',app:'Desktop',resolution:'1920x1080',fps:'60',bitrate:''};
+  row.querySelector('.steam-link-settings input').checked=false;
   fields.querySelectorAll('[data-moonlight]').forEach(control=>control.value=defaults[control.dataset.moonlight]);
   row.querySelector('.gpu-choices').replaceChildren();row.querySelector('.model-options').replaceChildren();rows.append(row);initialize(row);defaultPrimary(row);renumber();refreshGpus();
   row.querySelector('.catalog-engine').nextElementSibling.querySelector('[role=combobox]').focus();

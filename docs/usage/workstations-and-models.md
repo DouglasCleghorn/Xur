@@ -14,9 +14,10 @@ Steam game copies use automatic [block sharing](steam-storage.md) on Btrfs or
 reflink-enabled XFS storage. User files remain independently writable; Steam
 still downloads each user's installation before sharing runs.
 
-To **receive** a stream on this PC, use a [Moonlight client profile](moonlight-client.md).
-The client runs independently of the local workstation list. It supports
-external servers and automatic pairing between Xur servers you own.
+To **receive** a stream on this PC, use a [Steam Link client](steam-link-client.md)
+for Steam Remote Play or a [Moonlight client](moonlight-client.md) for
+Sunshine. Both run independently of the local workstation list. Moonlight
+supports external servers and automatic pairing between Xur servers you own.
 
 To **host** a stream, load a Workstation profile, install Moonlight on the client,
 and add this machine's address.

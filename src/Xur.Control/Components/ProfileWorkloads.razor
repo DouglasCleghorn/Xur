@@ -10,6 +10,10 @@
                 · @ProfileDisplay.Devices(w, Runtime)
             </small>
         }
+        else if (w.Recipe.Kind=="SteamLink")
+        {
+            <small>@(w.SteamLinkAutoConnect ? "Connect automatically in Steam Link" : "Choose a computer in Steam Link") · @ProfileDisplay.Devices(w, Runtime)</small>
+        }
         else
         {
             <small>@(w.Recipe.Kind == "Workstation" ? "Workstation · " + UserName(w.User) : w.Recipe.Engine) · @ProfileDisplay.Devices(w, Runtime)</small>

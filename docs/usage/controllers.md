@@ -1,15 +1,17 @@
 # Controllers and workstation assignments
 
-In **Profiles → Edit**, each workstation has an **Individual controllers** list.
+In **Profiles → Edit**, each workstation, [Steam Link client](steam-link-client.md)
+and [Moonlight client](moonlight-client.md) has an **Individual controllers**
+list under **Controllers, USB devices, hubs and audio**.
 Pair controllers with the Xbox Wireless Adapter, turn them on, then reload the
-editor. Select one or more controllers for each workstation and save the profile.
+editor. Select one or more controllers for each session and save the profile.
 Load it through the normal profile review to apply the assignments.
 
 For example, one Xbox One / Series adapter can serve two controllers assigned to
 the gaming workstation and another controller assigned to the studio workstation.
-Each controller belongs to one workstation at a time. Multiple workstations still
-require separate GPUs and Unix users. The receiver stays attached to the host;
-Xur grants each desktop only its allocated input interfaces.
+Each controller belongs to one session at a time. Multiple sessions require
+separate GPUs and Unix users. The receiver stays attached to the host.
+Xur grants each session only its allocated input interfaces.
 
 Individual selections take priority over USB receiver and hub assignments. They
 also apply to the primary workstation. Identifiable controllers without an

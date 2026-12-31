@@ -23,12 +23,12 @@ public static class StationSeats
         if(uid<1000 || own.Length!=1 || own[0].Workload.Recipe.Kind!="Workstation")return null;
         var station=own[0];return new(uid,StationAccounts.Username(station.Workload),station.Workload.Id,Seat(station.Workload.Id));
     }
-    public static Dictionary<string,string> DisplayOwners()=>Intentions().Where(w=>w.Recipe.Kind=="Workstation" || w.Recipe.Kind=="Moonlight" && Registered(w.Id))
+    public static Dictionary<string,string> DisplayOwners()=>Intentions().Where(w=>w.Recipe.Kind=="Workstation" || w.Recipe.IsStreamingClient && Registered(w.Id))
         .SelectMany(w=>w.Gpus.Select(gpu=>(gpu,w.Id))).GroupBy(p=>p.gpu).ToDictionary(g=>g.Key,g=>g.First().Id);
     internal static async Task<Workload[]> Clients(CancellationToken stop)
     {
         await gate.WaitAsync(stop);
-        try{return Sessions().Select(s=>s.Workload).Where(w=>w.Recipe.Kind=="Moonlight").ToArray();}
+        try{return Sessions().Select(s=>s.Workload).Where(w=>w.Recipe.IsStreamingClient).ToArray();}
         finally{gate.Release();}
     }
     static async Task Run(string exe,string[] args)

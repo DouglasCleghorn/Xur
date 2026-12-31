@@ -94,10 +94,14 @@ and Moonlight pairing, or choose New workstation to enter its name and user.
 Manage shared identities on Workstations. USB input/audio follow explicit
 assignments, while the primary receives unassigned input and built-in audio.
 
-Choose [Moonlight client](moonlight-client.md) for a standalone receiver.
+Choose [Steam Link client](steam-link-client.md) for Steam Remote Play.
+Select the GPU connected to the TV, then pair with your gaming PC in Steam
+Link. Enable automatic connection to open the selected computer on launch.
+Both streaming clients use the same controller and audio rules as a workstation.
+
+Choose [Moonlight client](moonlight-client.md) to receive a Sunshine stream.
 Select a connected display GPU and a remote computer, or choose a computer
-in Moonlight. Xur manages local pairing storage. The client shares the same
-controller and audio allocation rules as a workstation. Changes to the
+in Moonlight. Xur manages local pairing storage. Changes to the
 destination or stream quality restart the client and preserve its pairing keys.
 
 For a new workstation, the User selector offers existing local desktop accounts,

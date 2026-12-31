@@ -1,0 +1,14 @@
+{
+  "id": "steam-link-client",
+  "name": "Steam Link client",
+  "image": "host:steam-link",
+  "command": [],
+  "port": 0,
+  "healthPath": "",
+  "vendor": "Display",
+  "gpuCount": 1,
+  "memoryMiB": 0,
+  "description": "Play games from a computer running Steam Remote Play on a connected display with local controllers and audio.",
+  "kind": "SteamLink",
+  "engine": "SteamLink"
+}

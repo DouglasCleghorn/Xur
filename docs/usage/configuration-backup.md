@@ -51,8 +51,9 @@ and build files separately too. Hardware-bound identity keys may not be portable
 
 The ZIP retains profiles and the host's Sunshine pairing records, including the
 marker used to clean up cluster pairings. It excludes cluster membership credentials
-and standalone Moonlight client data. Back up each client's private
-`/var/home/xurmoon…` directory separately to preserve preferences and paired
+and standalone streaming client data. Back up each client's private
+`/var/home/xurmoon…` (Moonlight) or `/var/home/xursteam…` (Steam Link)
+directory separately to preserve preferences and paired
 computers. Keep its keys private and restore the account with its original
 UID and home permissions. Remove the old cluster membership and
 [rejoin a restored server](moonlight-client.md) with a new invitation. Review
