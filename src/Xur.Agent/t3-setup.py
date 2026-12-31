@@ -406,6 +406,33 @@ def events(response):
 
 
 def probe(model, provider):
+    # Only describe the failure category. URLs, exception text and response
+    # bodies can contain credentials or private model output.
+    try:
+        probe_tools(model, provider)
+    except urllib.error.HTTPError as error:
+        error.close()
+        if error.code in (404, 405, 501):
+            if provider == "codex":
+                raise SetupError("This endpoint does not offer the Responses API required by Codex. Try OpenCode for Chat Completions.") from None
+            raise SetupError("OpenCode requires a Chat Completions endpoint. Check the model server's API support.") from None
+        if error.code in (401, 403):
+            raise SetupError("Xur denied access to the model. Reconnect it to refresh the inference key.") from None
+        if error.code in (400, 422):
+            raise SetupError("The model server rejected the tool-call check. Check its tool parser and chat template.") from None
+        raise SetupError("The model endpoint could not complete the request. Check the workload logs and retry.") from None
+    except (OSError, http.client.HTTPException) as error:
+        reason = error.reason if isinstance(error, urllib.error.URLError) else error
+        if isinstance(reason, ssl.SSLError):
+            raise SetupError("T3 could not establish a secure connection to Xur. Check the manager certificate and system clock.") from None
+        if isinstance(reason, TimeoutError):
+            raise SetupError("The model compatibility check timed out. Check the workload and retry.") from None
+        raise SetupError("T3 could not reach Xur's HTTPS listener. Check network access from the T3 runtime to the host.") from None
+    except (ValueError, TypeError, AttributeError):
+        raise SetupError("The model returned an invalid tool-call stream. Check its tool parser and chat template.") from None
+
+
+def probe_tools(model, provider):
     nonce = secrets.token_hex(6)
     prompt = "Call xur_check with value '" + nonce + "'. After the tool result, repeat its value."
     function = dict(name="xur_check", description="Return the supplied value.", parameters={"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"], "additionalProperties": False})

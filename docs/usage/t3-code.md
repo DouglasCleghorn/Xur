@@ -138,11 +138,12 @@ For provider-specific prerequisites, see
 1. Wait for **OpenCode** or **Codex** setup in **Coding accounts and harnesses**.
 2. Enable T3 Code and load a profile containing the desired language-model workload.
    Saved but unloaded models remain listed with a link to review profiles.
-3. Open Xur at its HTTPS LAN or Tailscale address, reachable from the container.
-   Choose the exact **Served model** ID, harness, and serving context limit.
-   Xur discovers IDs from `/v1/models`; a name such as DeepSeek 1017 is a display
-   label, not an assumed API ID. The context limit is filled from engine metadata
-   when available; otherwise enter the limit configured for that server.
+3. Open Xur at its HTTPS LAN or Tailscale address. Choose the exact **Served
+   model** ID from `/v1/models`, the harness and the serving context limit.
+   For QEngine, choose **OpenCode**. The served ID can be as short as `model`
+   even when the workload shows the full checkpoint name. Leave the context
+   limit blank to use the reported limit, or enter the server's configured
+   limit if Xur cannot detect it.
 4. Choose **Connect to T3**. Xur checks a streamed tool call and its returned
    result from inside the T3 container, using the actual TLS and inference path.
    A failure leaves the connection disabled and explains what to check.
@@ -150,11 +151,12 @@ For provider-specific prerequisites, see
    When updating an existing OpenCode connection, let current work finish before
    refreshing; T3 may retain its helper process until it has been idle briefly.
 
-OpenCode uses streaming Chat Completions. Codex requires streaming Responses
-API tool calls; exposing `/v1/models` alone does not establish compatibility.
-Serving tool parsers and chat templates must also support the model. A successful
-probe establishes basic protocol compatibility, not coding quality or support
-for images, every tool schema, reasoning controls or very long conversations.
+**Ready** means Xur can read the model list. OpenCode uses streaming Chat
+Completions. Codex requires streaming Responses API tool calls. If the server
+offers only Chat Completions, use OpenCode. The server's tool parser and chat
+template must also support the model. The check covers a basic tool exchange.
+It cannot predict coding quality or support for images, every tool schema,
+reasoning controls or very long conversations.
 
 Each connection has its own provider entry, configuration and inference-only
 credential. Codex local-model settings use a separate home from the subscription
@@ -171,10 +173,15 @@ key. Keys appear in **Settings → Manage API keys** as `coding` access; revokin
 one disables subsequent requests. They have no expiry until revoked. Existing
 in-flight requests are not cancelled by key revocation.
 
+T3 reaches Xur's HTTPS listener directly on an active host IP address covered
+by the manager certificate. You can open the page through Tailscale even when
+the T3 container cannot resolve the Tailscale name. If setup reports that no
+current address matches, check the host's network configuration and certificate.
+
 Local-model requests pass through Xur's authenticated inference endpoint and
-the gateway's workload identity checks. The T3 helper trusts Xur's public TLS
-certificate without disabling certificate validation; no private server key is
-copied. Xur stores only credential hashes and key IDs. The usable model key and
+the gateway's workload identity checks. T3 verifies the host address using
+Xur's public TLS certificate. The private server key stays on Xur.
+Xur stores only credential hashes and key IDs. The usable model key and
 provider configs stay in T3's private persistent home, so back up and protect that
 volume like the projects and account credentials it contains.
 

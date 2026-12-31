@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.parse
 from unittest.mock import patch
 
@@ -474,6 +475,34 @@ time.sleep(600)
                     with self.assertRaises(helper.SetupError):
                         helper.probe(dict(modelId="deepseek-1017"), "codex")
                     self.assertEqual(len(calls), 1)
+
+    def test_model_probe_errors_are_actionable_and_do_not_echo_private_data(self):
+        private = "NEVER-EXPOSE"
+        def http_error(status):
+            return urllib.error.HTTPError("https://xur.test/" + private, status, private, {}, io.BytesIO(private.encode()))
+        for provider, error, hint in [
+            ("codex", http_error(404), "Responses API required by Codex. Try OpenCode"),
+            ("opencode", http_error(405), "Chat Completions"),
+            ("opencode", http_error(403), "denied access"),
+            ("opencode", http_error(400), "tool parser"),
+            ("opencode", http_error(503), "workload logs"),
+            ("opencode", urllib.error.URLError(helper.ssl.SSLCertVerificationError(private)), "certificate"),
+            ("opencode", urllib.error.URLError(ConnectionRefusedError(private)), "network access"),
+            ("codex", TimeoutError(private), "timed out"),
+        ]:
+            with self.subTest(provider=provider, hint=hint), patch.object(helper, "request", side_effect=error):
+                with self.assertRaises(helper.SetupError) as rejected:
+                    helper.probe(dict(modelId="model"), provider)
+                self.assertIn(hint, str(rejected.exception))
+                self.assertNotIn(private, str(rejected.exception))
+
+    def test_invalid_tool_arguments_do_not_expose_model_output(self):
+        call = dict(id="call-1", function=dict(name="xur_check", arguments="NEVER-EXPOSE"))
+        events = [dict(choices=[dict(delta=dict(tool_calls=[call]), finish_reason="tool_calls")])]
+        with patch.object(helper, "request", return_value=stream(events)):
+            with self.assertRaisesRegex(helper.SetupError, "invalid tool-call stream") as rejected:
+                helper.probe(dict(modelId="model"), "opencode")
+            self.assertNotIn("NEVER-EXPOSE", str(rejected.exception))
 
     def test_rejects_non_streaming_success_and_foreign_tool_result(self):
         response = stream([])

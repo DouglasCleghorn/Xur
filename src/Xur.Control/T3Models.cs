@@ -15,15 +15,15 @@ public sealed class T3Models
     readonly HttpClient gateway;
     readonly ApiKeys keys;
     readonly Func<T3SetupRequest,Task<T3SetupState>> setup;
-    readonly Func<string> certificate;
+    readonly Func<T3ManagerEndpoint> resolveManager;
     readonly SemaphoreSlim gate=new(1);
     readonly object sync=new();
     T3Connection[] connections;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     public T3Models(string directory,Func<CancellationToken,Task<ProfileState>> observe,Func<CancellationToken,Task<BackendRoute[]>> routes,HttpClient gateway,ApiKeys keys,
-        Func<T3SetupRequest,Task<T3SetupState>> setup,Func<string> certificate)
+        Func<T3SetupRequest,Task<T3SetupState>> setup,Func<T3ManagerEndpoint> resolveManager)
     {
-        path=Path.Combine(directory,"t3-connections.json");this.observe=observe;this.routes=routes;this.gateway=gateway;this.keys=keys;this.setup=setup;this.certificate=certificate;
+        path=Path.Combine(directory,"t3-connections.json");this.observe=observe;this.routes=routes;this.gateway=gateway;this.keys=keys;this.setup=setup;this.resolveManager=resolveManager;
         connections=File.Exists(path)?JsonSerializer.Deserialize<T3Connection[]>(File.ReadAllText(path),json)??[]:[];
     }
     public T3Connection[] Connections(){lock(sync)return connections.ToArray();}
@@ -89,13 +89,12 @@ public sealed class T3Models
     public static string ValidateOrigin(string origin)
     {
         if(!Uri.TryCreate(origin,UriKind.Absolute,out var uri)||uri.Scheme!="https"||uri.UserInfo.Length>0||uri.AbsolutePath!="/"||uri.Query.Length>0||uri.Fragment.Length>0||uri.IsLoopback)
-            throw new InvalidOperationException("Use Xur's HTTPS LAN or Tailscale address, reachable from the T3 container.");
+            throw new InvalidOperationException("Use Xur's HTTPS LAN or Tailscale address.");
         return uri.GetLeftPart(UriPartial.Authority);
     }
     public async Task<T3Connection> Connect(T3ModelConnectRequest request)
     {
         if(request.Harness is not ("opencode" or "codex")||!ProfilePolicy.EntityIdentifier(request.WorkloadId))throw new InvalidOperationException("Choose a local model and harness.");
-        var origin=ValidateOrigin(request.Origin);
         await gate.WaitAsync();
         try
         {
@@ -106,7 +105,8 @@ public sealed class T3Models
             var contextTokens=request.ContextTokens==0?reportedContext:request.ContextTokens;
             if(contextTokens is <1024 or >2097152||reportedContext>0&&contextTokens>reportedContext)throw new InvalidOperationException("Set a context limit between 1,024 tokens and the model's serving limit.");
             var id="xur_"+Canonical.Hash(new{w.Id,w.Fingerprint,request.ModelId,request.Harness})[..24];
-            var model=new T3ModelSetup(id,w.Name,request.ModelId,origin+"/api/t3-code/inference/"+id+"/v1","",certificate(),contextTokens);
+            var manager=resolveManager();
+            var model=new T3ModelSetup(id,w.Name,request.ModelId,manager.Origin+"/api/t3-code/inference/"+id+"/v1","",manager.Certificate,contextTokens);
             var existing=Connections().FirstOrDefault(c=>c.Id==id&&c.Configured&&keys.List().Any(k=>k.Id==c.KeyId&&k.RevokedAt==null&&(k.ExpiresAt==null||k.ExpiresAt>DateTimeOffset.UtcNow)));
             if(existing!=null&&(await setup(new("connection-status",request.Harness,Model:model))).State=="Configured")return existing;
             var key=keys.Create(new("T3 · "+w.Name[..Math.Min(w.Name.Length,60)],"coding",0));
@@ -161,7 +161,6 @@ public sealed class T3Models
     }
     public static void Map(WebApplication app,Appliance appliance,ProfileManager profiles,HttpClient gateway,HttpClient admin,ApiKeys keys,LiveFeed? live=null)
     {
-        using var cert=LocalTls.Load(appliance.StateDirectory);var certificate=cert.ExportCertificatePem();
         var setupClient=LocalClient.Create(Path.Combine(appliance.RunDirectory,"agent.sock"));setupClient.Timeout=TimeSpan.FromMinutes(5);
         app.Lifetime.ApplicationStopped.Register(setupClient.Dispose);
         var models=new T3Models(appliance.StateDirectory,profiles.State,async ct=>await admin.GetFromJsonAsync<BackendRoute[]>("/routes",ct)??[],gateway,keys,async request=>
@@ -169,7 +168,7 @@ public sealed class T3Models
             using var response=await setupClient.PostAsJsonAsync("/t3-code/setup",request);
             if(!response.IsSuccessStatusCode)throw new InvalidOperationException("T3 setup is unavailable. Finish any current setup, then retry.");
             return await response.Content.ReadFromJsonAsync<T3SetupState>()??throw new InvalidOperationException("Invalid T3 setup response.");
-        },()=>certificate);
+        },()=>T3ManagerEndpoint.Resolve(appliance));
         async Task<IResult> Safe(Func<Task<object>> action)
         {
             if(appliance.Installer)return Results.Conflict();
@@ -182,8 +181,8 @@ public sealed class T3Models
         app.MapGet("/api/t3-code/models",(CancellationToken stop)=>Safe(()=>Available(stop)));
         app.MapPost("/api/t3-code/connect",(HttpContext context,T3ModelConnectRequest request)=>Safe(async()=>
         {
-            // The browser may choose a reachable Xur address, but cannot turn this
-            // credential-bearing request into an arbitrary outbound request.
+            // The browser origin checks the caller only. T3's credential-bearing
+            // endpoint is always selected from this server's certified addresses.
             var origin=ValidateOrigin(request.Origin);
             if(!Uri.TryCreate("https://"+context.Request.Host,UriKind.Absolute,out var current)||new Uri(origin).Host!=current.Host||new Uri(origin).Port!=current.Port)
                 throw new InvalidOperationException("Open Xur at its LAN or Tailscale HTTPS address before connecting a model.");

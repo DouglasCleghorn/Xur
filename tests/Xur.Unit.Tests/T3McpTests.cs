@@ -18,10 +18,11 @@ static class T3McpTests
             var lan=IPAddress.Parse("192.0.2.10");var v6=IPAddress.Parse("2001:db8::10");
             names.AddIpAddress(v6);names.AddIpAddress(lan);request.CertificateExtensions.Add(names.Build());
             using var cert=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),DateTimeOffset.UtcNow.AddDays(1));
-            check(T3Mcp.ContainerOrigin(cert,[IPAddress.Loopback,v6,lan],8443)=="https://192.0.2.10:8443","Container MCP uses a certificate-covered live host IP and direct TLS port without MagicDNS");
-            check(T3Mcp.ContainerOrigin(cert,[v6],9443)=="https://[2001:db8::10]:9443","Container MCP handles IPv6 and custom manager ports");
-            try{T3Mcp.ContainerOrigin(cert,[IPAddress.Loopback,IPAddress.Parse("192.0.2.11")],8443);throw new Exception("Accepted an uncertified address");}
-            catch(InvalidOperationException){check(true,"Container MCP rejects stale certificate addresses and loopback without disabling TLS checks");}
+            var manager=T3ManagerEndpoint.Resolve(cert,[IPAddress.Loopback,v6,lan],8443);
+            check(manager.Origin=="https://192.0.2.10:8443"&&manager.Certificate==cert.ExportCertificatePem(),"T3 models and MCP use a live host IP and its public TLS certificate without MagicDNS");
+            check(T3ManagerEndpoint.Resolve(cert,[v6],9443).Origin=="https://[2001:db8::10]:9443","T3 handles IPv6 and custom manager ports");
+            try{T3ManagerEndpoint.Resolve(cert,[IPAddress.Loopback,IPAddress.Parse("192.0.2.11")],8443);throw new Exception("Accepted an uncertified address");}
+            catch(InvalidOperationException){check(true,"T3 rejects stale certificate addresses and loopback without disabling TLS checks");}
         }
         var root=Path.GetFullPath(".build/evidence/t3-mcp-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
