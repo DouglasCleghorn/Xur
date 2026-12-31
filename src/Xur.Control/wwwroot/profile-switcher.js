@@ -23,14 +23,14 @@
  function textNode(tag,text,className){const el=document.createElement(tag);el.textContent=text;if(className)el.className=className;return el;}
  function render(){
   list.replaceChildren();const term=search.value.toLocaleLowerCase(),busy=['Applying','Cancelling','Failed'].includes(state.operation?.stage);
-  const profiles=state.profiles.filter(p=>(p.name+' '+p.workloads.map(w=>w.name+' '+w.recipe.name).join(' ')).toLocaleLowerCase().includes(term)).sort((a,b)=>Number(state.active?.id===b.id)-Number(state.active?.id===a.id)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const profiles=state.profiles.filter(p=>(p.name+' '+p.workloads.map(w=>[w.name,w.recipe.name,state.seatNames?.[w.seatId]].join(' ')).join(' ')).toLocaleLowerCase().includes(term)).sort((a,b)=>Number(state.active?.id===b.id)-Number(state.active?.id===a.id)||a.name.localeCompare(b.name,undefined,{numeric:true}));
   for(const p of profiles){
    const loaded=state.active?.id===p.id,button=textNode('button','','switcher-choice'+(loaded?' is-loaded':''));button.type='button';button.dataset.profileId=p.id;button.disabled=busy||(loaded&&loadedCompletely()&&p.revision===state.active.revision);
    const identity=textNode('span','');identity.append(textNode('strong',p.name));
    for(const w of p.workloads){
     const workload=textNode('span','','profile-workload');
     const kind=w.recipe.kind==='Workstation'?'Workstation · '+(w.user?.temporary?'Temporary user':w.user?.username??'Default user'):w.recipe.engine;
-    workload.append(textNode('span',w.name||w.recipe.name),textNode('small',[kind,deviceLabel(w)].filter(Boolean).join(' · ')));
+    workload.append(textNode('span',w.name||w.recipe.name),textNode('small',[kind,state.seatNames?.[w.seatId],deviceLabel(w)].filter(Boolean).join(' · ')));
     identity.append(workload);
    }
    if(!p.workloads.length)identity.append(textNode('small','No workloads configured'));

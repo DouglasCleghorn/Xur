@@ -12,9 +12,10 @@ Sunshine service or Xur cluster.
    Play**. Keep Steam running and put both computers on the same network for
    discovery.
 2. On the receiving PC, open **Profiles**, create or edit a profile and
-   choose **Steam Link client**. Under **Display GPU**, select the GPU wired
-   to the TV. Each simultaneous client or workstation needs its own GPU.
-3. The primary session receives unassigned input and built-in audio. Use
+   choose **Steam Link client**. Select the TV's [seat](seats.md) or use
+   **Custom hardware → Display GPU** to select the GPU wired to the TV.
+   Each simultaneous client or workstation needs its own GPU.
+3. The primary session receives unassigned input and built-in audio. For custom hardware, use
    **Controllers, USB devices, hubs and audio** to change
    [device assignments](controllers.md). Have a keyboard or controller
    available at the TV for setup.

@@ -1,0 +1,143 @@
+@page "/seats"
+@inject ProfileManager Manager
+@inject Appliance Device
+<PageTitle>Seats · Xur</PageTitle>
+<HeadContent><link rel="stylesheet" href="/@Assets["seats.css"]" /></HeadContent>
+<div class="seats-page">
+    <header class="page-heading">
+        <div><h1>Seats</h1>
+            <p>Group a display GPU, controllers and USB devices for use across <a href="/profiles">profiles</a>.</p>
+        </div>
+        @if(!Editing && state!=null){<a class="button" href="/seats?edit=new">New seat</a>}
+    </header>
+    @if(Error!=null || Edit!=null && Edit!="new" && selected==null){<p class="notice error" role="alert">@(Error??"This seat no longer exists.")</p>}
+    @if(Deleted){<p class="notice" role="status">Seat deleted.</p>}
+    @if(Busy){<p class="notice" role="status">Seat changes are paused during a profile switch. <a href="/profiles">Check progress</a></p>}
+    @if(Device.Installer){<p>Seats are available after installation.</p>}
+    else if(state==null){<p class="notice error" role="alert">Could not load seats and displays. <a href="/seats">Try again</a></p>}
+    else if(Editing)
+    {
+        var linked=selected==null?[]:Linked(selected);
+        var active=selected!=null && Loaded(selected)!=null;
+        var displays=state.Runtime.Gpus.Where(g=>g.Cards is {Length:>0}).ToArray();
+        var conflicts=selected==null?new Dictionary<string,string>():SeatDisplay.Conflicts(linked,selected.Id,devices);
+        <form class="seat-form panel" action="/seats/save" method="post" data-conflicts="@JsonSerializer.Serialize(conflicts)">
+            <AntiforgeryToken />
+            <input type="hidden" name="id" value="@selected?.Id" />
+            <input type="hidden" name="revision" value="@(selected?.Revision??0)" />
+            <h2>@(selected==null?"New seat":"Edit seat")</h2>
+            <div class="seat-fields">
+                <label>Seat name<input name="name" required maxlength="80" value="@selected?.Name" placeholder="Living room" autocomplete="off" /></label>
+                <label>Display GPU<select name="gpu" required>
+                    <option value="">Select a GPU</option>
+                    @if(selected!=null && !displays.Any(g=>g.Pci==selected.Gpu))
+                    { <option value="@selected.Gpu" selected>GPU unavailable (@selected.Gpu)</option> }
+                    @foreach(var gpu in displays)
+                    {
+                        <option value="@gpu.Pci" selected="@(gpu.Pci==selected?.Gpu || selected==null && displays.Length==1)">@SeatDisplay.Display(gpu,gpu.Pci) · @gpu.Pci</option>
+                    }
+                </select><small class="seat-display-detail"></small></label>
+                <p>All displays and display audio on this GPU belong to the seat. USB audio follows its device or hub.</p>
+            </div>
+            @if(displays.Length==0){<p class="error" role="alert">No display GPU detected. <a href="/diagnostics">Check Diagnostics</a></p>}
+            <div class="seat-peripherals">
+                <PeripheralChoices Inventory="devices" Selected="@(selected==null?null:new StationDevices(false,selected.Usb,selected.Controllers))" />
+            </div>
+            @if(linked.Length>0 || active)
+            {
+                <div class="seat-impact">
+                    @if(linked.Length>0){<p>Changes apply to @string.Join(", ",linked.Select(p=>p.Name)) on the next profile load.</p>}
+                    @if(active){<p>The loaded profile keeps its current hardware until you reload or switch profiles.</p>}
+                </div>
+            }
+            <p class="notice error seat-error" role="alert" tabindex="-1" hidden></p>
+            <div class="actions">
+                <button disabled="@Busy">@(selected==null?"Create seat":"Save changes")</button>
+                @if(seats.Length>0){<a class="button quiet" href="/seats">Cancel</a>}
+            </div>
+        </form>
+        @if(selected!=null)
+        {
+            @if(linked.Length>0 || active)
+            { <p class="secondary-text">To delete this seat, remove it from saved profiles and unload it first.</p> }
+            else
+            {
+                <details class="seat-delete">
+                    <summary>Delete seat</summary>
+                    <form action="/seats/delete" method="post">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="id" value="@selected.Id" />
+                        <input type="hidden" name="revision" value="@selected.Revision" />
+                        <p>Delete “@selected.Name”? This removes its hardware assignment. Workstations and paired computers are kept.</p>
+                        <button class="secondary danger-text" disabled="@Busy">Confirm deletion</button>
+                    </form>
+                </details>
+            }
+        }
+        <script src="/@Assets["seats.js"]" defer></script>
+    }
+    else
+    {
+        @if(seats.FirstOrDefault(s=>s.Id==Saved) is {} saved)
+        { <p class="notice" role="status">Saved @saved.Name. Choose this seat in the <a href="/profiles">profile editor</a>.</p> }
+        @if(devices.Errors.Length>0){<p class="notice" role="alert">Device inventory is incomplete. Check connections before editing.</p>}
+        <section class="seat-roster" aria-label="Saved seats">
+            <div class="seat-columns" aria-hidden="true"><span>Seat and display</span><span>Controllers and USB</span><span>Used in</span></div>
+            @foreach(var seat in seats)
+            {
+                var profiles=Linked(seat);
+                var gpu=state.Runtime.Gpus.FirstOrDefault(g=>g.Pci==seat.Gpu && g.Cards is {Length:>0});
+                <article class="seat-row" id="@seat.Id">
+                    <div class="seat-key">
+                        <h2>@seat.Name</h2>
+                        <span class="@(gpu?.Displays is {Length:>0}?"secondary-text":"seat-warning")">@SeatDisplay.Display(gpu,seat.Gpu)</span>
+                        @if(Loaded(seat) is {} workload)
+                        {
+                            <p class="seat-active">Loaded with @workload.Name</p>
+                            @if(workload.Fingerprint!=seat.Assign(workload).Fingerprint)
+                            { <small>Reload @(state.Active!.Name) to apply changes.</small> }
+                        }
+                    </div>
+                    <div class="seat-devices">
+                        <h3>Controllers and USB</h3>
+                        @foreach(var name in SeatDisplay.Devices(seat,devices)){<span>@name</span>}
+                        @if(seat.Usb.Length+seat.Controllers.Length==0){<span class="secondary-text">No devices selected</span>}
+                    </div>
+                    <div class="seat-profile-links">
+                        <h3>Used in</h3>
+                        @foreach(var p in profiles){<a href="/profiles/edit?id=@p.Id">@p.Name</a>}
+                        @if(profiles.Length==0){<a href="/profiles">Choose in a profile</a>}
+                    </div>
+                    <a class="button secondary" href="/seats?edit=@seat.Id" aria-label="Edit @seat.Name">Edit</a>
+                </article>
+            }
+        </section>
+        <p class="secondary-text">Each seat can run one workstation, Steam Link client or Moonlight client at a time.</p>
+    }
+</div>
+@code {
+    [SupplyParameterFromQuery(Name="edit")] public string? Edit {get;set;}
+    [SupplyParameterFromQuery(Name="saved")] public string? Saved {get;set;}
+    [SupplyParameterFromQuery(Name="deleted")] public bool Deleted {get;set;}
+    [SupplyParameterFromQuery(Name="error")] public string? Error {get;set;}
+    ProfileState? state;
+    SeatDefinition[] seats=[];
+    SeatDefinition? selected;
+    StationDeviceInventory devices=new([],[],[]);
+    bool Busy=>state?.Operation is {Stage:not ("Complete" or "Cancelled")};
+    bool Editing=>seats.Length==0 || Edit=="new" || selected!=null;
+    Profile[] Linked(SeatDefinition seat)=>state!.Profiles.Where(p=>p.Workloads.Any(w=>w.SeatId==seat.Id)).ToArray();
+    Workload? Loaded(SeatDefinition seat)=>state?.Active?.Workloads.FirstOrDefault(w=>w.SeatId==seat.Id);
+    protected override async Task OnInitializedAsync()
+    {
+        if(Device.Installer)return;
+        try
+        {
+            state=await Manager.State();
+            seats=await Manager.Seats();
+            selected=seats.FirstOrDefault(s=>s.Id==Edit);
+            devices=await SeatInventory.Read(Device);
+        }
+        catch(Exception e) when(e is HttpRequestException or OperationCanceledException){state=null;}
+    }
+}

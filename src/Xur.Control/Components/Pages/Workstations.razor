@@ -23,7 +23,7 @@ else
                 <label>User<select name="user"><option value="temporary">Temporary user</option>@foreach(var account in users) { <option value="@account.Key">@account.Value</option> }</select></label>
                 <button disabled="@busy">Create workstation</button>
             </form>
-            <p class="secondary-text">After creating a workstation, add it to a profile to assign its GPU and devices.</p>
+            <p class="secondary-text">Add the workstation to a profile to choose a <a href="/seats">seat</a> or assign custom hardware.</p>
             <details class="station-user-create"><summary>Add a user</summary><form class="station-add-user station-inline-form"><AntiforgeryToken /><label>Name<input name="name" required maxlength="60" /></label><button class="secondary">Add user</button><p role="status"></p></form></details>
         </div>
     </details>
@@ -61,13 +61,18 @@ else
                     <div><dt>User</dt><dd>@(w.User?.Temporary==true?"Temporary user":UserLabel(w))</dd></div>
                     <div><dt>GPU</dt><dd>@(station.Gpu?.DisplayName??"GPU unavailable")</dd></div>
                     <div><dt>Display</dt><dd>@(station.Stream?.Headless==true?"Virtual display":station.Gpu?.Displays is {Length:>0}?string.Join(", ",station.Gpu.Displays):"No display connected")</dd></div>
-                    <div><dt>@(station.Profiles.Length==1?"Profile":"Profiles")</dt><dd class="station-profile-links">@foreach(var profile in station.Profiles) { <a href="/profiles/edit?id=@profile.Id">@profile.Name</a> }</dd></div>
+                    <div><dt>@(station.Profiles.Length==1?"Profile":"Profiles")</dt><dd class="station-profile-links">
+                        @foreach(var profile in station.Profiles)
+                        {
+                            <a href="/profiles/edit?id=@profile.Id">@profile.Name@(profile.SeatName==null?"":" · "+profile.SeatName)</a>
+                        }
+                    </dd></div>
                 </dl>
                 </div>
                 @if(allocations.GetValueOrDefault(w.Id) is {} allocation) { @foreach(var problem in allocation.Problems) { <p class="notice error" role="alert">@problem</p> } }
                 @if(station.Stream?.Error!=null) { <p class="notice error" role="alert">@station.Stream.Error</p> }
             }
-            else { <p class="station-unassigned secondary-text">@DefinitionUser(entry.Definition). Add this workstation to a profile to choose its GPU and devices.</p> }
+            else { <p class="station-unassigned secondary-text">@DefinitionUser(entry.Definition). Add this workstation to a profile to choose its seat or custom hardware.</p> }
             <div class="station-tools">
                 @if(station!=null && w!=null && running)
                 {

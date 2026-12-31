@@ -38,6 +38,14 @@ the build host needs a C compiler and Linux input headers.
 
 ## USB and audio
 
+A [named seat](../usage/seats.md) binds one display GPU to controller and USB
+identities. A profile stores the seat ID and the resolved hardware for each
+workload. A hardware edit writes the seat and all affected profile revisions
+in one SQLite transaction. The loaded snapshot and previous revisions keep
+their original assignments. A primary with a named seat explicitly claims
+its USB selections. Custom primary USB selections remain dormant until the
+workload gives up the primary role.
+
 The profile editor offers individual devices, external hubs and one primary
 workstation. Hub assignments include input, controller/hidraw and audio
 interfaces of descendants. They do not grant raw USB, cameras, disks, or

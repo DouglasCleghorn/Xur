@@ -19,6 +19,7 @@ public static class ProfileDisplay
 
     public static string Devices(Workload workload, RuntimeObservation runtime) =>
         T3CodeWorkload.Is(workload.Recipe) ? "All GPUs (shared)" : workload.Gpus.Length == 0 ? "CPU" :
+        (workload.SeatName==null?"":workload.SeatName+" · ")+
         string.Join(", ", workload.Gpus.Select(id => runtime.Gpus.FirstOrDefault(g => g.Pci == id)?.DisplayName ?? id));
 
     public static string Name(Workload workload) => string.IsNullOrWhiteSpace(workload.Name) ? workload.Recipe.Name : workload.Name;

@@ -1,8 +1,9 @@
 # Controllers and workstation assignments
 
-In **Profiles → Edit**, each workstation, [Steam Link client](steam-link-client.md)
-and [Moonlight client](moonlight-client.md) has an **Individual controllers**
-list under **Controllers, USB devices, hubs and audio**.
+For a [named seat](seats.md), open **Seats → Edit → Individual controllers**.
+For **Custom hardware**, open **Profiles → Edit** and expand
+**Controllers, USB devices, hubs and audio** on a workstation,
+[Steam Link client](steam-link-client.md) or [Moonlight client](moonlight-client.md).
 Pair controllers with the Xbox Wireless Adapter, turn them on, then reload the
 editor. Select one or more controllers for each session and save the profile.
 Load it through the normal profile review to apply the assignments.

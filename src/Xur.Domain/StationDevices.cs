@@ -2,6 +2,14 @@ namespace Xur.Domain;
 
 // Persist identities, never Linux bus numbers, ALSA indices or /dev node names.
 public record StationDevices(bool Primary=false,string[]? Usb=null,string[]? Controllers=null);
+public sealed record SeatDefinition(string Id,string Name,long Revision,string Gpu,string[] Usb,string[] Controllers)
+{
+    public Workload Assign(Workload workload)
+    {
+        if(!workload.Recipe.UsesSeat)throw new InvalidOperationException("Only workstations and streaming clients can use a seat.");
+        return workload with {SeatId=Id, SeatName=Name, Gpus=[Gpu], Devices=new(workload.Devices?.Primary==true,Usb,Controllers)};
+    }
+}
 public record UsbPeripheral(string Id,string Name,string Identity,string Path,bool Hub,bool RootHub,
     string[] Ancestors,string[] Nodes,bool Storage=false,string? Serial=null);
 public record StationPeripheral(string Node,string Kind,string? UsbId=null,string? Gpu=null,string? Station=null,string? ControllerId=null);
@@ -11,9 +19,26 @@ public record StationDeviceAllocation(string WorkloadId,bool Primary,string[] Us
 
 public static class StationDevicePolicy
 {
+    public const string HubConflict="USB assignments overlap through a selected hub.";
+    // A primary's manual USB choices are saved for a future secondary role.
+    // A named seat always claims its own hardware, including when it is primary.
+    public static bool ClaimsUsb(Workload w)=>w.SeatId!=null || w.Devices?.Primary!=true;
+
+    public static void ValidateIds(string[] usb,string[] pads)
+    {
+        if(usb.Length>64||usb.Any(id=>id==null||!System.Text.RegularExpressions.Regex.IsMatch(id,@"\Ausb:[0-9a-f]{64}\z")))throw new InvalidOperationException("Select USB devices from the device inventory.");
+        if(pads.Length>64||pads.Any(id=>id==null||!System.Text.RegularExpressions.Regex.IsMatch(id,@"\Acontroller:[0-9a-f]{64}\z")))throw new InvalidOperationException("Select controllers from the device inventory.");
+    }
+
     public static void Validate(Workload[] workloads)
     {
         var stations=workloads.Where(w=>w.Recipe.UsesSeat).ToArray();
+        var seats=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var w in workloads.Where(w=>w.SeatId!=null))
+        {
+            if(!w.Recipe.UsesSeat || !ProfilePolicy.EntityIdentifier(w.SeatId))throw new InvalidOperationException("Choose a valid seat for a workstation or streaming client.");
+            if(!seats.Add(w.SeatId!))throw new InvalidOperationException("Each seat can be used only once in a profile.");
+        }
         if(stations.Count(w=>w.Devices?.Primary==true)>1)throw new InvalidOperationException("Choose one primary workstation or streaming client.");
         var users=new HashSet<int>();var assigned=new HashSet<string>(StringComparer.Ordinal);var controllers=new HashSet<string>(StringComparer.Ordinal);
         foreach(var w in workloads)
@@ -22,11 +47,9 @@ public static class StationDevicePolicy
             if(!w.Recipe.UsesSeat)continue;
             if(w.User is {Temporary:false} user&&!users.Add(user.Uid))throw new InvalidOperationException("Each running workstation needs a different user. Temporary users are separate for each workstation.");
             var usb=w.Devices?.Usb??[];
-            if(usb.Length>64||usb.Any(id=>id==null||!System.Text.RegularExpressions.Regex.IsMatch(id,@"^usb:[0-9a-f]{64}$")))throw new InvalidOperationException("Select USB devices from the device inventory.");
-            // A primary's saved selections are dormant until it becomes secondary.
-            if(w.Devices?.Primary!=true && usb.Any(id=>!assigned.Add(id)))throw new InvalidOperationException("A USB device or hub can belong to only one workstation or streaming client.");
             var pads=w.Devices?.Controllers??[];
-            if(pads.Length>64||pads.Any(id=>id==null||!System.Text.RegularExpressions.Regex.IsMatch(id,@"^controller:[0-9a-f]{64}$")))throw new InvalidOperationException("Select controllers from the device inventory.");
+            ValidateIds(usb,pads);
+            if(ClaimsUsb(w) && usb.Any(id=>!assigned.Add(id)))throw new InvalidOperationException("A USB device or hub can belong to only one workstation or streaming client.");
             if(pads.Any(id=>!controllers.Add(id)))throw new InvalidOperationException("A controller can belong to only one workstation or streaming client.");
         }
     }
@@ -43,7 +66,7 @@ public static class StationDevicePolicy
         var problems=stations.ToDictionary(w=>w.Id,_=>new List<string>());
         void Claim(string id,string station)
         {if(!claims.TryGetValue(id,out var owners))claims[id]=owners=[];owners.Add(station);}
-        foreach(var w in stations.Where(w=>w.Devices?.Primary!=true))
+        foreach(var w in stations.Where(ClaimsUsb))
         foreach(var id in w.Devices?.Usb??[])
         {
             var matches=inventory.Usb.Where(d=>d.Id==id).ToArray();
@@ -59,7 +82,7 @@ public static class StationDevicePolicy
             foreach(var item in inventory.Usb.Where(d=>d.Path==selected.Path||selected.Hub&&d.Ancestors.Contains(selected.Path)))Claim(item.Path,w.Id);
         }
         foreach(var conflict in claims.Where(c=>c.Value.Count>1))
-            foreach(var owner in conflict.Value)problems[owner].Add("USB assignments overlap through a selected hub.");
+            foreach(var owner in conflict.Value)problems[owner].Add(HubConflict);
         // Explicit controller assignments override a receiver/hub's default
         // owner. This is how one radio can serve several isolated desktops.
         var controllerOwners=new Dictionary<string,string>(StringComparer.Ordinal);

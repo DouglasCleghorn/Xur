@@ -1,9 +1,10 @@
 # Named workstations and Moonlight
 
 In a profile's workstation row, select **New workstation**, enter a name and pick
-a user. In another profile, select that same named workstation and choose its GPU.
+a user. In another profile, select that same named workstation and choose a
+[seat](seats.md) or a custom GPU.
 The workload ID, Sunshine state directory, certificate, paired clients and port
-remain the same. GPU allocations still belong to profiles.
+remain the same. Each profile can use different hardware for that workstation.
 
 Existing IDs are adopted without changing their pairing files. Separate existing
 IDs are not automatically merged: select the identity already paired in Moonlight

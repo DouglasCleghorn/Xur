@@ -32,8 +32,10 @@
     {
         var prior = State.Active?.Workloads.FirstOrDefault(w => w.Id == step.WorkloadId);
         var next = Plan.Target.Workloads.FirstOrDefault(w => w.Id == step.WorkloadId);
-        return (step.Kind == "Stop" ? prior ?? next : next ?? prior)
+        var workload = (step.Kind == "Stop" ? prior ?? next : next ?? prior)
             ?? State.Profiles.SelectMany(p => p.Workloads).FirstOrDefault(w => w.Id == step.WorkloadId);
+        return workload is { SeatId: {} id, SeatName: null } && State.SeatNames?.GetValueOrDefault(id) is {} name
+            ? workload with { SeatName=name } : workload;
     }
     IEnumerable<string> StoppedDesktops() => Plan.Steps.Where(s => s.Kind == "Stop").Select(Definition)
         .OfType<Workload>().Where(w => w.Recipe.Kind == "Workstation").Select(ProfileDisplay.Name).Distinct();

@@ -31,6 +31,7 @@ else if(state!=null && profile!=null)
         {
             var w=rows[i];var row=i;var primary=w==null || w.Devices?.Primary==true;var isStation=initialClient==null && w?.Recipe.Kind is null or "Workstation";var newStation=isStation && !stations.Any(s=>s.Id==w?.Id);
             var isClient=initialClient!=null || w?.Recipe.IsStreamingClient==true;
+            var currentSeat=seats.FirstOrDefault(s=>s.Id==w?.SeatId);
             <section class="panel workload-editor" data-client="@(isClient?"":null)">
                 <input type="hidden" name="workloadId" value="@w?.Id" />
                 <div class="workload-choice">
@@ -63,6 +64,24 @@ else if(state!=null && profile!=null)
                         }
                     </select></label>
                 </div>
+                <div class="seat-choice" hidden="@(!isStation && !isClient)">
+                    <label>Seat<select class="seat-picker" name="seat-@row" disabled="@(!isStation && !isClient)">
+                        <option value="">Custom hardware</option>
+                        @foreach(var seat in seats)
+                        {
+                            <option value="@seat.Id" selected="@(seat.Id==w?.SeatId)" data-revision="@seat.Revision" data-gpu="@seat.Gpu"
+                                data-devices="@string.Join(", ",SeatDisplay.Devices(seat,peripherals))"
+                                data-controllers="@string.Join(",",seat.Controllers)" data-usb="@string.Join(",",seat.Usb)">@seat.Name</option>
+                        }
+                        @if(w?.SeatId!=null && currentSeat==null)
+                        { <option selected value="@w.SeatId">Unavailable seat</option> }
+                    </select></label>
+                    <input class="seat-revision" type="hidden" name="seat-revision-@row" value="@currentSeat?.Revision" />
+                    <button type="button" class="secondary save-seat" hidden="@(currentSeat!=null)">Save as seat</button>
+                    <a class="manage-seats" href="/seats" target="_blank" rel="noopener">Manage seats</a>
+                    <div class="seat-summary" aria-live="polite" hidden><strong></strong><span></span></div>
+                    <p class="seat-issue error" role="alert" tabindex="-1" hidden></p>
+                </div>
                 <div class="station-identity-choice" hidden="@(!isStation)">
                     <label>Workstation<select name="stationId" class="searchable" data-placeholder="Select workstation…">
                         <option value="">New workstation</option>
@@ -92,7 +111,7 @@ else if(state!=null && profile!=null)
                         @if(!missing.ReadOnly) { <input type="hidden" class="network-folder-write" name="network-write-@row" value="@missing.ConnectionId" /> }
                     }
                 </details>
-                <div class="gpu-choices">
+                <div class="gpu-choices" hidden="@(w?.SeatId!=null)">
                 @for(var g=0;g<(w?.Recipe.GpuCount ?? 0);g++)
                 {
                     var gpuIndex=g;
@@ -127,32 +146,9 @@ else if(state!=null && profile!=null)
                     <div class="station-usb-settings" hidden>
                         @if(primary) { @foreach(var id in w?.Devices?.Usb??[]) { <input type="hidden" name="usb-@row" value="@id" /> } }
                     </div>
-                    @if(peripherals.Errors.Length>0) { <p role="alert">Device inventory is incomplete. Saved assignments are retained.</p> }
-                    <h3>Individual controllers</h3>
-                    <p class="secondary-text">Select controllers individually to split a shared receiver. Other controllers follow their receiver or hub, or go to the primary.</p>
-                    @foreach(var controller in peripherals.Controllers??[]) {
-                        var ambiguous=controller.Id!=null && peripherals.Controllers!.Count(c=>c.Id==controller.Id)>1;
-                        var selected=controller.Id!=null&&w?.Devices?.Controllers?.Contains(controller.Id)==true;
-                        <label class="usb-choice"><input type="checkbox" class="station-controller" data-unavailable="@(controller.Id==null||controller.Problem!=null||ambiguous?"true":"false")" name="controller-@row" value="@controller.Id" checked="@selected" disabled="@(!selected&&(controller.Id==null||controller.Problem!=null||ambiguous))" />
-                        <span>@controller.Name<small>Serial: @(controller.Serial??"Not reported") · @(controller.Identity=="Serial"?"Follows this controller when it reconnects":controller.Identity=="Port"?"Tied to this USB port":"Whole receiver assignment required")</small>
-                        @if(ambiguous) { <small class="error" role="alert">Duplicate controller identity. These controllers cannot be assigned separately.</small> }
-                        @if(controller.Problem!=null) { <small class="error" role="alert">@controller.Problem</small> }</span></label>
-                    }
-                    @foreach(var missing in (w?.Devices?.Controllers??[]).Where(id=>!(peripherals.Controllers??[]).Any(c=>c.Id==id))) {
-                        <label class="usb-choice"><input type="checkbox" class="station-controller" name="controller-@row" value="@missing" checked /><span>Disconnected saved controller<small>@missing</small></span></label>
-                    }
-                    @if((peripherals.Controllers??[]).Length==0) { <p class="secondary-text">No physical game controllers detected. Pair and turn on controllers, then reload this page.</p> }
-                    <h3>USB devices and hubs</h3>
-                    @foreach(var peripheral in peripherals.Usb.Where(d=>!d.RootHub)) {
-                        <label class="usb-choice"><input type="checkbox" class="station-usb" name="usb-@row" value="@peripheral.Id" checked="@(w?.Devices?.Usb?.Contains(peripheral.Id)==true)" disabled="@primary" />
-                        <span>@peripheral.Name @(peripheral.Hub?"· Hub and connected devices":"")<small>Serial: @(string.IsNullOrEmpty(peripheral.Serial)?"Not reported":peripheral.Serial) · Port: @System.IO.Path.GetFileName(peripheral.Path)</small>
-                        @if(!string.IsNullOrEmpty(peripheral.Serial) && peripherals.Usb.Count(d=>!d.RootHub && d.Serial==peripheral.Serial)>1) { <small class="error" role="alert">Duplicate serial number. @(peripherals.Usb.Count(d=>d.Id==peripheral.Id)>1?"These devices cannot be assigned reliably; use a hub with a unique serial.":"Device IDs distinguish these devices; verify the port before assigning.")</small> }
-                        <small>@(peripheral.Identity=="Serial"?"Follows its serial number between ports":"Tied to this port; reconnect here after reboot") @(peripheral.Storage?"· Storage access is not assigned":"")</small></span></label>
-                    }
-                    @foreach(var missing in (w?.Devices?.Usb??[]).Where(id=>!peripherals.Usb.Any(d=>d.Id==id))) {
-                        <label class="usb-choice"><input type="checkbox" class="station-usb" name="usb-@row" value="@missing" checked disabled="@primary" /><span>Disconnected saved device<small>@missing</small></span></label>
-                    }
-                    <p class="secondary-text">A hub assigns its input, controllers and audio. USB 2 and USB 3 branches may appear separately. Missing devices stay reserved. Changing assignments can restart other display sessions.</p>
+                    <fieldset class="manual-peripherals" disabled="@(w?.SeatId!=null)" hidden="@(w?.SeatId!=null)">
+                        <PeripheralChoices Inventory="peripherals" Selected="w?.Devices" DisableUsb="primary" Suffix="@("-"+row)" />
+                    </fieldset>
                 </details>
             </section>
         }
@@ -163,8 +159,19 @@ else if(state!=null && profile!=null)
             { <option value="@gpu.Pci" data-connected="@(gpu.Displays is {Length:>0} ? "true" : "false")" data-compute="@(gpu.Problems.Length==0 ? "true" : "false")" data-display="@(gpu.Cards is {Length:>0} ? "true" : "false")" data-vendor="@gpu.Vendor" data-memory="@gpu.MemoryMiB">@gpu.DisplayName · @(gpu.Displays is {Length:>0}?string.Join(", ",gpu.Displays):"No display detected.") · @gpu.Pci</option> }
         </select></label><button type="button" class="quiet remove-gpu" hidden>Remove</button></div></template>
         <button type="button" class="secondary" id="add-workload">Add workload</button>
+        <p class="profile-save-error notice error" role="alert" tabindex="-1" hidden></p>
         <div class="actions action-bar"><button>Save profile</button><a class="button quiet" href="/profiles">Cancel</a></div>
     </form>
+    <dialog id="save-seat-dialog" aria-labelledby="save-seat-title"><form method="post" action="/seats/save">
+        <AntiforgeryToken />
+        <h2 id="save-seat-title">Save hardware as a seat</h2>
+        <p class="seat-draft"></p>
+        <p class="seat-primary-note secondary-text" hidden>A named seat reserves the selected USB devices even when it is primary.</p>
+        <label>Seat name<input name="name" required maxlength="80" autocomplete="off" placeholder="Living room" /></label>
+        <p class="secondary-text">The seat will be available in all profiles. Save this profile to keep the assignment.</p>
+        <p role="alert" class="error" hidden></p>
+        <div class="actions"><button type="button" class="quiet">Cancel</button><button type="submit">Create seat</button></div>
+    </form></dialog>
     <dialog id="add-station-user" aria-labelledby="add-station-user-heading"><form id="add-station-user-form">
         <h2 id="add-station-user-heading">Add user</h2><label>Name<input name="name" required maxlength="60" autocomplete="off" /></label>
         <p class="error" role="alert" hidden></p><div class="actions"><button type="button" class="secondary" id="cancel-station-user">Cancel</button><button>Add user</button></div>
@@ -181,11 +188,13 @@ else { <a href="/profiles">Profiles</a> }
     StationDeviceInventory peripherals=new([],[],[]);
     SmbConnection[] networkConnections=[];
     StationAccount[] accounts=[];StationDefinition[] stations=[];
+    SeatDefinition[] seats=[];
     ProfileState? state;Profile? profile;Workload?[] rows=[];
     protected override async Task OnInitializedAsync()
     {
         if(Device.Installer)return;
-        try{peripherals=await Device.Agent.GetFromJsonAsync<StationDeviceInventory>("/station-devices")??peripherals;}catch{peripherals=new([],[],["Inventory unavailable"]);}
+        peripherals=await SeatInventory.Read(Device);
+        seats=await Profiles.Seats();
         try{networkConnections=(await Device.Agent.GetFromJsonAsync<NetworkSharesStatus>("/storage/network"))?.Connections.Select(c=>c.Connection).ToArray()??[];}catch{}
         stations=await Profiles.Stations();
         try{accounts=await Device.Agent.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [];}catch(HttpRequestException){accounts=[];}

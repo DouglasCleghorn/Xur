@@ -60,3 +60,21 @@
 #profile-form:has(.workload-editor[data-client]) .action-bar{position:static}
 #profile-form .client-display-warning{grid-column:1/-1}
 #profile-form .client-display-warning{margin:-12px 0 0;color:var(--amber)}
+#profile-form .seat-choice{grid-column:1/-1;display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.seat-choice label{flex:1 1 240px;max-width:320px;min-width:0}
+.seat-picker{display:block;margin-top:5px;min-height:39px}
+.seat-choice .save-seat{min-height:39px}
+.seat-choice .manage-seats{display:flex;align-items:center;min-height:39px;font-size:14px}
+.seat-summary{flex-basis:100%;overflow-wrap:anywhere}
+.seat-summary strong,.seat-summary span{display:block;font-size:14px}
+.seat-summary span{color:var(--muted);margin-top:3px}
+.seat-issue{flex-basis:100%;margin:0;overflow-wrap:anywhere}
+#profile-form .manual-peripherals{border:0;margin:0;padding:0;min-width:0}
+#profile-form .station-identity-choice:has(~.gpu-choices[hidden]){grid-column:1/-1}
+#save-seat-dialog input{display:block;width:100%;margin-top:6px}
+.seat-draft{overflow-wrap:anywhere}
+@media(max-width:700px){
+ .seat-choice label{max-width:none;flex-basis:100%}
+ .seat-choice .manage-seats,.seat-choice .save-seat,.seat-picker,#save-seat-dialog input{min-height:44px}
+ .seat-picker,#save-seat-dialog input{font-size:16px}
+}

@@ -22,10 +22,17 @@ public record Workload(string Id,string Name,Recipe Recipe,string[] Gpus,string 
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool SteamLinkAutoConnect { get; init; }
+    // The resolved GPU and devices are part of every saved and running snapshot.
+    // The name is joined for display, so renaming a seat never restarts a session.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SeatId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string? SeatName { get; init; }
 
     // Display names and routes do not change the runtime. GPU order defines tensor rank.
     public string Fingerprint => ContextTokens!=null?Canonical.Hash(new{Runtime=RuntimeFingerprint,NetworkShares=(NetworkShares??[]).OrderBy(m=>m.ConnectionId,StringComparer.Ordinal).ToArray(),ContextTokens}):NetworkShares is {Length:>0} ? Canonical.Hash(new{Runtime=RuntimeFingerprint,NetworkShares=NetworkShares.OrderBy(m=>m.ConnectionId,StringComparer.Ordinal).ToArray()}) : RuntimeFingerprint;
-    [System.Text.Json.Serialization.JsonIgnore] public string RuntimeFingerprint => SteamLinkAutoConnect
+    [System.Text.Json.Serialization.JsonIgnore] public string RuntimeFingerprint => SeatId!=null && Devices is {Primary:true,Usb.Length:>0}
+        ? Canonical.Hash(new{SessionFingerprint,ExplicitUsb=true}) : SessionFingerprint;
+    string SessionFingerprint => SteamLinkAutoConnect
         ? Canonical.Hash(new{BaseFingerprint,SteamLinkAutoConnect})
         : Moonlight==null?BaseFingerprint:Canonical.Hash(new{BaseFingerprint,Moonlight});
     string BaseFingerprint => (T3CodeWorkload.Is(Recipe) || UnslothWorkload.Is(Recipe)) ? Canonical.Hash(new{Recipe.Engine,Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.Kind=="Container" ? Canonical.Hash(new{Recipe.Image,Recipe.Command,Recipe.Port,Recipe.HealthPath,Recipe.Container,Gpus}) : Recipe.UsesSeat ? Devices?.Controllers is {Length:>0} ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray(),Controllers=Devices.Controllers.Order(StringComparer.Ordinal).ToArray()}}) : Devices!=null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User,Devices=new{Devices.Primary,Usb=(Devices.Usb??[]).Order(StringComparer.Ordinal).ToArray()}}) : User==null ? Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus}) : Canonical.Hash(new{Recipe.Kind,Recipe.Image,Gpus,User}) : Recipe.Files==null && Recipe.Hub==null
@@ -49,7 +56,12 @@ public record BackendRoute(string Name,string WorkloadId,string Endpoint);
 public record TransitionStep(string Kind,string WorkloadId,string Description);
 public record ProfilePlan(string Id,string Digest,string ObservationGeneration,string SourceEpoch,Profile Target,TransitionStep[] Steps,DateTimeOffset Expires,bool Unload=false);
 public record Transition(string Id,string ProfileName,string Stage,int Completed,int Total,string? Error,DateTimeOffset Updated,bool Unload=false,TransitionStep[]? CompletedActions=null,string? CurrentAction=null);
-public record ProfileState(Profile[] Profiles,Profile? Active,RuntimeObservation Runtime,Transition? Operation);
+public record ProfileState(Profile[] Profiles,Profile? Active,RuntimeObservation Runtime,Transition? Operation)
+{
+    // Display labels are kept outside the immutable workload snapshots.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string,string>? SeatNames { get; init; }
+}
 public interface IWorkloadRuntime
 {
     Task Prepare(Workload[] workloads)=>Task.CompletedTask;

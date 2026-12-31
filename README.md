@@ -35,9 +35,10 @@ and [multiseat validation](docs/architecture/multiple-workstations.md).
   or desktop login. With Moonlight, join servers you own to a
   [cluster](docs/architecture/clustering.md) for desktop discovery and automatic
   pairing, or connect directly to an external streaming server.
-- **Assign peripherals.** Choose USB devices or a hub and its supported input/audio
-  descendants. Unique serial numbers follow port moves; devices without reliable
-  serials use their physical connection. A primary workstation or streaming
+- **Reuse a [seat](docs/usage/seats.md).** Group a display GPU, controllers and
+  USB devices or hubs. Choose the same seat for a workstation, Steam Link or
+  Moonlight in different profiles. Unique serial numbers follow port moves.
+  Devices without reliable serials use their physical connection. A primary workstation or streaming
   client receives unassigned input and built-in audio.
 - **Serve and test models.** Browse downloaded models, scan attached storage, copy
   active LLM endpoint URLs, test chat, and retain benchmark results with workload

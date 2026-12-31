@@ -1,0 +1,39 @@
+@if(Inventory.Errors.Length>0) { <p role="alert">Device inventory is incomplete. Saved assignments are retained.</p> }
+<div class="controller-choices">
+<h3>Individual controllers</h3>
+<p class="secondary-text">Select controllers individually to split a shared receiver. Other controllers follow their receiver or hub, or go to the primary.</p>
+@foreach(var controller in Inventory.Controllers??[]) {
+    var ambiguous=controller.Id!=null && Inventory.Controllers!.Count(c=>c.Id==controller.Id)>1;
+    var selected=controller.Id!=null&&Selected?.Controllers?.Contains(controller.Id)==true;
+    <label class="usb-choice"><input type="checkbox" class="station-controller" data-device-name="@SeatDisplay.Controller(controller,Inventory)" data-unavailable="@(controller.Id==null||controller.Problem!=null||ambiguous?"true":"false")" name="@("controller"+Suffix)" value="@controller.Id" checked="@selected" disabled="@(!selected&&(controller.Id==null||controller.Problem!=null||ambiguous))" />
+    <span>@controller.Name<small>Serial: @(controller.Serial??"Not reported") · @(controller.Identity=="Serial"?"Follows this controller when it reconnects":controller.Identity=="Port"?"Tied to this USB port":"Whole receiver assignment required")</small>
+    @if(ambiguous) { <small class="error" role="alert">Duplicate controller identity. These controllers cannot be assigned separately.</small> }
+    @if(controller.Problem!=null) { <small class="error" role="alert">@controller.Problem</small> }</span></label>
+}
+@foreach(var missing in (Selected?.Controllers??[]).Where(id=>!(Inventory.Controllers??[]).Any(c=>c.Id==id))) {
+    <label class="usb-choice"><input type="checkbox" class="station-controller" name="@("controller"+Suffix)" value="@missing" checked /><span>Disconnected saved controller<small>@missing</small></span></label>
+}
+@if((Inventory.Controllers??[]).Length==0) { <p class="secondary-text">No physical game controllers detected. Pair and turn on controllers, then reload this page.</p> }
+</div>
+<div class="usb-choices">
+<h3>USB devices and hubs</h3>
+@foreach(var peripheral in Inventory.Usb.Where(d=>!d.RootHub)) {
+    <label class="usb-choice"><input type="checkbox" class="station-usb" data-device-name="@SeatDisplay.Usb(peripheral,Inventory)"
+        data-members="@(peripheral.Hub?string.Join(",",Inventory.Usb.Where(d=>d.Ancestors.Contains(peripheral.Path)).Select(d=>d.Id)):null)"
+        name="@("usb"+Suffix)" value="@peripheral.Id" checked="@(Selected?.Usb?.Contains(peripheral.Id)==true)" disabled="@DisableUsb" />
+    <span>@peripheral.Name @(peripheral.Hub?"· Hub and connected devices":"")<small>Serial: @(string.IsNullOrEmpty(peripheral.Serial)?"Not reported":peripheral.Serial) · Port: @System.IO.Path.GetFileName(peripheral.Path)</small>
+    @if(!string.IsNullOrEmpty(peripheral.Serial) && Inventory.Usb.Count(d=>!d.RootHub && d.Serial==peripheral.Serial)>1) { <small class="error" role="alert">Duplicate serial number. @(Inventory.Usb.Count(d=>d.Id==peripheral.Id)>1?"Use a hub with a unique serial to separate these devices.":"Check the port before assigning these devices.")</small> }
+    <small>@(peripheral.Identity=="Serial"?"Follows its serial number between ports":"Reconnect to this port after reboot") @(peripheral.Storage?"· Storage access is not assigned":"")</small></span></label>
+}
+@foreach(var missing in (Selected?.Usb??[]).Where(id=>!Inventory.Usb.Any(d=>d.Id==id))) {
+    <label class="usb-choice"><input type="checkbox" class="station-usb" name="@("usb"+Suffix)" value="@missing" checked disabled="@DisableUsb" /><span>Disconnected saved device<small>@missing</small></span></label>
+}
+<p class="secondary-text">A hub assigns its input, controllers and audio. USB 2 and USB 3 branches may appear separately. Missing devices stay reserved. Changing assignments can restart other display sessions.</p>
+</div>
+
+@code {
+    [Parameter,EditorRequired] public StationDeviceInventory Inventory { get; set; } = default!;
+    [Parameter] public StationDevices? Selected { get; set; }
+    [Parameter] public string Suffix { get; set; }="";
+    [Parameter] public bool DisableUsb { get; set; }
+}
