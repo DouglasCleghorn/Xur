@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace Xur.Domain;
 
-// A cluster target is a stable node/workstation pair. Never persist its last
+// A linked target is a stable local link/workstation pair. Never persist its last
 // address, credentials, pairing PIN or a client-supplied launch command.
 public sealed record MoonlightSettings(string Host = "", int Port = 47989, string App = "Desktop",
     string Resolution = "1920x1080", int Fps = 60, int? BitrateKbps = null,
@@ -36,7 +36,7 @@ public sealed record MoonlightSettings(string Host = "", int Port = 47989, strin
         {
             if (!Guid.TryParseExact(NodeId, "N", out _) || !ProfilePolicy.EntityIdentifier(StationId) ||
                 Host != "" || Port != 47989 || App != "Desktop")
-                throw new InvalidOperationException("Choose a desktop from the cluster.");
+                throw new InvalidOperationException("Choose a desktop from a linked server.");
         }
         else if (Host == null || Host.Length > 253 || Host.Length > 0 &&
             !(IPAddress.TryParse(Host, out var ip) && !Host.Contains('%') && ip.ToString().Equals(Host, StringComparison.OrdinalIgnoreCase)

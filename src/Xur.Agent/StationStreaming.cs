@@ -28,7 +28,8 @@ public static class StationStreaming
     {if((await Processes.Run("systemctl",["is-active","firewalld"],5)).ExitCode==0)foreach(var port in StationStreamPorts.FirewallPorts(ports.Get(id,false)))await Run("firewall-cmd",[(open?"--add-port=":"--remove-port=")+port]);}
     static string Unit(string id)=>"xur-stream-"+id+".service";
     static string Folder(string id){if(!ProfilePolicy.EntityIdentifier(id))throw new InvalidOperationException("Invalid workstation");return Root+"/"+id;}
-    internal static string ClusterMarker(string id)=>Path.Combine(Folder(id),"cluster-pairings");
+    internal static string LinkMarker(string id)=>Path.Combine(Folder(id),"link-pairings");
+    internal static bool HasManagedPairings(string id)=>File.Exists(LinkMarker(id)) || File.Exists(Path.Combine(Folder(id),"cluster-pairings"));
     record Credentials(string Password);
     static async Task Run(string command,string[] args,int seconds=20)
     {
@@ -130,6 +131,11 @@ public static class StationStreaming
             await Firewall(w.Id,false);
             throw new InvalidOperationException(message);
         }
+        async Task OpenStream()
+        {
+            await LinkStreaming.Cleanup(w.Id,"/var/lib/xur",CancellationToken.None);
+            await Firewall(w.Id,true);
+        }
         using var http=Client(w.Id,false);
         var credentials=JsonSerializer.Deserialize<Credentials>(File.ReadAllText(path+"/manager.json"))!;
         for(var attempt=0;attempt<30;attempt++)
@@ -139,10 +145,10 @@ public static class StationStreaming
             try
             {
                 using var authenticated=Client(w.Id);var check=await authenticated.GetAsync("api/config");
-                if(check.IsSuccessStatusCode){var health=await CaptureHealth(w.Id);if(health.Error!=null)await FailStart(health.Error);if(health.Ready){await Firewall(w.Id,true);return;}}
+                if(check.IsSuccessStatusCode){var health=await CaptureHealth(w.Id);if(health.Error!=null)await FailStart(health.Error);if(health.Ready){await OpenStream();return;}}
                 // First launch has no Sunshine admin. The administration listener is restricted to localhost.
                 var response=await http.PostAsJsonAsync("api/password",new {newUsername="xur",newPassword=credentials.Password,confirmNewPassword=credentials.Password});
-                if(response.IsSuccessStatusCode){using var verified=Client(w.Id);if((await verified.GetAsync("api/config")).IsSuccessStatusCode){var health=await CaptureHealth(w.Id);if(health.Error!=null)await FailStart(health.Error);if(health.Ready){await Firewall(w.Id,true);return;}}}
+                if(response.IsSuccessStatusCode){using var verified=Client(w.Id);if((await verified.GetAsync("api/config")).IsSuccessStatusCode){var health=await CaptureHealth(w.Id);if(health.Error!=null)await FailStart(health.Error);if(health.Ready){await OpenStream();return;}}}
             }catch(HttpRequestException){}catch(TaskCanceledException){}
             await Task.Delay(1000);
         }

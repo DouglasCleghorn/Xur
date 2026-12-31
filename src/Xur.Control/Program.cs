@@ -79,8 +79,10 @@ async Task StartHost()
     _ = appliance.Network(); // Observe hardware/network before identity creation and web host startup.
     var identityDirectory=appliance.StateDirectory;
     using var managerCertificate = appliance.Installer ? null : LocalTls.Load(identityDirectory);
-    var clusterRegistry = new ClusterRegistry(identityDirectory, Environment.MachineName, managerCertificate?.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256) ?? "");
-    var cluster = new ClusterEndpoints(clusterRegistry, appliance.Agent);
+    using var linkCertificate = appliance.Installer ? null : LocalTls.Load(identityDirectory, links:true);
+    var linkTransport = linkCertificate == null ? null : new LinkTransport(linkCertificate);
+    var linkRegistry = linkTransport == null ? null : new LinkRegistry(identityDirectory, Environment.MachineName, linkTransport);
+    var links = linkRegistry == null ? null : new LinkEndpoints(linkRegistry, appliance.Agent);
     var auth = new Bootstrap(signingKey:Bootstrap.LoadSigningKey(identityDirectory),directory:identityDirectory);
     var apiKeys=new ApiKeys(identityDirectory);
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args=Array.Empty<string>(), ContentRootPath=AppContext.BaseDirectory });
@@ -108,7 +110,7 @@ async Task StartHost()
         entry=>applicationLog.Write("ProfileSwitch",LogLevel.Information,JsonSerializer.Serialize(entry,new JsonSerializerOptions(JsonSerializerDefaults.Web))),
         ()=>SeatInventory.Read(appliance));
     builder.Services.AddSingleton(profileManager);builder.Services.AddSingleton(catalog);
-    builder.Services.AddSingleton(clusterRegistry);
+    if (linkRegistry != null) builder.Services.AddSingleton(linkRegistry);
     var profileAccess=new ProfileAccessSettings(Path.Combine(appliance.StateDirectory,"profile-access.json"));builder.Services.AddSingleton(profileAccess);
     builder.Services.AddResponseCompression(o=>{o.EnableForHttps=true;});
     builder.Services.AddRazorComponents().AddInteractiveServerComponents();
@@ -143,7 +145,7 @@ async Task StartHost()
                 }
                 else
                     listener.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
-                listener.UseHttps(managerCertificate!);
+                linkTransport!.Listen(listener, managerCertificate!);
             });
             tailnetHttp3.Configure(k);
         }
@@ -155,6 +157,7 @@ async Task StartHost()
     var httpMetrics=new HttpRequestMetrics("control",httpStore,applicationLog);
     if(!appliance.Installer)builder.Services.AddHostedService(_=>httpMetrics);
     var app = builder.Build();
+    links?.UseProtocol(app, () => auth.AccountConfigured);
     var sessions = app.Services.GetRequiredService<LiveSessions>();
     T3CodeEndpoints.MapEndpoints(app,appliance);
     T3Mcp.Map(app,appliance,apiKeys);
@@ -192,7 +195,6 @@ async Task StartHost()
     });
     app.UseBrowserErrors(Path.Combine(identityDirectory,"response-spool"));
     app.UseBrowserOrigin();
-    if (!appliance.Installer) cluster.UseProtocol(app, () => auth.AccountConfigured);
     app.UseApiKeys(apiKeys,()=>auth.AccountConfigured,async()=>await appliance.Agent.GetFromJsonAsync<T3StorageConfig>("/t3-code/storage")??throw new IOException("T3 permissions unavailable."));
     app.Use(async (ctx,next) => {
         if(ctx.GetEndpoint()?.Metadata.GetMetadata<PublicStaticAsset>()==null)ctx.Response.Headers.CacheControl = "no-store";
@@ -498,7 +500,8 @@ async Task StartHost()
         app.MapTraceDiagnostics(appliance.Agent, gatewayClient);
     }
     app.MapProfiles(appliance,profileManager,catalog);
-    if (!appliance.Installer) cluster.MapManagement(app);
+    links?.MapLocal(app);
+    links?.MapManagement(app);
     app.MapNetworkShares(appliance);
     app.MapRobotProxy(appliance);
     app.MapUpdates(appliance);
@@ -542,6 +545,7 @@ async Task StartHost()
     });
     await app.StartAsync();
     var certificateMaintenance = tailnetHttp3.MaintainCertificate(app.Lifetime.ApplicationStopping);
+    var linkMaintenance = linkRegistry?.CheckGrants(app.Lifetime.ApplicationStopping);
     await using var switcher=new ProfileSwitcherBroker(profileManager,async(uid,cancellation)=> {
         using var response=await runtimeClient.GetAsync("/profile-switcher/session/"+uid,cancellation);
         if(response.StatusCode==System.Net.HttpStatusCode.NotFound)return null;
@@ -749,6 +753,7 @@ async Task StartHost()
     using var pause = app.Lifetime.ApplicationStopping.Register(sessions.Pause);
     await shutdown;
     await certificateMaintenance;
+    if (linkMaintenance != null) await linkMaintenance;
 }
 record EndpointIdentity(string Kind);
 record ApiBootstrapRequest(string? Token);

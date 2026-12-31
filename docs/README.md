@@ -12,7 +12,7 @@ Xur remains a preview; implemented behavior and hardware validation are separate
 | Create profiles and recover partial changes | [Profiles](usage/profiles.md), [Home and Monitoring](usage/control-panel.md) |
 | Share a display and peripherals across profiles | [Seats](usage/seats.md), [controllers](usage/controllers.md) |
 | Configure desktops, pairing and peripherals | [Workstation identities](usage/workstation-identities.md), [multiple workstations](architecture/multiple-workstations.md) |
-| Stream to a Xur PC and connect servers you own | [Steam Link client](usage/steam-link-client.md), [Moonlight client](usage/moonlight-client.md), [cluster design](architecture/clustering.md) |
+| Stream to a Xur PC and connect servers you own | [Steam Link client](usage/steam-link-client.md), [Moonlight client](usage/moonlight-client.md), [server links](architecture/links.md) |
 | Wake displays and control TV power | [Display sleep and HDMI-CEC](usage/display-power.md) |
 | Choose models, connect clients and benchmark | [Model catalog](usage/model-catalog.md), [model lab](usage/model-lab.md), [API keys](usage/api-keys.md) |
 | Prepare XLeRobot, train sorting skills and trigger emotes | [Robotics](usage/robotics.md) |

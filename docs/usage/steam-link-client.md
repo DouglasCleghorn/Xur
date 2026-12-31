@@ -4,7 +4,7 @@ Use **Steam Link client** to play games from a PC running
 [Steam Remote Play](https://store.steampowered.com/remoteplay) on a TV or
 monitor connected to Xur. Steam Link runs fullscreen directly on the selected
 GPU. The receiving PC needs no desktop login, local Steam installation,
-Sunshine service or Xur cluster.
+Sunshine service or Xur server link.
 
 ## Connect the first time
 

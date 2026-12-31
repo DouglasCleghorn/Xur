@@ -17,6 +17,6 @@ public static class MoonlightForm
         if (target == "external" && Field("host") != "")
             return settings with { Host = Field("host"), App = Field("app"), Port = Number("port") };
         if (target.Split('/') is [var node, var station]) return settings with { NodeId = node, StationId = station };
-        throw new InvalidOperationException("Choose a cluster desktop or enter an external server.");
+        throw new InvalidOperationException("Choose a linked desktop or enter an external server.");
     }
 }

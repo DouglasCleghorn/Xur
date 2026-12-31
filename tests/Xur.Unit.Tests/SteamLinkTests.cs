@@ -49,7 +49,7 @@ static partial class StreamingClientTests
         }
 
         var fake=new Commands();
-        var runtime=new StreamingClientRuntime(root,fake.Run);
+        var runtime=new StreamingClientRuntime(fake.Run);
         await runtime.Launch(w,Gpu,account);
         var prepare=fake.Calls.Single(args=>args.Contains(SteamLinkPackage.Prepare));
         var launch=fake.Calls.Single(args=>args.Contains("/usr/bin/flatpak"));
@@ -65,7 +65,7 @@ static partial class StreamingClientTests
             "Steam Link logs include both installation and playback");
         await Handoff(root,w,fake,check);
         fake=new Commands();
-        runtime=new StreamingClientRuntime(root,fake.Run);
+        runtime=new StreamingClientRuntime(fake.Run);
         await runtime.Launch(auto,Gpu with{Cards=["/dev/dri/card0","/dev/dri/card12"],Displays=["card12-DP-1"]},account);
         var reconnect=fake.Calls.Single(a=>a.Contains("--fullscreen"));
         check(reconnect[^1]=="--autoconnect" && Direct(reconnect,auto,12) &&

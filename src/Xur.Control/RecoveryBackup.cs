@@ -28,7 +28,7 @@ public sealed class RecoveryBackup(string root="/")
     ];
     public static readonly string[] Exclusions=[
         "Models, games, home directories and all other user files",
-        "Cluster membership credentials. Rejoin restored servers with new invitations.",
+        "Server links, link private keys and old cluster credentials. Link restored servers with new invitations.",
         "Container images, writable layers and volumes (including locally built images)",
         "OS/application binaries, caches, logs, benchmarks, live process receipts and transient device grants",
         "Deleted container build contexts (Xur removes these after builds); preserve Dockerfiles separately",
@@ -63,7 +63,7 @@ public sealed class RecoveryBackup(string root="/")
                     {
                         var id=Path.GetFileName(folder);if(id=="ports")continue;
                         if(!ProfilePolicy.EntityIdentifier(id))throw new IOException("Unexpected workstation configuration directory.");
-                        foreach(var name in new[]{"sunshine.conf","apps.json","key.pem","cert.pem","manager.json","cluster-pairings","state/sunshine_state.json","state/credentials.json"})
+                        foreach(var name in new[]{"sunshine.conf","apps.json","key.pem","cert.pem","manager.json","cluster-pairings","link-pairings","state/sunshine_state.json","state/credentials.json"})
                             await Add("/var/lib/xur-streaming/"+id+"/"+name,true);
                     }
                 }

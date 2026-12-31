@@ -37,12 +37,23 @@ internal sealed partial class StreamingClientRuntime
             "--setenv=QT_PLUGIN_PATH="+lib+"/qt6/plugins", "--setenv=QML_IMPORT_PATH="+lib+"/qt6/qml"];
         try
         {
+            using var links = settings.NodeId == null ? null : control?.Invoke() ??
+                LocalClient.Create(Path.Combine(Environment.GetEnvironmentVariable("XUR_RUN") ?? "/run/xur", "control.sock"));
+            var link = links == null ? null : new LinkTarget(settings.NodeId!, settings.StationId!);
             string[] launch = [client];
             if (!settings.Picker)
             {
-                var cluster = settings.NodeId == null ? null : ClusterMembership.Read(stateRoot)
-                    ?? throw new InvalidOperationException("Join this Xur server to the cluster first.");
-                var target = cluster == null ? settings : await cluster.Resolve(settings, transport:transport);
+                var target = settings;
+                if (links != null)
+                {
+                    using var response = await links.PostAsJsonAsync("/local/links/resolve", link);
+                    if (!response.IsSuccessStatusCode)
+                        throw new InvalidOperationException("The linked desktop is unavailable. Check Links, Moonlight sharing and the remote workstation.");
+                    var destination = await response.Content.ReadFromJsonAsync<LinkDestination>();
+                    if (!LinkPeer.PrivateAddress(destination?.Host)) throw new JsonException();
+                    target = settings with {Host=destination!.Host, Port=destination.Port, NodeId=null, StationId=null};
+                    target.Validate();
+                }
                 async Task<ProcessResult> List()
                 {
                     // Even "list" constructs a QGuiApplication before contacting the server.
@@ -56,11 +67,11 @@ internal sealed partial class StreamingClientRuntime
                 var apps = await List();
                 if (apps.ExitCode != 0 && !apps.Output.Contains("has not been paired", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Moonlight could not list apps. Check the server address, port and streaming service, then resume.");
-                if (apps.ExitCode != 0 && cluster != null)
+                if (apps.ExitCode != 0 && links != null)
                 {
-                    await Pair(w, session, client, cluster, target.Address);
+                    await Pair(w, session, client, links, link!, target.Address);
                     apps = await List();
-                    if (apps.ExitCode != 0) throw new InvalidOperationException("Moonlight could not verify the cluster pairing. Resume to retry.");
+                    if (apps.ExitCode != 0) throw new InvalidOperationException("Moonlight could not verify the pairing. Resume to retry.");
                 }
                 if (apps.ExitCode == 0 && !apps.StandardOutput.Split('\n', StringSplitOptions.TrimEntries).Contains(target.App, StringComparer.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The selected app was not found. Check the app name on the streaming server.");
@@ -68,12 +79,18 @@ internal sealed partial class StreamingClientRuntime
                     ["/bin/bash", "-c", ExternalPair, "xur", client, ..target.StreamArguments()];
             }
             await StartClient(w,session,launch);
+            if (links != null)
+            {
+                // A failed launch, discovery or PIN approval never extends a link.
+                using var started = await links.PostAsJsonAsync("/local/links/started", link);
+                started.EnsureSuccessStatusCode();
+            }
         }
         catch (Exception e) when (e is HttpRequestException or IOException or JsonException or OperationCanceledException)
-        { throw new InvalidOperationException("Could not start Moonlight. Check the cluster, network and remote workstation, then resume.", e); }
+        { throw new InvalidOperationException("Could not start Moonlight. Check the network, Links and the remote workstation, then resume.", e); }
     }
 
-    async Task Pair(Workload w, string[] session, string client, ClusterMembership cluster, string address)
+    async Task Pair(Workload w, string[] session, string client, HttpClient links, LinkTarget link, string address)
     {
         var pin = RandomNumberGenerator.GetInt32(10000).ToString("D4", System.Globalization.CultureInfo.InvariantCulture);
         var unit = PairUnit(w.Id);
@@ -87,14 +104,19 @@ internal sealed partial class StreamingClientRuntime
         try
         {
             using var stop = new CancellationTokenSource();
-            var approved = cluster.Request<bool>(new("pair", w.Moonlight!.NodeId, w.Moonlight.StationId, pin), stop.Token, transport);
+            async Task<bool> Approve()
+            {
+                using var response = await links.PostAsJsonAsync("/local/links/pair", link with {Pin=pin}, stop.Token);
+                return response.IsSuccessStatusCode;
+            }
+            var approved = Approve();
             if (await Task.WhenAny(approved, dialog) == dialog && !approved.IsCompleted)
             {
                 await stop.CancelAsync();
                 await ((Task)approved).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 throw new InvalidOperationException("Moonlight pairing closed early. Check the remote workstation and retry.");
             }
-            if (!await approved) throw new InvalidOperationException("The cluster could not pair this desktop.");
+            if (!await approved) throw new InvalidOperationException("The linked server could not pair this desktop. Check Moonlight sharing and retry.");
             await Task.Delay(1200); // Let Moonlight flush its pinned host certificate.
         }
         finally

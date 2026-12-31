@@ -351,16 +351,15 @@
  async function refreshServers(fields){
   const select=fields.querySelector('.moonlight-target'),status=fields.querySelector('.moonlight-status'),button=fields.querySelector('.moonlight-refresh');
   if(button.disabled)return;
-  button.disabled=true;status.textContent='Checking cluster servers…';
+  button.disabled=true;status.textContent='Checking linked servers…';
   try{
-   pendingDirectory??=(window.xurFetch??window.fetch)('/api/cluster').then(async r=>{
+   pendingDirectory??=(window.xurFetch??window.fetch)('/api/links').then(async r=>{
     const data=await r.json();if(!r.ok)throw Error(data.error);return data;
    }).finally(()=>{pendingDirectory=null;});
-   const {local,servers}=await pendingDirectory;
+   const {servers}=await pendingDirectory;
    const selected=select.value,options=[...select.options].slice(0,2);
    let ready=0;
    for(const server of servers){
-    if(server.id===local)continue;
     for(const desktop of server.desktops){
      const key=server.id+'/'+desktop.id;
      const option=new Option(server.name+' / '+desktop.name+(desktop.state==='Ready'?'':' ('+desktop.state+')'),key);
@@ -370,12 +369,12 @@
     }
    }
    const missing=selected&&!options.some(o=>o.value===selected);
-   if(missing){const saved=new Option('Saved cluster desktop (unavailable)',selected);saved.dataset.missing='true';options.push(saved);}
+   if(missing){const saved=new Option('Saved linked desktop (unavailable)',selected);saved.dataset.missing='true';options.push(saved);}
    select.replaceChildren(...options);select.value=selected;
-   status.dataset.summary=!local?'Join a cluster to see your other Xur servers.':
-    ready?ready+' cluster desktop'+(ready===1?' is':'s are')+' ready. Xur handles pairing.':'No remote desktops are ready. Load a workstation on another server.';
+   status.dataset.summary=!servers.length?'Link a server to see its shared desktops.':
+    ready?ready+' linked desktop'+(ready===1?' is':'s are')+' ready. Xur handles pairing.':'No linked desktops are ready. Check sharing and load a remote workstation.';
      destination(fields);
-  }catch(e){status.dataset.summary=status.textContent='Could not refresh cluster servers. Check Cluster or choose an external server.';}
+  }catch(e){status.dataset.summary=status.textContent='Could not refresh linked servers. Check Links or choose an external server.';}
   finally{button.disabled=false;}
  }
  function moonlight(row,active){

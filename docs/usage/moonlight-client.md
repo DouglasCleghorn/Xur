@@ -13,8 +13,8 @@ Steam or Sunshine service. The other computer runs the game.
 | **External server** | Moonlight connects directly to the name or IP, port and app you entered. Approve its PIN on that host the first time. |
 | **Choose a computer in Moonlight** | The native computer picker opens. Use Moonlight's normal discovery, pairing and preferences. |
 
-External servers work without a cluster. You can also use the external option
-for an independent Xur server. Connecting to it grants no cluster access.
+External servers work without a link. You can also use the external option
+for an independent Xur server. Pairing in Moonlight grants no access to Xur services.
 
 ## Set up the receiving PC
 
@@ -75,60 +75,62 @@ preferences and pairing keys in place.
 
 ## Connect Xur servers you own
 
-**Only join servers you fully own and administer.** Every member can use every
-hosted desktop, including the apps and files accessible to its signed-in user.
-Anyone allowed to load a saved client profile can open its destination. Review
-[profile switching access](profiles.md) on each machine before joining it.
+A link connects two servers directly. Each server decides what it shares.
+For a living room client and a studio gaming PC, only the studio needs to
+share its desktops. That includes the signed-in user's apps and files.
+Review [profile switching access](profiles.md) on the receiving PC.
 
-1. Pick an always-on server. Open **Cluster**, select a stable private LAN or
-   Tailscale IP and choose **Create cluster**. This server is the coordinator.
-2. Choose **Create invitation**. Copy it privately to **Cluster → Join an existing
-   cluster** in the other server's signed-in manager. Use one invitation per
-   server. Each expires after ten minutes, on use, on replacement or when the
-   coordinator's manager restarts.
-3. On the receiving PC, open **Cluster** and choose **Refresh servers**. Next to
-   a remote desktop marked **Ready**, choose **New client profile**. The desktop
-   is already selected. Choose the local GPU and devices, then
-   save and load the profile. You can also select it in any Moonlight client row.
+1. On the gaming PC, open **Links**. If servers are already listed, choose
+   **Link a server**. Select a stable private LAN or Tailscale address.
+2. Check **Share Moonlight desktops** and select **Create invitation**.
+   Copy it privately. Anyone who gets it can claim the grant while it is valid.
+3. On the receiving PC, open **Links → Use invitation**. If you already have
+   links, choose **Link a server** first. Paste the invitation within ten
+   minutes. Leave sharing off on this PC unless you want to offer its own
+   desktops back. Choose **Link server**.
+4. On the receiving PC, choose **New client profile** beside a ready desktop.
+   Choose the display GPU and devices, then save and load the profile. You can
+   also select the desktop in an existing Moonlight client workload.
 
-You sign in locally to administer each server. For cluster streams the machines
-authenticate each other and handle the PIN. Moonlight may briefly display it.
-This does not sign you into other web managers.
+Both managers require a local sign-in for setup. Once linked, Xur handles
+discovery and the pairing PIN without a second login. Moonlight may briefly
+show the PIN. A third server can be offline throughout setup and play.
+
+The map at the top of **Links** shows this server's direct connections.
+Select a server to jump to its desktops and see what you share with it.
+A lock means the other server is online with sharing off. A dashed line
+marks an unreachable or expired link. **Refresh** checks the servers again.
+The time in milliseconds measures a round trip to the other Xur manager.
+Game input, video encoding, decoding and display time are outside that measurement.
+
+Under **Advanced → Expire after inactivity**, each end defaults to **3 months**.
+A successful linked launch resets both timers. Browsing desktops and health
+checks leave them alone. Set **Permanent** at both ends to disable automatic
+expiry. To change sharing or expiry, open **Links → Edit** on the server
+whose access rules you want to change.
 
 ## Troubleshooting and removal
 
-- **Unreachable** means the coordinator could not read that machine's inventory.
-  Check direct HTTPS over TCP 8443 in both directions. Use stable private IPs
-  on the same routed network. The coordinator and Sunshine must see the same
-  client address. Public reverse proxies, port translation and shared NAT can
-  break this check. The client also needs direct access to the host's streaming
-  ports.
-- **No hosted desktops** means no hosting workstation is loaded. Start one on
-  that server. **Ready** reports the streaming service's health. It does not
-  reserve the desktop or tell you whether someone's using it.
-- **Pairing failed** can mean more than one request came from the same address.
-  Close other pairing prompts, check for pending requests on the host and
-  retry. On the receiving PC, check **Profiles → Running workloads → Logs**.
-- **No display** means the selected GPU needs a connected monitor or TV.
-  Check the cable and select the GPU driving that screen, then resume.
-- **KMSDRM startup failed** means the client could not take control of the
-  selected display. Check that the TV is on, the GPU driver supports
-  modesetting and the card is free. Review the client logs and resume.
-  Xur returns the screen to its console without starting a desktop.
-- **An offline coordinator** prevents new cluster launches. Existing streams
-  and external destinations connect directly. Saved selections survive an
-  outage. After replacing a server, changing its enrolled address or replacing
-  its manager certificate, remove it, rejoin and reselect its desktops. To
-  replace the coordinator, recreate the cluster and invite the members again.
-- Use **Remove** on the coordinator or **Leave cluster** on the member.
-  **Disconnect locally** clears a stranded member when its coordinator is
-  unavailable. Remove it from the coordinator separately. Remove all members
-  before closing a cluster.
-- Removal blocks new cluster requests immediately. Online hosts check managed
-  Sunshine pairings every minute. Offline hosts catch up when streaming and
-  the membership check are available again. Existing streams can continue.
-  Manually approved pairings remain valid. For immediate isolation, stop the
-  affected hosting workstation and review its network access.
+- **Unreachable** means the peer did not answer authenticated requests.
+  Check the private IP, TCP 8443, system clocks and direct routing. The
+  client also needs the workstation's streaming ports. Avoid shared NAT,
+  address translation and public reverse proxies. If an enrolled IP or link
+  certificate changes, remove the old link at both ends and link again.
+- If **Moonlight sharing is off**, enable it on the hosting server under
+  **Links → Edit**. **No loaded workstations** means a hosting profile must
+  be loaded. **Ready** indicates stream health. Someone may still be using it.
+- If pairing fails, close other pending Moonlight prompts from the same client
+  and retry. Check **Profiles → Running workloads → Logs** on the receiving PC.
+- For KMSDRM startup failures, check the selected GPU, its driver, the display
+  cable and the TV's power. Free the card and resume.
+- To disconnect, choose **Links → Edit → Remove link → Confirm removal**.
+  Local link access ends immediately. Xur tells the other server directly
+  and checks for removals on reconnect. Active hosts check managed Sunshine
+  pairings every minute. Manual pairings and existing streams can survive.
+  For immediate isolation, stop the affected workstation.
+- After expiry or removal, create a fresh invitation and reselect the desktop
+  in saved profiles. Old cluster memberships grant no access after upgrading.
+  Update both servers, link each pair you use and reselect those desktops.
+  External destinations and the native picker continue to work independently.
 
-See [cluster design and next uses](../architecture/clustering.md) for the
-trust model, limitations and validation status.
+See [server links](../architecture/links.md) for the trust model and test coverage.
