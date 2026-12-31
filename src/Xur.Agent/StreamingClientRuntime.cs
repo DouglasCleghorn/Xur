@@ -5,7 +5,7 @@ namespace Xur.Agent;
 
 // A standalone receiver owns one display seat. Keep the installation, logind
 // session, service lifetime and console handoff identical for both clients.
-internal sealed partial class StreamingClientRuntime(string stateRoot, Func<string, string[], int, Task<ProcessResult>>? runner = null, ClusterTransport? transport = null)
+internal sealed partial class StreamingClientRuntime(Func<string, string[], int, Task<ProcessResult>>? runner = null, Func<HttpClient>? control = null)
 {
     static string Prefix(Workload w) => w.Recipe.Kind switch
     {

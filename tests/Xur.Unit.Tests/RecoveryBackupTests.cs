@@ -28,6 +28,9 @@ static class RecoveryBackupTests
             Write("/var/lib/xur-streaming/w1/key.pem","PAIRING-KEY");
             Write("/var/lib/xur-streaming/w1/cluster-pairings","");
             Write("/var/lib/xur/cluster.json","MEMBERSHIP-SECRET");
+            Write("/var/lib/xur-streaming/w1/link-pairings","");
+            Write("/var/lib/xur/links.json","LINKS");
+            Write("/var/lib/xur/link-tls.pfx","LINK-SECRET");
             Write("/var/lib/xur-streaming/w1/state/sunshine_state.json","{\"client\":\"PAIRED\"}");
             Write("/var/lib/xur-streaming/ports/w1","47989");
             Write("/var/lib/xur-streaming/w1/state/sunshine.log","DO-NOT-ARCHIVE-LOGS");
@@ -53,8 +56,10 @@ static class RecoveryBackupTests
                 check(Read("files/var/lib/xur/api-keys.json").Contains("API-SECRET")&&Read("files/var/lib/xur/secrets/huggingface-token")=="HF-SECRET"&&Read("files/etc/xur/application-update-key.pem")=="SIGNING-PUBLIC-KEY","Recovery archive includes credentials and update verification key outside the database");
                 check(Read("files/var/lib/tailscale/tailscaled.state")=="TAILSCALE-IDENTITY"&&Read("files/var/lib/xur-streaming/w1/key.pem")=="PAIRING-KEY"&&Read("files/var/lib/xur-streaming/w1/state/sunshine_state.json").Contains("PAIRED")&&Read("files/var/lib/xur-streaming/ports/w1")=="47989","Recovery preserves Tailscale and Moonlight identities and port assignments");
                 check(zip.GetEntry("files/etc/NetworkManager/system-connections/lan.nmconnection")!=null&&zip.GetEntry("files/etc/shadow")!=null,"Recovery preserves network configuration and system account records");
-                check(zip.GetEntry("files/var/lib/xur-streaming/w1/cluster-pairings")!=null && zip.GetEntry("files/var/lib/xur/cluster.json")==null,
-                    "Recovery preserves managed pairing cleanup without cloning cluster credentials");
+                check(zip.GetEntry("files/var/lib/xur-streaming/w1/cluster-pairings")!=null && zip.GetEntry("files/var/lib/xur/cluster.json")==null &&
+                    zip.GetEntry("files/var/lib/xur-streaming/w1/link-pairings")!=null && zip.GetEntry("files/var/lib/xur/links.json")==null &&
+                    zip.GetEntry("files/var/lib/xur/link-tls.pfx")==null,
+                    "Recovery preserves managed pairing cleanup without cloning link identities or old cluster credentials");
                 check(zip.Entries.All(e=>!e.FullName.Contains("weights.bin")&&!e.FullName.Contains("game.dat")&&!e.FullName.EndsWith("sunshine.log")&&!e.FullName.EndsWith("-wal")),"Recovery excludes workload data, streaming logs and live SQLite sidecars");
                 var inventory=manifest.GetProperty("files").EnumerateArray().ToArray();
                 foreach(var entry in zip.Entries.Where(e=>e.FullName!="metadata.json"))

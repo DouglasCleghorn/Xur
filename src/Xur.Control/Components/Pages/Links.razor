@@ -1,0 +1,232 @@
+@page "/links"
+@inject LinkRegistry Registry
+<PageTitle>Links · Xur</PageTitle>
+<HeadContent><link rel="stylesheet" href="/@Assets["links.css"]" /></HeadContent>
+
+<div class="links-page">
+    <header class="page-heading @(editing ? "link-setup" : "")">
+        <div>
+            <h1>Links</h1>
+            @if (editing)
+            {
+                <p>Connect @Registry.LocalName directly to other Xur servers you own.</p>
+            }
+            else
+            {
+                var online = servers.Count(server => server.State is "Online" or "Private");
+                <p>@online of @servers.Length linked @(servers.Length == 1 ? "server" : "servers") online</p>
+            }
+        </div>
+        @if (editing)
+        {
+            <LinkMap LocalName="@Registry.LocalName" />
+        }
+        else
+        {
+            <div class="actions">
+                <a class="button secondary" href="/links">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M20 10a8.2 8.2 0 1 0-.8 6M20 4v6h-6"/>
+                    </svg>
+                    Refresh
+                </a>
+                <a class="button" href="/links?mode=invite">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                        <path d="M5 12h14M12 5v14"/>
+                    </svg>
+                    Link a server
+                </a>
+            </div>
+        }
+    </header>
+    @if (Error != null || Edit != null && selected == null)
+    {
+        <p class="notice error" role="alert">@(Error ?? "This link no longer exists.")</p>
+    }
+    @if (Registry.LegacyMembership && links.Length == 0)
+    {
+        <p class="notice">Your old cluster no longer grants access. Link each pair of servers, then select the new desktops in your Moonlight profiles.</p>
+    }
+    @if (editing)
+    {
+        var policy = selected?.Options ?? new LinkPolicy();
+        var accepting = selected == null && Mode == "connect";
+        var inviting = selected == null && !accepting;
+        var expired = selected != null && !selected.Active(Registry.Now);
+        <section class="link-editor panel">
+            @if (selected != null)
+            {
+                <h2>@selected.Peer.Name</h2>
+                <p>@selected.Peer.Address</p>
+                @if (expired)
+                {
+                    <p class="link-warning">This link expired. Use a new invitation to reconnect.</p>
+                }
+            }
+            else
+            {
+                <div class="link-methods">
+                    <a href="/links?mode=invite" aria-current="@(inviting ? "page" : null)">Create invitation</a>
+                    <a href="/links?mode=connect" aria-current="@(accepting ? "page" : null)">Use invitation</a>
+                </div>
+            }
+            @if (inviting && addresses.Length == 0)
+            {
+                <p role="status">Connect this server to a private LAN or Tailscale, then <a href="/links?mode=invite">refresh addresses</a>.</p>
+            }
+            else if (!expired)
+            {
+                <form method="post" action="@(inviting ? "/links/invite" : "/links/manage")" id="@(inviting ? "link-invite" : "link-settings")">
+                    <AntiforgeryToken />
+                    @if (inviting)
+                    {
+                        <label class="link-field">Address of @Registry.LocalName
+                            <select name="address">@foreach (var address in addresses) { <option>@address</option> }</select>
+                            <small>Choose a stable LAN or Tailscale address the other server can reach.</small>
+                        </label>
+                    }
+                    else if (accepting)
+                    {
+                        <input type="hidden" name="action" value="connect" />
+                        <label class="link-field">One-time invitation
+                            <input name="invitation" type="password" autocomplete="off" required maxlength="1024" spellcheck="false" />
+                            <small>Copy this from Links on the other server. Only use an invitation you created.</small>
+                        </label>
+                    }
+                    else
+                    {
+                        <input type="hidden" name="action" value="edit" />
+                        <input type="hidden" name="id" value="@selected!.Id" />
+                    }
+                    <label class="link-grant">
+                        <input type="checkbox" name="moonlight" value="true" checked="@policy.ShareMoonlight" />
+                        <span>Share Moonlight desktops from @Registry.LocalName
+                            <small>The other server can open every hosted desktop here, including signed-in sessions. Leave this off to keep them private.</small>
+                        </span>
+                    </label>
+                    <details class="link-advanced">
+                        <summary>Advanced</summary>
+                        <label class="link-field">Expire after inactivity
+                            <select name="months">
+                                @foreach (var months in new[] { 1, 3, 6, 12, 0 })
+                                {
+                                    <option value="@months" selected="@(months == policy.Months)">@(months == 0 ? "Permanent" : months == 1 ? "1 month" : $"{months} months")</option>
+                                }
+                            </select>
+                            <small>Starting a stream resets the timer on both servers. Each server sets its own limit. Choose Permanent on both to keep the link indefinitely.</small>
+                        </label>
+                        @if (selected != null)
+                        {
+                            <p>@(selected.LastUsed is {} used ? $"Last used {Date(used)}" : $"Linked {Date(selected.Created)}")</p>
+                            @if (selected.Expires() is {} expiry) { <p>Local expiry @Date(expiry)</p> }
+                        }
+                    </details>
+                    <div class="actions">
+                        <button>@(inviting ? "Create invitation" : accepting ? "Link server" : "Save changes")</button>
+                        @if (links.Length > 0) { <a class="button quiet" href="/links">Cancel</a> }
+                    </div>
+                </form>
+                @if (inviting)
+                {
+                    <div id="link-code" hidden>
+                        <p role="status"></p>
+                        <div class="link-copy">
+                            <label class="link-field">One-time invitation<input readonly autocomplete="off" spellcheck="false" /></label>
+                            <button type="button">Copy invitation</button>
+                        </div>
+                        <a href="/links" class="button secondary">Done</a>
+                    </div>
+                }
+            }
+            @if (selected != null)
+            {
+                <details class="link-remove">
+                    <summary>Remove link</summary>
+                    <form method="post" action="/links/manage">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="action" value="revoke" />
+                        <input type="hidden" name="id" value="@selected.Id" />
+                        <p>Block new link requests from @selected.Peer.Name. Active streams can continue. Saved profiles will need a new destination.</p>
+                        <button class="danger">Confirm removal</button>
+                    </form>
+                </details>
+                @if (expired) { <a class="button secondary" href="/links">Back to links</a> }
+            }
+        </section>
+    }
+    else
+    {
+        <LinkMap LocalName="@Registry.LocalName" Servers="servers" />
+        <div class="link-list">
+            <div class="link-columns" aria-hidden="true">
+                <span>Server</span><span>Remote desktops</span><span>Shared by @Registry.LocalName</span>
+            </div>
+            @foreach (var server in servers)
+            {
+                var link = links.FirstOrDefault(l => l.Id == server.Id);
+                if (link == null) continue;
+                <section class="link-row" id="link-@server.Id" tabindex="-1" aria-label="@server.Name services and permissions">
+                    <div>
+                        <h2>@server.Name</h2>
+                        <small>@server.Address</small>
+                        @if (server.State is "Online" or "Private") { <span class="link-ready">Online</span> }
+                        else { <span class="link-warning">@server.State</span> }
+                    </div>
+                    <div class="link-desktops">
+                        <h3>Remote desktops</h3>
+                        @if (server.State == "Private") { <span>Moonlight sharing is off. Enable it in Links on @server.Name.</span> }
+                        else if (server.State == "Expired") { <span>Use a new invitation to reconnect.</span> }
+                        else if (server.State == "Unreachable") { <span>Check the server and its network connection.</span> }
+                        else if (server.Desktops.Length == 0) { <span>No loaded workstations</span> }
+                        @foreach (var desktop in server.Desktops)
+                        {
+                            <div class="link-desktop">
+                                <span>@desktop.Name <small class="@(desktop.State == "Ready" ? "link-ready" : "")">@desktop.State</small></span>
+                                @if (desktop.State == "Ready")
+                                {
+                                    <form method="post" action="/profiles/create">
+                                        <AntiforgeryToken />
+                                        <input type="hidden" name="moonlight" value="@server.Id" />
+                                        <input type="hidden" name="desktop" value="@desktop.Id" />
+                                        <button class="secondary" aria-label="New client profile for @desktop.Name on @server.Name">New client profile</button>
+                                    </form>
+                                }
+                            </div>
+                        }
+                    </div>
+                    <div class="link-sharing">
+                        <h3>Shared by @Registry.LocalName</h3>
+                        @(link.Options.ShareMoonlight && link.Active(Registry.Now) ? "Moonlight desktops" : "Nothing")
+                    </div>
+                    <a href="/links?edit=@link.Id" class="button secondary" aria-label="Edit link to @server.Name">Edit</a>
+                </section>
+            }
+        </div>
+        <p class="secondary-text">For other Sunshine hosts, choose <strong>External server</strong> in a <a href="/profiles">Moonlight profile</a>.</p>
+    }
+</div>
+<script src="/@Assets["links.js"]" defer></script>
+
+@code {
+    [SupplyParameterFromQuery] public string? Mode { get; set; }
+    [SupplyParameterFromQuery] public string? Edit { get; set; }
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    [CascadingParameter] HttpContext? Context { get; set; }
+    ServerLink[] links = [];
+    LinkedServer[] servers = [];
+    ServerLink? selected;
+    string[] addresses = [];
+    bool editing => selected != null || Mode is "invite" or "connect" || links.Length == 0;
+    static string Date(DateTimeOffset value) => value.UtcDateTime.ToString("d MMM yyyy, HH:mm 'UTC'");
+
+    protected override async Task OnParametersSetAsync()
+    {
+        links = Registry.Links;
+        selected = links.FirstOrDefault(link => link.Id == Edit);
+        if (editing) { addresses = Registry.Addresses(); return; }
+        var directory = await Registry.Directory(Context?.RequestAborted ?? default, measureLatency:true);
+        links = Registry.Links;
+        servers = directory.Where(server => links.Any(link => link.Id == server.Id)).ToArray();
+        if (links.Length == 0) addresses = Registry.Addresses();
+    }
+}

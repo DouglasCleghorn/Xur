@@ -11,7 +11,7 @@ signed application bundle for its web interface and workload manager.
 
 **Status: preview development.** Single-workstation gaming and Sunshine hosting
 have been exercised on RTX 3090 hardware. The Moonlight and Steam Link clients
-and cluster pairing still need two-machine hardware tests. Multiple workstations
+and direct server pairing still need two-machine hardware tests. Multiple workstations
 and USB/hub assignment are implemented. Physical isolation and reboot acceptance
 testing are still in progress. See [current documentation and validation status](docs/README.md)
 and [multiseat validation](docs/architecture/multiple-workstations.md).
@@ -32,9 +32,9 @@ and [multiseat validation](docs/architecture/multiple-workstations.md).
 - **Play on another Xur PC.** Load a [Steam Link client](docs/usage/steam-link-client.md)
   for Steam Remote Play or a [Moonlight client](docs/usage/moonlight-client.md)
   for Sunshine. Both run directly on the TV's GPU without a local workstation
-  or desktop login. With Moonlight, join servers you own to a
-  [cluster](docs/architecture/clustering.md) for desktop discovery and automatic
-  pairing, or connect directly to an external streaming server.
+  or desktop login. With Moonlight, [link servers you own](docs/architecture/links.md)
+  for desktop discovery and automatic pairing, or connect directly to an
+  external streaming server.
 - **Reuse a [seat](docs/usage/seats.md).** Group a display GPU, controllers and
   USB devices or hubs. Choose the same seat for a workstation, Steam Link or
   Moonlight in different profiles. Unique serial numbers follow port moves.

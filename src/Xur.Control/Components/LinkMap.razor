@@ -1,0 +1,121 @@
+@* Shared isometric layers, drawn in the same perspective as Storage. *@
+<svg width="0" height="0" class="link-symbols" aria-hidden="true">
+    <defs>
+        <g id="link-blade" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
+            <path d="M4 23 50 2 96 23V32L50 53 4 32Z" fill="#191f28"/>
+            <path d="M4 23 50 2 96 23 50 44Z" fill="currentColor" fill-opacity=".13"/>
+            <path d="M4 23 50 44V53L4 32Z" fill="currentColor" fill-opacity=".18"/>
+            <path d="m12 31 12 5.5m4 1.8 3 1.4" stroke-linecap="round"/>
+            <circle cx="88" cy="31" r="1.65" fill="currentColor" stroke="none"/>
+        </g>
+        <g id="link-machine">
+            <use href="#link-blade" y="30" opacity=".38"/>
+            <use href="#link-blade" y="15" opacity=".68"/>
+            <use href="#link-blade"/>
+            <path d="M38 23 50 17.5 62 23 50 28.5Z" fill="var(--chip,currentColor)"/>
+        </g>
+    </defs>
+</svg>
+@if (Servers.Length == 0)
+{
+    <svg class="link-art" viewBox="0 0 280 84" fill="none" aria-hidden="true">
+        <path d="M0 67 55 43H113L167 18H222L280 45M0 18 55 43H113L167 68H222L280 41"
+              stroke="currentColor" stroke-dasharray="3 4" opacity=".65"/>
+        <use href="#link-machine" transform="translate(18 10) scale(.74)"/>
+        <use href="#link-machine" transform="translate(172 0) scale(.46)" opacity=".65"/>
+        <use href="#link-machine" transform="translate(172 45) scale(.46)" opacity=".65"/>
+    </svg>
+}
+else
+{
+    <section class="link-map" aria-label="Direct connections to @LocalName">
+        @if (Servers.Length > PageSize)
+        {
+            <div class="link-pager" hidden>
+                <button type="button" class="quiet" aria-label="Previous servers">‹</button>
+                <span aria-live="polite"></span>
+                <button type="button" class="quiet" aria-label="Next servers">›</button>
+            </div>
+        }
+        @foreach (var group in Servers.Chunk(PageSize))
+        {
+            var rows = (group.Length + 1) / 2;
+            var height = Math.Max(188, rows * 104 + 20);
+            var middle = height / 2 - 12;
+            var localX = group.Length == 1 ? 28 : 50;
+            <div class="link-diagram" style="--height:@(height)px">
+                <div class="link-local" style="--x:@(localX)%;--y:@(middle)px">
+                    <svg viewBox="0 0 100 86" aria-hidden="true"><use href="#link-machine"/></svg>
+                    <span class="link-label"><strong title="@LocalName">@LocalName</strong><small>This server</small></span>
+                </div>
+                @for (var i = 0; i < group.Length; i++)
+                {
+                    var peer = group[i];
+                    var left = group.Length > 1 && i % 2 == 0;
+                    var count = left ? rows : Math.Max(1, group.Length / 2);
+                    var y = count == 1 ? middle : height / 2 + (2 * (i / 2) + 1 - count) * 52;
+                    var x = left ? 22 : group.Length == 1 ? 72 : 78;
+                    var state = peer.State switch { "Expired" => "expired", "Unreachable" => "down", _ => "up" };
+                    var service = peer.State switch { "Online" => "Moonlight", "Private" => "Sharing off", _ => peer.State };
+                    <svg class="link-wire @state" viewBox="0 0 1000 @height" preserveAspectRatio="none" aria-hidden="true">
+                        <path d="@Route(localX, middle, x, y)"/>
+                    </svg>
+                    <a class="link-peer @state @(left ? "left" : "right")" href="/links#link-@peer.Id" style="--x:@(x)%;--y:@(y)px"
+                       title="@peer.Name · @peer.Address" aria-label="@Description(peer, service)">
+                        <svg class="link-device" viewBox="0 0 100 86" aria-hidden="true"><use href="#link-machine"/></svg>
+                        <span class="link-label">
+                            <strong>@peer.Name</strong>
+                            <small>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                                    @switch (peer.State)
+                                    {
+                                        case "Online":
+                                            <rect x="2" y="3" width="20" height="14" rx="2"/>
+                                            <path d="M12 17v4m-4 0h8M12 6a4 4 0 1 0 4 5 4 4 0 0 1-4-5Z"/>
+                                            break;
+                                        case "Private":
+                                            <rect x="5" y="10" width="14" height="11" rx="2"/>
+                                            <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>
+                                            break;
+                                        case "Expired":
+                                            <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+                                            break;
+                                        default:
+                                            <path d="m3 3 18 18M11 5a16 16 0 0 1 11 3M2 8a16 16 0 0 1 4-2M5 12a11 11 0 0 1 5-2m-2 6a6 6 0 0 1 8 0m-4 4h.01"/>
+                                            break;
+                                    }
+                                </svg>
+                                @service
+                            </small>
+                        </span>
+                        @if (peer.RoundTripMs is {} ms)
+                        {
+                            <span class="link-time" title="Round trip for an authenticated status check">@Time(ms)</span>
+                        }
+                    </a>
+                }
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public string LocalName { get; set; } = "";
+    [Parameter] public LinkedServer[] Servers { get; set; } = [];
+    const int PageSize = 6;
+
+    static string Time(double ms) => ms < .1 ? "<0.1 ms" : $"{ms:0.0} ms";
+
+    static string Description(LinkedServer peer, string service)
+    {
+        var state = peer.State is "Online" or "Private" ? $"Online, {service}" : service;
+        var time = peer.RoundTripMs is {} ms ? $", {Time(ms)} round trip" : "";
+        return $"{peer.Name}, {peer.Address}, {state}{time}. View services and permissions";
+    }
+
+    static string Route(int local, int middle, int x, int y)
+    {
+        var direction = x < local ? -1 : 1;
+        return $"M{local * 10} {middle} H{local * 10 + direction * 65} L{local * 10 + direction * 155} {y} H{x * 10}";
+    }
+}

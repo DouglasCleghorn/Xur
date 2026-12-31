@@ -7,13 +7,13 @@
                 <option value="external" selected="@(Settings is { Picker:false, NodeId:null })">External server</option>
                 @if (Settings?.NodeId != null)
                 {
-                    <option value="@(Settings.NodeId + "/" + Settings.StationId)" selected>Saved cluster desktop @Settings.StationId</option>
+                    <option value="@(Settings.NodeId + "/" + Settings.StationId)" selected>Saved linked desktop @Settings.StationId</option>
                 }
             </select>
         </label>
         <button type="button" class="secondary moonlight-refresh">Refresh servers</button>
     </div>
-    <p class="secondary-text"><span class="moonlight-status" role="status"></span> <a href="/cluster" target="_blank" rel="noopener">Manage cluster</a></p>
+    <p class="secondary-text"><span class="moonlight-status" role="status"></span> <a href="/links" target="_blank" rel="noopener">Manage links</a></p>
     <div class="moonlight-external moonlight-grid" hidden="@(Settings is not { Picker:false, NodeId:null })">
         <label>Server name or IP<input data-moonlight="host" name="moonlight-host-@Row" value="@Settings?.Host" maxlength="253" placeholder="gaming-pc.local" autocomplete="off" /></label>
         <label>Streaming port<input data-moonlight="port" name="moonlight-port-@Row" type="number" min="1024" max="65514" value="@(Settings?.Port ?? 47989)" /></label>

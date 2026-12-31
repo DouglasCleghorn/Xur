@@ -72,7 +72,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     ParallelStopGate? stopGate;
     ParallelStopGate Stops=>LazyInitializer.EnsureInitialized(ref stopGate,()=>new ParallelStopGate(gate));
     readonly StationRuntime station=new(consoles);
-    readonly StreamingClientRuntime clients=new(Path.GetDirectoryName(directory)!);
+    readonly StreamingClientRuntime clients=new();
     readonly SemaphoreSlim receipts=new(1,1);
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     static string Name(string id)=>"xur-workload-"+id;
@@ -552,9 +552,9 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     }
     public async Task<System.Text.Json.JsonElement> Pairings(string id)
     {await StreamingHost(id);return await StationStreaming.Pending(id);}
-    public async Task Pair(string id,StationPairRequest request,bool cluster=false)
+    public async Task Pair(string id,StationPairRequest request,bool linked=false)
     {
-        if(ClusterStreaming.Managed(request.Name)!=cluster)throw new InvalidOperationException("Choose a client name outside the reserved Xur cluster names.");
+        if(LinkStreaming.Managed(request.Name)!=linked)throw new InvalidOperationException("Choose a client name outside the reserved Xur pairing names.");
         await StreamingHost(id);await StationStreaming.Pair(id,request);
     }
     async Task<Workload> RunningStation(string id)

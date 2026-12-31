@@ -19,14 +19,20 @@ public static class LocalTls
         catch (SocketException error) { return $"UDP {port}: {error.SocketErrorCode}"; }
     }
 
-    public static X509Certificate2 Load(string directory)
+    public static X509Certificate2 Load(string directory, bool links = false)
     {
-        var path=Path.Combine(directory,"manager-tls.pfx");
+        var path=Path.Combine(directory,links ? "link-tls.pfx" : "manager-tls.pfx");
         if(File.Exists(path))return X509CertificateLoader.LoadPkcs12FromFile(path,null);
-        using var rsa=RSA.Create(3072);var request=new CertificateRequest("CN=Xur",rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
-        var names=new SubjectAlternativeNameBuilder();names.AddDnsName("localhost");names.AddDnsName(Environment.MachineName);
-        foreach(var address in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().SelectMany(n=>n.GetIPProperties().UnicastAddresses).Select(a=>a.Address).Distinct())
-            if(!address.IsIPv6LinkLocal)names.AddIpAddress(address);
+        using var rsa=RSA.Create(3072);
+        var request=new CertificateRequest(links ? "CN=Xur Links" : "CN=Xur",rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+        var names=new SubjectAlternativeNameBuilder();
+        if(links)names.AddDnsName(LinkTransport.Host);
+        else
+        {
+            names.AddDnsName("localhost");names.AddDnsName(Environment.MachineName);
+            foreach(var address in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().SelectMany(n=>n.GetIPProperties().UnicastAddresses).Select(a=>a.Address).Distinct())
+                if(!address.IsIPv6LinkLocal)names.AddIpAddress(address);
+        }
         request.CertificateExtensions.Add(names.Build());request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false,false,0,true));
         using var cert=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),DateTimeOffset.UtcNow.AddYears(5));
         Directory.CreateDirectory(directory);

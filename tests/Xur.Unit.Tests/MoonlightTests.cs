@@ -1,8 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
-using System.Net.Sockets;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -51,9 +47,9 @@ static partial class StreamingClientTests
             void Validate(Workload item) => ProfilePolicy.Validate(new("tv","TV",1,[item]),new("one",[Gpu],[]));
             bool Reject(Workload item) { try { Validate(item); return false; } catch(InvalidOperationException) { return true; } }
             Validate(w);
-            check(new[]{"10.3.5.7","172.16.0.3","192.168.5.7","100.110.2.8","fd00::9"}.All(ClusterNode.PrivateAddress) &&
-                new[]{"127.0.0.1","192.0.2.3","252.0.0.2","169.254.1.2","::1","fe80::2","localhost"}.All(s=>!ClusterNode.PrivateAddress(s)),
-                "Only unambiguous private LAN or tailnet addresses can be cluster endpoints");
+            check(new[]{"10.3.5.7","172.16.0.3","192.168.5.7","100.110.2.8","fd00::9"}.All(LinkPeer.PrivateAddress) &&
+                new[]{"127.0.0.1","192.0.2.3","252.0.0.2","169.254.1.2","::1","fe80::2","localhost"}.All(s=>!LinkPeer.PrivateAddress(s)),
+                "Only unambiguous private LAN or tailnet addresses can be link endpoints");
             check(Reject(w with {User=new("player",1005)}) && Reject(w with { User = new("temporary",0,true) }) && Reject(w with { Moonlight = null }) &&
                 Reject(w with { Recipe = catalog.Recipes.Single(r => r.Id == "gaming-workstation") }), "Standalone Moonlight rejects workstation users and other recipes");
             var workstation=w with {Id="gaming",Recipe=catalog.Recipes.Single(r=>r.Id=="gaming-workstation"),Moonlight=null,Devices=new(false),Gpus=["0000:02:00.0"]};
@@ -103,7 +99,7 @@ static partial class StreamingClientTests
                 .All(host => Reject(w with {Moonlight = External with {Host = host}})) &&
                 Reject(w with {Moonlight = External with {App = "--help"}}) && Reject(w with {Moonlight = External with {Fps=0}}) &&
                 Reject(w with {Moonlight = External with {NodeId=Guid.NewGuid().ToString("N"), StationId="42"}}),
-                "External host, CLI option, quality and mixed cluster settings are validated");
+                "External host, CLI option, quality and mixed linked settings are validated");
             check((External with {Host="fd00::5"}).Address=="[fd00::5]:48089" && new MoonlightSettings("games.local").Address=="games.local:47989" &&
                 External.StreamArguments().SequenceEqual(new[]{"stream","games.local:48089","Steam Big Picture","--display-mode","fullscreen",
                     "--resolution","2560x1440","--fps","120","--no-quit-after","--bitrate","45000"}), "A fullscreen stream uses separate arguments and keeps the host app running");
@@ -137,7 +133,7 @@ static partial class StreamingClientTests
             await SteamLink(root,catalog,w,check);
             await Seats(root,catalog,check);
             var fake = new Commands();
-            await new StreamingClientRuntime(root,fake.Run).Launch(w,Gpu,account);
+            await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,account);
             var prepare=fake.Calls.Single(a=>a.Contains(MoonlightPackage.Prepare));
             check(prepare.Contains("--wait") && !prepare.Contains("--property=PAMName=login") &&
                 prepare[^2]==account.Home+MoonlightPackage.Directory && prepare[^1]=="""{"device":"/dev/dri/card1"}""" &&
@@ -148,12 +144,12 @@ static partial class StreamingClientTests
             await NativeCommands(root,w,check);
             await Handoff(root,w,fake,check);
             fake = new Commands { Paired=false };
-            await new StreamingClientRuntime(root,fake.Run).Launch(w,Gpu,account);
+            await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,account);
             check(Direct(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.ExternalPair)),w) && NoDesktop(fake) && !fake.Calls.Any(a=>a.Contains("--pin")),
                 "An external server keeps its interactive pairing prompt");
             fake = new Commands();
             var moved=Gpu with {Cards=["/dev/dri/card0","/dev/dri/card12"], Displays=["card12-DP-1"]};
-            await new StreamingClientRuntime(root,fake.Run).Launch(w with {Moonlight=new()},moved,account);
+            await new StreamingClientRuntime(fake.Run).Launch(w with {Moonlight=new()},moved,account);
             check(!fake.Calls.Any(a=>a.Contains("list")||a.Contains("stream")) && NoDesktop(fake) &&
                 fake.Calls.Single(a=>a.Contains(MoonlightPackage.Prepare))[^1]=="""{"device":"/dev/dri/card12"}""" &&
                 Direct(fake.Calls.Single(a=>a.Contains("--unit="+StreamingClientRuntime.Unit(w))),w,12),
@@ -264,7 +260,7 @@ static partial class StreamingClientTests
         var tools=Directory.CreateDirectory(root+"/tools").FullName;
         File.WriteAllText(tools+"/kmscon","");File.WriteAllText(tools+"/client","");
         var consoles=new DisplayConsoles(receipts,root+"/run",fake.Run,()=>Task.FromResult(new[]{Gpu}),tools,root+"/sys");
-        var runtime=new StreamingClientRuntime(root,fake.Run);
+        var runtime=new StreamingClientRuntime(fake.Run);
         await consoles.FinishHandoff(Gpu.Pci);
         check(!await runtime.Closed(w) && fake.ConsoleStarts==0 && (await runtime.Inspect(w))?.State=="running",
             "A standalone display suppresses the local console while "+w.Recipe.Name+" is running");
@@ -282,7 +278,7 @@ static partial class StreamingClientTests
             var attempt=new DisplayConsoles(receipts,root+"/run",fake.Run,()=>Task.FromResult(new[]{Gpu}),tools,root+"/sys");
             var failed=false;
             await attempt.Release(Gpu.Pci);
-            try{await new StreamingClientRuntime(root,fake.Run).Launch(w,Gpu,Account(w));}
+            try{await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,Account(w));}
             catch(InvalidOperationException e){failed=stage!="list" || e.Message.Contains("KMSDRM on /dev/dri/card1");}
             finally{await attempt.FinishHandoff(Gpu.Pci);}
             check(failed && DirectOnly(fake) && fake.ConsoleStarts==1 &&
@@ -291,129 +287,6 @@ static partial class StreamingClientTests
         }
     }
 
-    static async Task Protocol(string root,Workload workload,Action<bool,string> check)
-    {
-        var clock = new Clock();
-        var ports = new Dictionary<string,int>();
-        var servers = new List<WebApplication>();
-        var certificates = new List<X509Certificate2>();
-        var approvals = new List<ClusterRequest>();
-        // Real Kestrel TLS, pinning, credentials and request bodies. Only the
-        // test socket route and the local workstation agent are substituted.
-        async Task<ClusterRegistry> Machine(int number, string? localAddress=null)
-        {
-            var address="192.168.2."+number;
-            var folder = Directory.CreateDirectory(Path.Combine(root,number.ToString())).FullName;
-            var cert=LocalTls.Load(folder);certificates.Add(cert);
-            var transport = new ClusterTransport(async (connection,ct) =>
-            {
-                var socket = new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
-                socket.Bind(new IPEndPoint(IPAddress.Parse("127.0.0."+number),0));
-                await socket.ConnectAsync(IPAddress.Loopback,ports[connection.DnsEndPoint.Host],ct);
-                return new NetworkStream(socket,ownsSocket:true);
-            });
-            var registry = new ClusterRegistry(folder,"Server "+number,cert.GetCertHashString(HashAlgorithmName.SHA256),clock,transport,()=>[localAddress??address]);
-            var builder=WebApplication.CreateBuilder();builder.Logging.ClearProviders();
-            builder.WebHost.ConfigureKestrel(k=>k.Listen(IPAddress.Loopback,0,c=>c.UseHttps(cert)));
-            var app=builder.Build();servers.Add(app);
-            app.Use(async (context,next) =>
-            {
-                context.Connection.RemoteIpAddress=IPAddress.Parse("192.168.2."+context.Connection.RemoteIpAddress!.GetAddressBytes()[3]);
-                await next();
-            });
-            var agent=new HttpClient(new Agent(approvals)){BaseAddress=new Uri("http://localhost")};
-            app.Lifetime.ApplicationStopped.Register(agent.Dispose);
-            new ClusterEndpoints(registry,agent).UseProtocol(app,()=>true);
-            await app.StartAsync();
-            ports[address]=new Uri(app.Urls.Single()).Port;
-            return registry;
-        }
-
-        try
-        {
-            var hub=await Machine(1);var seat=await Machine(2);var host=await Machine(3);
-            bool wrongAddress=false;
-            try { hub.Create("192.168.2.2"); } catch(InvalidOperationException){wrongAddress=true;}
-            check(wrongAddress && hub.Current==null,"A coordinator can advertise only its own private address");
-            hub.Create("192.168.2.1");
-            var translated=await Machine(4,"10.0.0.4");
-            bool rejectedNat=false;
-            try {await translated.Join(hub.Invite(),default);} catch(InvalidOperationException){rejectedNat=true;}
-            check(rejectedNat && translated.Current==null && hub.Current?.Members?.Length==1,"A translated source address rolls back enrollment");
-            var stale=hub.Invite();clock.Now=clock.Now.AddMinutes(11);
-            async Task<bool> Refused(Func<Task> action)
-            {
-                try {await action();return false;} catch(HttpRequestException){return true;}
-            }
-            check(await Refused(()=>seat.Join(stale,default)),"Expired invitations fail");
-            var code=hub.Invite();
-            await seat.Join(code,default);
-            check(await Refused(()=>host.Join(code,default)),"One-time invitations cannot be reused");
-            await host.Join(hub.Invite(),default);
-            var local=seat.Current!;var remote=host.Current!;
-            check(File.GetUnixFileMode(root+"/2/cluster.json")== (UnixFileMode.UserRead|UnixFileMode.UserWrite) &&
-                local.Members==null && !File.ReadAllText(root+"/2/cluster.json").Contains(remote.Local.Key),
-                "A client keeps only its credentials in private storage");
-            var directory=await local.Request<ClusterServer[]>(new("directory"),transport:seat.Transport);
-            check(directory.Length==3 && directory.All(s=>s.Online) && !JsonSerializer.Serialize(directory).Contains(local.Local.Key),
-                "Members discover every server over pinned HTTPS without administrator secrets");
-            check(await Refused(()=>host.Transport.Send<string[]>(local.Coordinator,local.Local.Key,new("members"),default)) &&
-                await Refused(()=>seat.Transport.Send<string[]>(local.Coordinator with{Certificate=new string('1',64)},local.Local.Key,new("members"),default)) &&
-                await Refused(()=>local.Request<bool>(new("approve"),transport:seat.Transport)), "A wrong address, changed certificate or callback credential fails closed");
-            var target=new MoonlightSettings(NodeId:remote.Local.Node.Id,StationId:"7");
-            check((await local.Resolve(target,transport:seat.Transport)).Address=="192.168.2.3:48089",
-                "Cluster launch resolves the live desktop and its non-default port");
-            var fake=new Commands{Paired=false};
-            await new StreamingClientRuntime(root+"/2",fake.Run,seat.Transport).Launch(workload with{Moonlight=target},Gpu,Account(workload));
-            check(approvals.Count==1 && approvals[0].Address==local.Local.Node.Address && approvals[0].NodeId==local.Local.Node.Id &&
-                approvals[0].StationId=="7" && approvals[0].Pin?.Length==4 && fake.Calls.Any(a=>a.Contains("stream")&&a.Contains("192.168.2.3:48089")) &&
-                Direct(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.PairDialog)),workload) && NoDesktop(fake) &&
-                fake.Calls.FindIndex(a=>a.Contains("stop")) < fake.Calls.FindLastIndex(a=>a.Contains("list")),
-                "A cluster profile pairs automatically and verifies the saved client before streaming");
-            fake=new Commands{Paired=false,ClosePairEarly=true};
-            bool interrupted=false;
-            try {await new StreamingClientRuntime(root+"/2",fake.Run,seat.Transport).Launch(workload with{Moonlight=target},Gpu,Account(workload));}
-            catch(InvalidOperationException){interrupted=true;}
-            check(interrupted && fake.Calls.Any(a=>a.Contains("stop")) && !fake.Calls.Any(a=>a.Contains("stream")),
-                "Closing the native pairing window early cancels the approval and prevents streaming");
-            var pending = JsonSerializer.SerializeToElement(new { pairings=new[] { new{id="wrong",address="192.168.2.1"},new{id="right",address="::ffff:192.168.2.2"} } });
-            check(ClusterStreaming.Match(pending,"192.168.2.2")=="right" && ClusterStreaming.Match(pending,"192.168.2.3")==null,
-                "The host matches the authenticated client IP including mapped IPv4");
-            bool ambiguous=false;
-            try { ClusterStreaming.Match(JsonSerializer.SerializeToElement(new{pairings=new[]{new{address="192.168.2.2"},new{address="192.168.2.2"}}}),"192.168.2.2"); }
-            catch(InvalidOperationException){ambiguous=true;}
-            check(ambiguous,"Ambiguous requests fail without approving either client");
-            hub.Remove(local.Local.Node.Id);
-            check(await Refused(()=>local.Request<ClusterServer[]>(new("directory"),transport:seat.Transport)),
-                "A removed member immediately loses discovery");
-            var removedId=Guid.NewGuid().ToString();
-            var clients=JsonSerializer.SerializeToElement(new { named_certs = new[] {
-                new{name="Xur cluster "+local.Local.Node.Id,uuid=removedId},
-                new{name="Xur cluster "+remote.Local.Node.Id,uuid=Guid.NewGuid().ToString()},
-                new{name="My laptop",uuid=Guid.NewGuid().ToString()} } });
-            check(ClusterStreaming.Removed(clients,await remote.Request<string[]>(new("members"),transport:host.Transport)).SequenceEqual([removedId]),
-                "Reconciliation only removes the departed member's managed pairing");
-            await servers[2].StopAsync();
-            var remaining=await hub.Current!.Request<ClusterServer[]>(new("directory"),transport:hub.Transport);
-            check(remaining.Length==2 && remaining.Count(s=>s.Online)==1,"One offline peer does not hide the rest of the cluster");
-        }
-        finally
-        {
-            foreach(var server in servers){await server.StopAsync();await server.DisposeAsync();}
-            foreach(var cert in certificates)cert.Dispose();
-        }
-    }
-
-    sealed class Agent(List<ClusterRequest> approvals):HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken stop)
-        {
-            if(request.RequestUri!.AbsolutePath=="/cluster/desktops")
-                return new(HttpStatusCode.OK){Content=JsonContent.Create(new[]{new ClusterDesktop("7","Games",48089,"Ready")})};
-            approvals.Add((await request.Content!.ReadFromJsonAsync<ClusterRequest>(stop))!);
-            return new(HttpStatusCode.OK);
-        }
-    }
     sealed class Commands
     {
         public bool Paired=true;

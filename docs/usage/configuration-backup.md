@@ -50,14 +50,14 @@ Xur deletes build contexts after preparation, so preserve original Dockerfiles
 and build files separately too. Hardware-bound identity keys may not be portable.
 
 The ZIP retains profiles and the host's Sunshine pairing records, including the
-marker used to clean up cluster pairings. It excludes cluster membership credentials
+markers used to clean up managed pairings. It excludes server links, their private keys
 and standalone streaming client data. Back up each client's private
 `/var/home/xurmoon…` (Moonlight) or `/var/home/xursteam…` (Steam Link)
 directory separately to preserve preferences and paired
 computers. Keep its keys private and restore the account with its original
-UID and home permissions. Remove the old cluster membership and
-[rejoin a restored server](moonlight-client.md) with a new invitation. Review
-saved destinations after rejoining.
+UID and home permissions. Remove the old link on each peer and
+[link the restored server](moonlight-client.md) with a new invitation. Review
+and reselect saved Moonlight destinations after linking.
 
 ## Restore
 

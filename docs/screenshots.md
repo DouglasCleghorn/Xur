@@ -1,5 +1,25 @@
 # Screenshot and artwork register
 
+- 2026-12-30. Local before and after comparison of the Links map on the
+  working tree based on `dc19e6d`. The baseline shows the direct Links list
+  before adding the map. `.build/evidence/links/topology/` contains
+  `baseline-{1440,900,390,320}.png` from Chromium and
+  `{before,after}-{1440,390}.png` from T3 Code's browser, also saved as
+  `~/.t3/userdata/browser-artifacts/browser-screenshot-site-*.png` during
+  capture. The comparison uses the same rendered fixtures at each width.
+  All names, private addresses, desktops and round-trip times are synthetic.
+  No invitation, owner account, certificate or live network data appears.
+  Keep these captures private and regenerate after changes to the map.
+
+- 2026-12-30. Private Chromium captures for direct server links on the working
+  tree based on `dc19e6d`. Files under `.build/evidence/moonlight/` with names
+  `{setup,accept,links,link-edit}-{1440,900,390,320}.png` and
+  `{client,external,steam-link}-{1440,390}.png`
+  cover invitation creation, acceptance, grants, expiry, removal and profile
+  selection. These replace earlier Cluster captures. Only synthetic host names,
+  addresses, devices and fixture invitation values appear. No owner credentials
+  or real invitations are visible. Keep local and refresh when Links changes.
+
 - 2026-12-30. Private Chromium captures for Seats on the working tree based
   on `07137bb` (initial checks on the identical tree at `03db32e`).
   `.build/evidence/seats/{new,list,edit,conflict,attached,dialog}-{1440,900,390,320}.png`

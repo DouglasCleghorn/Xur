@@ -116,6 +116,9 @@ with tempfile.TemporaryDirectory(prefix='', dir=runtime) as tmp:
                             str(repo/'tests/Xur.Integration.Tests/http3.cs'), '--', str(state/'manager-tls.pfx')],
                            check=True, env=client_env, stdout=sys.stderr, timeout=120)
         assert request('GET', '/robot/')[1]['Location'] == '/login'
+        assert request('GET', '/links')[1]['Location'] == '/login'
+        assert request('GET', '/api/links')[0] == 401
+        assert request('POST', '/links/invite')[0] == 401
         assert request('GET', '/updates/notice')[0] == 401
         assert request('GET', '/robot/csrf')[1]['Location'] == '/login'
         assert request('POST', '/robot/api/start-controller', '{}', {'Content-Type': 'application/json'})[0] == 401
@@ -145,9 +148,21 @@ with tempfile.TemporaryDirectory(prefix='', dir=runtime) as tmp:
         assert request('GET', '/robot/csrf', headers={'Origin': 'https://evil.example'})[0] == 403
         authenticated_token = token()
         assert authenticated_token['signedIn'] is True
-        key_paths = [state / 'session-signing.key', state / 'manager-tls.pfx', *sorted((state / 'form-keys').glob('*.xml'))]
+        status, headers, body = request('GET', '/links?mode=connect')
+        assert status == 200 and b'One-time invitation' in body and b'href="/cluster"' not in body
+        assert 'no-store' in headers['Cache-Control']
+        assert request('GET', '/cluster')[0] == 404
+        assert request('GET', '/api/cluster')[0] == 404
+        assert request('POST', '/links/invite')[0] == 400
+        assert request('POST', '/links/manage')[0] == 400
+        assert request('POST', '/links/v1', '{}', {'Content-Type': 'application/json'})[0] == 403
+        assert request('POST', '/local/links/resolve', '{}', {'Content-Type': 'application/json'})[0] == 404
+        assert json.loads(request('GET', '/api/links')[2]) == {'servers': []}
+        assert form('/links/invite', {'address': '127.0.0.1'}, authenticated_token)[0] == 400
+        key_paths = [state / 'session-signing.key', state / 'manager-tls.pfx', state / 'link-tls.pfx',
+                     *sorted((state / 'form-keys').glob('*.xml'))]
         keys = {path.name: hashlib.sha256(path.read_bytes()).digest() for path in key_paths}
-        assert len(keys) >= 3
+        assert len(keys) >= 4 and keys['manager-tls.pfx'] != keys['link-tls.pfx']
         stop()
         shutil.rmtree(run)
         start()
