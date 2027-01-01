@@ -156,6 +156,15 @@ user-slice device restrictions still apply. The selected card's DRM node remains
 `adapter_name`. See the [Sunshine v2026.914.233613 CUDA initializer](https://github.com/LizardByte/Sunshine/blob/v2026.914.233613/src/video.cpp)
 and [NVIDIA's UUID selection documentation](https://docs.nvidia.com/deploy/topics/topic_5_2_1.html).
 
+On headless workstations, Plasma can fail while creating its first panel before
+the virtual monitor appears. Once the monitor is ready, Xur gives a failed
+Plasma shell one more start without restarting the desktop.
+
+On NVIDIA, a fresh stream requests NVENC first. If the driver reports
+`OpenEncodeSessionEx failed: unsupported device (2)` and Sunshine exhausts its
+NVENC probes, Xur retries once with Vulkan hardware encoding on the same GPU.
+The new Sunshine process must report a working H.264 Vulkan encoder and pass
+the authenticated readiness check. The retry keeps the same device permissions.
 A failed requested encoder or an unexpected fallback does not become Ready.
 Initial startup failure stops Sunshine and retains an error for the workstation
 page. Segmentation faults and aborts do not automatically restart; other failures
@@ -163,11 +172,9 @@ are limited to three starts within two minutes. Existing desktop processes stay
 running so logs can be inspected and streaming retried separately. The runtime
 retains failed units for inspection until explicitly retried or stopped.
 
-The owner's September 16 log shows capture on HDMI-A-1 followed by NVENC
-`unsupported device` and a Vulkan fallback crash. UUID selection corrects a
-configuration gap; it does not establish the cause of that NVENC driver error.
-Physical retesting is still required. No additional GPUs or administrative
-capabilities are granted to work around the failure.
+Use the workstation's Graphics report to test NVENC separately from desktop
+capture. The probe targets the assigned GPU and can still report a driver
+error while the Vulkan stream is ready.
 
 Local checks without packaging:
 

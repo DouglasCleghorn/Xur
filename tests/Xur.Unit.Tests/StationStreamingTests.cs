@@ -32,6 +32,19 @@ static class StationStreamingTests
         check(!capture.Ready&&capture.Error?.Contains("could not capture")==true,"Missing virtual output is reported as capture failure instead of an unsupported NVIDIA encoder");
         check(StationStreaming.EncodingHealth(failure,"nvenc") is {Ready:false,Error:not null},"Reported NVENC initialization failure is detected before fallback can become ready");
         check(StationStreaming.EncodingHealth(failure+"\nFound H.264 encoder: h264_vulkan [vulkan]","nvenc") is {Ready:false,Error:not null},"A fallback encoder does not satisfy a workstation's requested NVENC encoder");
+        check(StationStreaming.CheckStartup(new(0,failure),"nvenc","success") is {Ready:false,RetryVulkan:true},
+            "An unsupported NVENC device allows a separate, explicit Vulkan attempt");
+        foreach(var diagnostic in new[]{failure.Replace("unsupported device (2)","out of memory"),failure+"\nUnable to initialize capture method",
+            failure+"\nCouldn't open: /dev/dri/card1: Permission denied",failure+"\nFatal: Unable to find display or encoder"})
+            check(!StationStreaming.CheckStartup(new(0,diagnostic),"nvenc","success").RetryVulkan,
+                "Other encoder, permission and capture failures cannot trigger a Vulkan retry");
+        check(!StationStreaming.CheckStartup(new(0,failure),"nvenc","core-dump").RetryVulkan &&
+            !StationStreaming.CheckStartup(new(0,failure),"vulkan","success").RetryVulkan &&
+            !StationStreaming.CheckStartup(new(0,"OpenEncodeSessionEx failed: unsupported device (2)"),"nvenc","success").RetryVulkan,
+            "A crash, a failed retry or an individual codec probe never starts another encoder");
+        check(StationStreaming.CheckStartup(new(0,"Found H.264 encoder: h264_vulkan [vulkan]"),"vulkan","success") is {Ready:true,RetryVulkan:false} &&
+            !StationStreaming.EncodingHealth("Found H.264 encoder: libx264 [software]","vulkan").Ready,
+            "The new invocation must report working H.264 Vulkan hardware encoding");
         check(StationStreaming.EncodingHealth("Found H.264 encoder: h264_vulkan [vulkan]","nvenc") is {Ready:false,Error:not null},"An unexpected encoder is rejected even without the preceding failure log");
         const string warnings="Error: Failed to gain CAP_SYS_ADMIN\nWarning: EGL: context priority set to HIGH but CAP_SYS_NICE capability is missing\n";
         check(StationStreaming.EncodingHealth(warnings+"Found H.264 encoder: h264_nvenc [nvenc]","nvenc") is {Ready:true,Error:null},"Capability warnings alone do not invalidate a successful NVENC startup");
@@ -40,6 +53,9 @@ static class StationStreamingTests
         check(StationStreaming.EncodingHealth("OpenEncodeSessionEx failed: unsupported device (2)\nFound H.264 encoder: h264_nvenc [nvenc]","nvenc") is {Ready:true,Error:null},"Earlier unsuccessful codec probes do not hide a final successful requested encoder");
         check(StationStreaming.EncodingHealth("Found H.264 encoder: libx264 [software]","software") is {Ready:true,Error:null},"The software encoder remains available for a software workstation");
         var workload=new Workload("1","Workstation 1",new("desktop","Desktop","",[],0,"","",0,0,"",Kind:"Workstation"),[gpu.Pci],"");
+        var nvidia=StationStreaming.Configuration(workload,gpu,"/var/lib/xur-streaming/1");
+        check(nvidia.Contains("encoder = nvenc") && StationStreaming.Configuration(workload,gpu,"/var/lib/xur-streaming/1",useVulkan:true)
+            == nvidia.Replace("encoder = nvenc","encoder = vulkan"),"The Vulkan retry preserves the assigned adapter and all other stream settings");
         var amd=StationStreaming.Configuration(workload,gpu with{Vendor="AMD"},"/var/lib/xur-streaming/1");
         check(amd.Contains("\nencoder = \n")&&amd.Contains("adapter_name = /dev/dri/renderD128"),"AMD probes hardware encoders on its assigned render device instead of requiring VAAPI");
         check(StationStreaming.Configuration(workload,gpu with{Vendor="Intel"},"/var/lib/xur-streaming/1").Contains("\nencoder = vaapi\n"),"Intel streaming retains its VAAPI encoder selection");

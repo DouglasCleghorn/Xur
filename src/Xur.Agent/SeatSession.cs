@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Xur.Domain;
 namespace Xur.Agent;
 
@@ -20,8 +21,16 @@ internal static class SeatSession
         foreach(var manager in new[]{"plasmalogin.service","sddm.service","gdm.service"})
             if(await SystemServices.Active(manager))throw new InvalidOperationException("Another display manager already owns the local seat.");
         var user=StationAccounts.Username(w);
-        if(HostAccount.Find(user) is {} previous && previous.Processes().Count>0)throw new InvalidOperationException("The selected user already has an active session. Sign out before loading this display.");
+        if(HostAccount.Find(user) is {} previous)RequireAvailable(previous);
         return await new StationAccounts().Prepare(w);
+    }
+
+    internal static void RequireAvailable(HostAccount account,string proc="/proc")
+    {
+        // Device policy applies to the entire user slice, including existing
+        // SSH sessions and user services still exiting after sign-out.
+        if(account.SessionProcesses(proc).Count>0)
+            throw new InvalidOperationException("The selected user's login or desktop services are still running. Sign out or wait for them to stop, then resume.");
     }
 
     public static async Task Acquire(Workload w,GpuDevice gpu,StationAccount account)
@@ -34,24 +43,39 @@ internal static class SeatSession
         if(allocation.Problems.Any(p=>!p.Contains("disconnected")))throw new InvalidOperationException(string.Join(" ",allocation.Problems));
     }
 
-    public static async Task Release(Workload w)
+    internal static async Task StopLogin(HostAccount account,string seat,
+        Func<string,string[],int,Task<ProcessResult>>? runner=null,string proc="/proc")
     {
-        // Do not touch a user if client setup failed before registering a
-        // seat (for example, a conflicting local account or a missing display).
-        var ownsSession=!w.Recipe.IsStreamingClient || StationSeats.Registered(w.Id);
-        var user=StationAccounts.Username(w);
-        var identity=ownsSession?HostAccount.Find(user):null;
+        Task<ProcessResult> Login(params string[] args)=>runner!=null?runner("loginctl",args,10):Processes.Run("loginctl",args,10);
+        var result=await Login("list-sessions","--json=short");
+        if(result.ExitCode!=0)throw new InvalidOperationException("Could not verify the display login. Check systemd-logind and retry.");
+        using var sessions=JsonDocument.Parse(result.StandardOutput);
+        foreach(var session in sessions.RootElement.EnumerateArray())
+        {
+            if(session.GetProperty("uid").GetUInt32()!=account.Uid || session.GetProperty("seat").GetString()!=seat)continue;
+            var id=session.GetProperty("session").GetString();
+            if(string.IsNullOrEmpty(id)||!id.All(char.IsAsciiLetterOrDigit))throw new InvalidOperationException("Invalid display login ID.");
+            // The session may already have exited after stopping its unit.
+            // Never signal every process with this UID, even as a fallback.
+            await Login("terminate-session",id);
+        }
+        for(var n=0;n<30;n++)
+        {
+            if(account.SessionProcesses(proc).Count==0)return;
+            if(n<29)await Task.Delay(500);
+        }
+        throw new InvalidOperationException("Display session processes have not stopped. Check for another login and retry.");
+    }
+
+    public static async Task<bool> Release(Workload w)
+    {
+        // A saved workload can be pending because the user was already signed
+        // in. Only a registered seat owns a session and user-slice settings.
+        var identity=StationSeats.RegisteredAccount(w);
         if(identity is {} account)
         {
             StationAccounts.ValidateForStop(w);
-            await Processes.Run("loginctl",["terminate-user",user],30);
-            await Processes.Run("pkill",["-KILL","-u",user],10);
-            for(var n=0;n<30;n++)
-            {
-                if(account.Processes().Count==0)break;
-                if(n==29)throw new InvalidOperationException("Display session processes have not stopped.");
-                await Task.Delay(500);
-            }
+            await StopLogin(account,StationSeats.Seat(w.Id));
         }
         new StationNetworkPolicy().Remove(w.Id);
         await StationSeats.Remove(w.Id);
@@ -65,5 +89,6 @@ internal static class SeatSession
             await Processes.Run("systemctl",["daemon-reload"],10);
         }
         await new StationDeviceAccess().Revoke(w.Id);
+        return identity!=null;
     }
 }

@@ -5,6 +5,20 @@ static class HeadlessStationTests
 {
     public static async Task Run(Action<bool,string> check)
     {
+        var actions=new List<string>();
+        bool failed=false;
+        Task<ProcessResult> Shell(string exe,string[] args,int seconds)
+        {
+            if(exe!="runuser" || args[1]!="alex" || !args.Contains("XDG_RUNTIME_DIR=/run/user/1000") ||
+                args[^1]!="plasma-plasmashell.service" || args[^3]!="--user")throw new Exception("Unexpected shell recovery");
+            actions.Add(args[^2]);
+            return Task.FromResult(new ProcessResult(args[^2]=="is-failed" && !failed?1:0,""));
+        }
+        check(!await StationRuntime.RetryFailedShell("alex",1000,Shell) && actions.SequenceEqual(["is-failed"]),
+            "An initializing Plasma shell is left alone");
+        failed=true;actions.Clear();
+        check(await StationRuntime.RetryFailedShell("alex",1000,Shell) && actions.SequenceEqual(["is-failed","reset-failed","start"]),
+            "A failed shell can start after the headless output becomes available without restarting the desktop");
         var home=Path.Combine(Path.GetTempPath(),"xur-headless-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(home);
         var script=(string)typeof(StationRuntime).GetField("UserConfiguration",BindingFlags.NonPublic|BindingFlags.Static)!.GetRawConstantValue()!;
         try
