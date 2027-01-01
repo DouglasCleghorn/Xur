@@ -275,6 +275,9 @@ static class ControlPanelRender
                     File.WriteAllText(root+"/catalog/ngram.json",System.Text.Json.JsonSerializer.Serialize(recipe));
                     var legacy=recipe with{Id="legacy-ngram",Name="Legacy n-gram fixture",Command=["serve",hub.Repository]};
                     File.WriteAllText(root+"/catalog/legacy-ngram.json",System.Text.Json.JsonSerializer.Serialize(legacy));
+                    var speech=hub with{Repository="CohereLabs/cohere-transcribe-2.0-vllm"};
+                    var transcribe=recipe with{Id="legacy-transcribe",Name="Saved transcription",Hub=speech,Command=["serve",speech.Repository,"--max-model-len","4096"]};
+                    File.WriteAllText(root+"/catalog/legacy-transcribe.json",System.Text.Json.JsonSerializer.Serialize(transcribe));
                     store.Save(new Profile("1","N-gram inference",1,[new("ngram","N-gram fixture",recipe,[gpu.Pci],"ngram")]));
                 }
                 if(fixture=="primary")store.Save(store.Get<Profile>("profile","1")! with{Workloads=[new("w1","Gaming",stationRecipe,[gpu.Pci],"desktop",Devices:new(true,["usb:"+new string('b',64),"usb:"+new string('d',64)],["controller:"+new string('a',64),"controller:"+new string('d',64)]))]});

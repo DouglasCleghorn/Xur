@@ -6,7 +6,7 @@ namespace Xur.Agent;
 // complete set; alternate serializations and training state are not its size.
 internal sealed record CheckpointWeights(string Format,long Bytes,JsonElement[] Indexes,string[] Folders)
 {
-    public int MaxModelLength {get;init;}=4096;
+    public bool IsTranscription {get;init;}
     public long NgramBytes {get;init;}
     public Dictionary<string,long> RootFiles {get;init;}=[];
     public JsonElement? RootIndex {get;init;}
@@ -17,6 +17,12 @@ internal sealed record CheckpointWeights(string Format,long Bytes,JsonElement[] 
         "pytorch"=>["--config-format","hf","--load-format","hf"],
         _=>[]
     };
+    public static bool IsCohereTranscribe(JsonElement config)
+    {
+        if(config.TryGetProperty("model_type",out var type)&&type.ValueKind==JsonValueKind.String&&type.ValueEquals("cohere_asr_v2"))return true;
+        return config.TryGetProperty("architectures",out var architectures)&&architectures.ValueKind==JsonValueKind.Array&&
+            architectures.EnumerateArray().Any(a=>a.ValueKind==JsonValueKind.String&&a.ValueEquals("CohereAsrV2ForConditionalGeneration"));
+    }
     public static async Task<CheckpointWeights> Read(JsonElement metadata,Func<string,Task<string>> read,string[]? componentFolders=null)
     {
         var files=metadata.GetProperty("siblings").EnumerateArray().ToDictionary(f=>f.GetProperty("rfilename").GetString()!,StringComparer.Ordinal);

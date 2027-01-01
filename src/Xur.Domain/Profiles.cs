@@ -3,6 +3,8 @@ namespace Xur.Domain;
 
 public record Recipe(string Id,string Name,string Image,string[] Command,int Port,string HealthPath,string Vendor,int GpuCount,long MemoryMiB,string Description,ModelAsset? Model=null,string Kind="Model",string Engine="llama.cpp",ModelFile[]? Files=null,HubModel? Hub=null,string? SettingsSource=null,ContainerConfiguration? Container=null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsTranscription {get;init;}
     [System.Text.Json.Serialization.JsonIgnore] public bool IsStreamingClient => Kind is "Moonlight" or "SteamLink";
     [System.Text.Json.Serialization.JsonIgnore] public bool UsesSeat => Kind=="Workstation" || IsStreamingClient;
 }
@@ -228,5 +230,23 @@ public sealed class RecipeCatalog
         return recipes;
     }
     public void Verify(Recipe recipe)
-    {if(!Read().Any(r=>r.Id==recipe.Id && (RecipeGpuSelection.Matches(r,recipe) || EngineImages.Equivalent(r.Image,recipe.Image) && (Canonical.Hash(r with{Image=recipe.Image})==Canonical.Hash(recipe) || Canonical.Hash(ModelLaunchSettings.RepairSaved(r) with{Image=recipe.Image})==Canonical.Hash(recipe)))))throw new InvalidOperationException("Select a recipe from the installed catalog.");}
+    {
+        bool Matches(Recipe source)=>RecipeGpuSelection.Matches(source,recipe) ||
+            EngineImages.Equivalent(source.Image,recipe.Image) && Canonical.Hash(source with{Image=recipe.Image})==Canonical.Hash(recipe);
+        if(Read().SingleOrDefault(r=>r.Id==recipe.Id) is {} source)
+        {
+            if(Matches(source))return;
+            var repaired=ModelLaunchSettings.RepairSaved(source);
+            if(repaired!=source && Matches(repaired))return;
+            // Profiles may already have the earlier Qwen repair, with the
+            // original context argument still present.
+            var qwen=ModelLaunchSettings.RepairQwen(source);
+            if(qwen!=source && Matches(qwen))return;
+            // The bundled recipe is replaced on update. Reconstruct its exact
+            // old command from trusted catalog arguments, including GPU variants.
+            if(source.Id=="smollm2-135m-cpu" && Array.IndexOf(source.Command,"--parallel") is var i && i>=0 &&
+                Matches(source with{Command=[..source.Command[..i],"--ctx-size","2048",..source.Command[i..]]}))return;
+        }
+        throw new InvalidOperationException("Select a recipe from the installed catalog.");
+    }
 }

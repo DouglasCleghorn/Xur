@@ -11,9 +11,10 @@ where available. Typing narrows the search.
 GGUF choices include the published quantizations. Q4_K_M is preferred when
 available. Xur imports numeric sampling defaults from Unsloth’s default YAML,
 matching family, and matching model YAML, and records the exact settings commit.
-It uses a 4096-token context and one concurrent slot initially. These resource
-defaults are Xur’s starting settings, not measured per-model optimums. For
-llama.cpp, use **Add GPU** and **Remove** beside each GPU selector. A newly
+Xur starts new GGUF selections with one concurrent slot and leaves the context
+size unset. [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+reads the model's context length and can reduce it to fit available GPU memory.
+For llama.cpp, use **Add GPU** and **Remove** beside each GPU selector. A newly
 selected model starts in CPU mode; adding GPUs selects the matching CUDA, ROCm
 or Vulkan engine. Select up to 16 GPUs from the same vendor. Removing every GPU
 returns to CPU mode. Existing profiles retain their saved GPU count and order.
@@ -63,8 +64,9 @@ vLLM accepts Transformers `config.json` checkpoints with Safetensors or
 PyTorch `.bin` weights. Native Mistral checkpoints use `params.json`, their
 consolidated Safetensors weights and the Mistral config/tokenizer/weight loader.
 The catalog selects native Mistral weights when available, otherwise preferring
-Safetensors over PyTorch. The generated vLLM context limit is capped at the
-checkpoint's published maximum when it is below 4096 tokens.
+Safetensors over PyTorch. Xur passes [`--max-model-len auto`](https://docs.vllm.ai/en/stable/configuration/engine_args/#-max-model-len)
+to vLLM for text models. At startup, vLLM uses the checkpoint's context length
+if it fits and reduces it when GPU cache capacity is smaller.
 Alternate serializations and training-state files are
 excluded from the capacity estimate. Search includes PyTorch-only repositories.
 vLLM-Omni also accepts
@@ -78,6 +80,17 @@ indexes receive the same compatibility checks as inline configuration.
 Missing configuration and
 upstream HTTP errors are reported separately from connection failures; denied
 access points to repository permissions and the Hugging Face token in Settings.
+
+### Cohere Transcribe 2 on vLLM
+
+Select **vLLM** and search for `CohereLabs/cohere-transcribe-2.0-vllm` or
+`CohereLabs/cohere-transcribe-2.0-nano-vllm`. Xur recognizes the Cohere ASR v2
+architecture in the checkpoint and leaves `--max-model-len` unset. vLLM reads
+the decoder limit from the checkpoint's generation settings. The
+[2B](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-vllm/blob/main/generation_config.json)
+and [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano-vllm/blob/main/generation_config.json)
+checkpoints currently specify 512 decoder tokens in `generation_config.json`
+under `max_length`.
 
 ## MiniMax H3 video with audio
 

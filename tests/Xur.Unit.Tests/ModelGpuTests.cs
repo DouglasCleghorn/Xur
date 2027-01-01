@@ -27,6 +27,8 @@ static class ModelGpuTests
                 check(recipe.Vendor==vendor&&recipe.GpuCount==2&&recipe.MemoryMiB==11264,"Catalog resolves "+engine+" on "+vendor+" against observed dedicated GPU capacity");
                 check(recipe.Image==EngineImages.For(engine,vendor)&&recipe.Hub?.Revision==revision,"Catalog pins checkpoint and chooses the matching "+engine+" / "+vendor+" runtime");
                 check(engine=="vLLM"?recipe.Command[Array.IndexOf(recipe.Command,"--tensor-parallel-size")+1]=="2":recipe.Command.Contains("--omni"),"Generated "+engine+" command retains its upstream GPU launch settings");
+                check(engine=="vLLM"?recipe.Command[Array.IndexOf(recipe.Command,"--max-model-len")+1]=="auto":!recipe.Command.Contains("--max-model-len"),
+                    engine+" uses its native context sizing on "+vendor);
                 new RecipeCatalog(Path.Combine(root,"empty"),Path.Combine(root,"catalog-selected")).Verify(recipe);
                 var workload=new Workload("test","Test",recipe,[hardware[1].Pci,hardware[0].Pci],"test");
                 ProfilePolicy.Validate(new("test","Test",1,[workload]),new("test",hardware,[]));
@@ -53,6 +55,18 @@ static class ModelGpuTests
                 catch(InvalidOperationException e){error=e.Message;}
                 check(error?.StartsWith("Dedicated GPU memory is unavailable.")==true,engine+" / "+vendor+" rejects unobserved dedicated memory with an actionable error");
             }
+            const string gguf="model-Q4_K_M.gguf";
+            Cache("https://huggingface.co/api/models/"+model+"/revision/"+revision+"?blobs=true",
+                JsonSerializer.Serialize(new{siblings=new[]{new{rfilename=gguf,size=1024L,lfs=new{sha256=new string('a',64)}}}}));
+            Cache("https://api.github.com/repos/unslothai/unsloth/commits/main",JsonSerializer.Serialize(new{sha=revision}));
+            Cache("https://api.github.com/repos/unslothai/unsloth/git/trees/"+revision+"?recursive=1","""{"tree":[]}""");
+            var settings="https://raw.githubusercontent.com/unslothai/unsloth/"+revision+"/studio/backend/assets/configs/";
+            Cache(settings+"model_defaults/default.yaml","inference: {}");
+            Cache(settings+"inference_defaults.json","""{"families":{},"patterns":[]}""");
+            var llama=await catalog.Resolve(new(model,revision,gguf,"llama.cpp","CPU"));
+            var split=RecipeGpuSelection.Apply(llama,"NVIDIA",2);
+            check(new[]{llama,split}.All(r=>!r.Command.Contains("--ctx-size")&&!r.Command.Contains("-c")&&
+                r.Command[Array.IndexOf(r.Command,"--parallel")+1]=="1"),"New GGUF selections let llama.cpp size the context on CPU and across GPUs");
         }
         finally{Directory.Delete(root,true);}
 

@@ -31,6 +31,7 @@ else if(state!=null && profile!=null)
         {
             var w=rows[i];var row=i;var primary=w==null || w.Devices?.Primary==true;var isStation=initialClient==null && w?.Recipe.Kind is null or "Workstation";var newStation=isStation && !stations.Any(s=>s.Id==w?.Id);
             var isClient=initialClient!=null || w?.Recipe.IsStreamingClient==true;
+            var contextRecipe=w==null?null:ModelLaunchSettings.RepairSaved(w.Recipe);
             var currentSeat=seats.FirstOrDefault(s=>s.Id==w?.SeatId);
             <section class="panel workload-editor" data-client="@(isClient?"":null)">
                 <input type="hidden" name="workloadId" value="@w?.Id" />
@@ -61,7 +62,8 @@ else if(state!=null && profile!=null)
                             var qengine=selected.Engine=="QEngine"?QEngineModel.For(selected.Hub!):null;
                             <option value="@r.Id" data-engine="@r.Engine" data-kind="@r.Kind" data-gpus="@selected.GpuCount" data-vendor="@selected.Vendor" data-memory="@selected.MemoryMiB"
                                     data-min-gpus="@qengine?.MinGpus" data-max-gpus="@qengine?.MaxGpus" data-memory-by-count="@(qengine==null?null:string.Join(',',qengine.MemoryByCount))"
-                                    data-repository="@hub?.Repository" data-revision="@hub?.Revision" data-ngram="@ModelLaunchSettings.NgramPlacement(selected)" data-video-task="@videoTask" selected="@(r.Id==w?.Recipe.Id)">@r.Name</option>
+                                    data-repository="@hub?.Repository" data-revision="@hub?.Revision" data-ngram="@ModelLaunchSettings.NgramPlacement(selected)"
+                                    data-video-task="@videoTask" data-transcription="@(r.IsTranscription?"true":null)" selected="@(r.Id==w?.Recipe.Id)">@r.Name</option>
                         }
                     </select></label>
                 </div>
@@ -90,7 +92,8 @@ else if(state!=null && profile!=null)
                     </select></label>
                     <small>Reusing a desktop keeps its user and Moonlight pairing. <a href="/workstations">Manage workstations</a></small>
                 </div>
-                <label class="model-context" hidden="@(w==null||!ModelContext.Supports(w.Recipe))">Serving context (tokens)<input name="contextTokens" type="number" min="1024" max="2097152" value="@w?.ContextTokens" placeholder="Use recipe limit" /><small>Leave blank to use the recipe limit. Larger contexts use more memory. Unload and reload after saving to apply.</small></label>
+                <label class="model-context" hidden="@(contextRecipe==null||!ModelContext.Supports(contextRecipe))">Serving context (tokens)<input name="contextTokens" type="number" min="1024" max="2097152" value="@(contextRecipe?.IsTranscription==true?null:w?.ContextTokens)" placeholder="Automatic" /><small>Leave blank for the engine to choose the context at startup. Enter a token limit to override it. Reload the profile after saving to apply changes.</small></label>
+                <p class="transcription-context secondary-text" hidden="@(contextRecipe?.IsTranscription!=true)">vLLM sets the serving context automatically from the transcription model.</p>
                 <div class="model-options"></div><p class="catalog-error" role="alert" hidden></p>
                 <p class="container-library-link" hidden="@(w?.Recipe.Kind!="Container")"><a href="/containers">Prepare a container</a></p>
                 <p class="audio-link" hidden="@(w?.Recipe.Engine!="audio.cpp")">Select a device preset, load the profile, then use Open audio.cpp in Profiles to download and run audio models.</p>

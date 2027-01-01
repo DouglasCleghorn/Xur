@@ -21,6 +21,20 @@ static class RecipeGpuSelectionTests
         {
             var split=RecipeGpuSelection.Select(llama,[hardware[1].Pci,hardware[0].Pci],hardware);
             catalog.Verify(split);ProfilePolicy.ValidateRecipe(split);
+            var automatic=ModelLaunchSettings.RepairSaved(split);
+            catalog.Verify(automatic);
+            check(!automatic.Command.Contains("--ctx-size")&&automatic.Command.Contains("--tensor-split")&&automatic.Model==llama.Model&&
+                ModelLaunchSettings.RepairSaved(automatic)==automatic,"Saved multi-GPU GGUF recipes migrate to automatic sizing without changing the selected weights or split");
+            check(Reject(()=>catalog.Verify(automatic with{Command=[..automatic.Command,"--untrusted"]})),
+                "Context repair cannot authorize extra arguments in a GPU variant");
+            var builtins=new RecipeCatalog("catalog/models");
+            var smol=builtins.Recipes.Single(r=>r.Id=="smollm2-135m-cpu");
+            var previous=smol.Command.ToList();previous.InsertRange(previous.IndexOf("--parallel"),["--ctx-size","2048"]);
+            var oldSmol=smol with{Command=previous.ToArray()};
+            builtins.Verify(oldSmol);builtins.Verify(RecipeGpuSelection.Apply(oldSmol,"NVIDIA",2));
+            check(!smol.Command.Contains("--ctx-size")&&ModelLaunchSettings.RepairSaved(oldSmol).Command.SequenceEqual(smol.Command)&&
+                Reject(()=>builtins.Verify(oldSmol with{Command=[..oldSmol.Command,"--untrusted"]})),
+                "The bundled SmolLM2 model uses automatic context and still verifies its exact legacy command");
             check(split.Vendor=="NVIDIA"&&split.GpuCount==2&&split.MemoryMiB==11264&&split.Image==EngineImages.For("llama.cpp","NVIDIA"),"Two GPUs select the CUDA engine and divide the model memory estimate");
             check(split.Command.Contains("--split-mode")&&split.Command[^1]=="1,1"&&split.Command.Contains("999")&&split.Model==llama.Model&&split.Command.Contains("4096"),"llama.cpp splits layers across both GPUs while retaining model and context settings");
             check(Canonical.Hash(RecipeGpuSelection.Apply(llama,"CPU",0))==Canonical.Hash(llama),"Unchanged allocations preserve existing recipe fingerprints");
@@ -50,6 +64,7 @@ static class RecipeGpuSelectionTests
                 var manager=new ProfileManager(store,runtime,new Gateway(),catalog);var profile=await manager.Create();profileId=profile.Id;
                 profile=await manager.SaveSelection(profile.Id,profile.Revision,[new(null,unsloth.Id,[hardware[1].Pci,hardware[0].Pci],null),new(null,llama.Id,[hardware[3].Pci,hardware[2].Pci],null)]);
                 check(profile.Workloads.All(w=>w.Recipe.GpuCount==2),"Profile editor saves multi-GPU Unsloth and llama.cpp together");
+                check(!profile.Workloads[1].Recipe.Command.Contains("--ctx-size"),"Selecting an older GGUF recipe in a new profile uses automatic context");
                 check((await manager.Preview(profile.Id)).Target.Workloads.All(w=>w.Gpus.Length==2),"Load preview retains the complete GPU allocations");
                 var rejected=false;
                 try{await manager.SaveSelection(profile.Id,profile.Revision,[new(profile.Workloads[0].Id,unsloth.Id,[hardware[0].Pci,hardware[0].Pci],null)]);}catch(InvalidOperationException){rejected=true;}

@@ -240,16 +240,11 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         var files=metadata.GetProperty("siblings").EnumerateArray().Select(FileName).ToHashSet(StringComparer.Ordinal);
         Task<string> Read(string file)=>CheckpointFile(model,revision,file);
         var weights=h3==null?await Weights(model,revision,metadata,measureNgrams):await CheckpointWeights.Read(metadata,Read,h3.WeightFolders);
-        var maxModelLength=4096;
         async Task ValidateConfig(string file,bool indexes=false)
         {
             using var config=JsonDocument.Parse(await Read(file));
-            if(indexes)
-            {
-                var text=config.RootElement.TryGetProperty("text_config",out var nested)&&nested.ValueKind==JsonValueKind.Object?nested:config.RootElement;
-                foreach(var key in new[]{"max_position_embeddings","max_seq_len","n_positions"})
-                    if(text.TryGetProperty(key,out var limit)&&limit.ValueKind==JsonValueKind.Number&&limit.TryGetInt32(out var value)&&value>0)maxModelLength=Math.Min(maxModelLength,value);
-            }
+            if(engine=="vLLM"&&file=="config.json"&&CheckpointWeights.IsCohereTranscribe(config.RootElement))
+                weights=weights with{IsTranscription=true};
             var folder=file.Contains('/')?file[..(file.LastIndexOf('/')+1)]:"";
             using var quant=files.Contains(folder+"hf_quant_config.json")?JsonDocument.Parse(await Read(folder+"hf_quant_config.json")):null;
             EngineStartup.ValidateCheckpoint(engine,model,config.RootElement,quantization:quant?.RootElement);
@@ -268,8 +263,8 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         {
             foreach(var folder in weights.Folders.Where(folder=>folder!=""))await ValidateFolder(folder);
         }
-        if(weights.Format=="mistral"){await ValidateConfig("params.json",true);await ValidateComponents();return weights with{MaxModelLength=maxModelLength};}
-        if(h3==null&&files.Contains("config.json")){await ValidateConfig("config.json",true);await ValidateComponents();return weights with{MaxModelLength=maxModelLength};}
+        if(weights.Format=="mistral"){await ValidateConfig("params.json",true);await ValidateComponents();return weights;}
+        if(h3==null&&files.Contains("config.json")){await ValidateConfig("config.json",true);await ValidateComponents();return weights;}
         var prefix=h3?.Prefix??"";
         if(engine!="vLLM-Omni" || !files.Contains(prefix+"model_index.json"))throw new InvalidOperationException(engine=="vLLM-Omni"
             ?"This checkpoint does not publish config.json or a Diffusers model_index.json."
@@ -360,7 +355,7 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
             var args=new List<string>();HubModel? hub=null;string? settingsSource=null;
             if(selection.Engine=="llama.cpp")
             {
-                args.AddRange(["-m","/models/"+files![0].Name,"--host","0.0.0.0","--port","8080","--ctx-size","4096","--parallel","1","--alias","model"]);
+                args.AddRange(["-m","/models/"+files![0].Name,"--host","0.0.0.0","--port","8080","--parallel","1","--alias","model"]);
                 if(count>0)args.AddRange(["--n-gpu-layers","999"]);
                 var sampling=await Sampling(selection.Model);settingsSource=sampling.Source;
                 // Import numeric defaults as data. Never execute upstream scripts.
@@ -372,13 +367,14 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
                 hub=new(selection.Model,selection.Revision,license);
                 args.AddRange(["serve",selection.Model,"--revision",selection.Revision,"--host","0.0.0.0","--port","8080"]);
                 args.AddRange(checkpoint!.Arguments);
-                if(selection.Engine=="vLLM")args.AddRange(ModelLaunchSettings.Vllm(selection.Model,count,checkpoint.MaxModelLength));
+                if(selection.Engine=="vLLM")args.AddRange(ModelLaunchSettings.Vllm(selection.Model,count,checkpoint.IsTranscription));
                 else args.Add("--omni");
                 if(placement!=null)args.AddRange(["--engram-config",placement=="disk"?ModelLaunchSettings.NgramDiskConfig:ModelLaunchSettings.NgramRamConfig]);
                 if(placement=="disk")args.AddRange(["--safetensors-load-strategy","lazy"]);
             }
             var name=selection.Model.Split('/')[1]+(selection.Engine=="llama.cpp"?" · "+Regex.Match(Path.GetFileName(variant),@"(?:IQ|Q|BF|F)[0-9][A-Z0-9_]*").Value:"");if(name.Length>80)name=name[..80];
-            var recipe=new Recipe("model-"+Canonical.Hash(new{selection.Model,selection.Revision,variant,vendor,count,args,image,settingsSource})[..32],name,image,args.ToArray(),8080,"/health",vendor,count,minimum,license+" · "+selection.Model,null,"Model",selection.Engine,files,hub,settingsSource);
+            var recipe=new Recipe("model-"+Canonical.Hash(new{selection.Model,selection.Revision,variant,vendor,count,args,image,settingsSource})[..32],name,image,args.ToArray(),8080,"/health",vendor,count,minimum,license+" · "+selection.Model,null,"Model",selection.Engine,files,hub,settingsSource)
+                {IsTranscription=checkpoint?.IsTranscription==true};
             return await Save(recipe);
         }finally{gate.Release();}
     }

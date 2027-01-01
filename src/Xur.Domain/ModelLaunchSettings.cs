@@ -2,7 +2,7 @@ namespace Xur.Domain;
 
 public static class ModelLaunchSettings
 {
-    public static bool IsTextModel(Recipe recipe)=>recipe.Kind=="Model"&&recipe.Engine is "llama.cpp" or "vLLM" or "QEngine";
+    public static bool IsTextModel(Recipe recipe)=>recipe.Kind=="Model"&&!recipe.IsTranscription&&recipe.Engine is "llama.cpp" or "vLLM" or "QEngine";
     public const string MiniMaxH3="MiniMaxAI/MiniMax-H3";
     public const string H3DiskConfig="""{"minimax_h3_file_backed_offload":true}""";
     public static string? VideoVariant(Recipe recipe)
@@ -23,16 +23,31 @@ public static class ModelLaunchSettings
             NgramRamConfig=>"ram",NgramDiskConfig=>"disk",_=>null
         };
     }
-    public static string[] Vllm(string model,int gpuCount,int maxModelLength=4096)
+    public static string[] Vllm(string model,int gpuCount,bool transcription=false)
     {
-        // Deliberately bounded defaults; concurrency is not reserved KV capacity.
-        var args=new List<string>{"--max-model-len",maxModelLength.ToString(),"--tensor-parallel-size",gpuCount.ToString(),"--gpu-memory-utilization","0.85","--served-model-name","model","--max-num-seqs",model==QwenMtp?"1":"16"};
+        // Fit the model's own context to the available KV cache. Transcription
+        // uses the decoder limit derived by vLLM from the generation config.
+        var args=new List<string>();
+        if(!transcription)args.AddRange(["--max-model-len","auto"]);
+        args.AddRange(["--tensor-parallel-size",gpuCount.ToString(),"--gpu-memory-utilization","0.85","--served-model-name","model","--max-num-seqs",model==QwenMtp?"1":"16"]);
         if(model==QwenMtp)args.AddRange(["--mamba-cache-mode","align","--no-enable-prefix-caching","--speculative-config","{\"method\":\"mtp\",\"num_speculative_tokens\":3}"]);
         return args.ToArray();
     }
-    // Only the known generated recipe is migrated. Image, checkpoint revision,
+    // Only known generated recipes are migrated. Image, checkpoint revision,
     // allocation and cache identity are retained; runtime fingerprints change.
     public static Recipe RepairSaved(Recipe recipe)
+    {
+        if(recipe.Kind!="Model")return recipe;
+        if(recipe.Engine=="llama.cpp")return ModelContext.RepairDefault(recipe);
+        if(recipe.Engine!="vLLM" || recipe.Hub is not {} hub)return recipe;
+        // Legacy recipes predate architecture detection. Repair the published
+        // checkpoints offline, without changing their pinned Hub revisions.
+        if(!recipe.IsTranscription && (string.Equals(hub.Repository,"CohereLabs/cohere-transcribe-2.0-vllm",StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(hub.Repository,"CohereLabs/cohere-transcribe-2.0-nano-vllm",StringComparison.OrdinalIgnoreCase)))
+            recipe=recipe with {IsTranscription=true};
+        return ModelContext.RepairDefault(RepairQwen(recipe));
+    }
+    internal static Recipe RepairQwen(Recipe recipe)
     {
         if(recipe.Kind!="Model" || recipe.Engine!="vLLM" || recipe.Hub?.Repository!=QwenMtp)return recipe;
         var args=recipe.Command.ToList();
