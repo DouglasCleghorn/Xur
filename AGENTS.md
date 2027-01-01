@@ -42,6 +42,20 @@ the app; keep generated library files under ignored `.build/` paths. External
 navigation links and features that explicitly access online services may retain
 their URLs, but must not be required to render or use the local UI.
 
+## Interface design
+
+For a new page or a redesign, use the latest upstream versions of Anthropic’s
+[frontend-design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md)
+and [Taste](https://github.com/Leonxlnx/taste-skill/blob/main/skills/taste-skill/SKILL.md)
+skills. Follow [Xur’s design system](docs/architecture/design-system.md)
+and keep all required assets local.
+
+Prepare the proposed UI in a separate preview. Test the main actions, keyboard
+navigation and narrow-screen layout in a browser. Show matching desktop and
+mobile screenshots of the current and proposed page using synthetic data.
+For a new page, show the proposed views. Wait for the user to approve the
+preview before applying the design unless they explicitly waive that step.
+
 ## Generated files and secrets
 
 Keep build output, runtime state, test captures and private credentials in ignored
