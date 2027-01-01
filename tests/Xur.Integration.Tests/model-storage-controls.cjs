@@ -7,14 +7,20 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   const share='smb-'+'b'.repeat(32),revision='c'.repeat(40),resolutions=[],queries=[];
   const qengine='bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine',future='new-publisher/next-checkpoint';
+  const h3='MiniMaxAI/MiniMax-H3';
   let destination='system',job=null,failCopy=false;
   await page.route('https://models.test/**',route=>{
    const url=new URL(route.request().url());
    if(url.pathname==='/api/catalog/search'){
+    if(url.searchParams.get('engine')==='vLLM-Omni')return route.fulfill({json:[{id:h3,name:h3}]});
     if(url.searchParams.get('engine')==='QEngine')return route.fulfill({json:[{id:qengine,name:qengine},{id:future,name:'Future Family · '+future}]});
     return route.fulfill({json:[{id:'example/ngram',name:'example/ngram'}]});
    }
    if(url.pathname==='/api/catalog/options'){
+    if(url.searchParams.get('model')===h3){
+     queries.push(url.searchParams.get('revision'));
+     return route.fulfill({json:{revision,variants:['fl2va','fl2va-disk','ref2va'].map(id=>({id,name:id,bytes:134*1024**3}))}});
+    }
     if(url.searchParams.get('model')===future)return route.fulfill({json:{revision,variants:[{id:'upstream',name:'QEngine checkpoint',bytes:24*1024**3}],qEngine:{minGpus:1,maxGpus:3,memoryByCount:[15360,0,7680]}}});
     if(url.searchParams.get('model')===qengine)return route.fulfill({json:{revision,variants:[{id:'upstream',name:'QEngine checkpoint',bytes:43*1024**3}],qEngine:{minGpus:1,maxGpus:3,memoryByCount:[7629,7629,7629]}}});
     queries.push(url.searchParams.get('revision'));
@@ -22,6 +28,7 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
    }
    if(url.pathname==='/api/catalog/resolve'){
     const selection=route.request().postDataJSON();resolutions.push(selection);
+    if(selection.model===h3)return route.fulfill({json:{id:'model-'+selection.variant,name:'H3 '+selection.variant,kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:16128}});
     if(selection.model===future)return route.fulfill({json:{id:'new-family',name:'Future fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:15360}});
     if(selection.engine==='QEngine')return route.fulfill({json:{id:'model-qengine',name:'Qwen4 fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:7629}});
     return route.fulfill({json:{id:'model-'+selection.ngramPlacement,name:'N-gram fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:1024}});
@@ -166,12 +173,33 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
   await remove.click();
   assert.equal(await inference.locator('.gpu-choices select').count(),1);
   assert(await remove.isDisabled());
+  const beforeVideo=resolutions.length;
+  await page.goto('https://models.test/profile-edit-h3');
+  const task=page.getByRole('combobox',{name:'Video task',exact:true});
+  await task.waitFor();
+  assert.equal(await task.inputValue(),'fl2va-disk · 134.0 GiB download');
+  assert.equal(queries.at(-1),revision);
+  assert.equal(resolutions.length,beforeVideo,'Opening a saved video task does not replace its recipe');
+  assert(await page.getByText(/H3 runs code.*local SSD/).isVisible());
+  await page.getByRole('combobox',{name:'Run on',exact:true}).click();
+  assert.deepEqual(await page.locator('.model-options').getByRole('option').allTextContents(),['Automatic','NVIDIA GPUs']);
+  await page.keyboard.press('Escape');
+  await task.click();
+  await page.getByRole('option',{name:/ref2va/}).click();
+  await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-ref2va');
+  assert.deepEqual(resolutions.at(-1),{model:h3,revision,variant:'ref2va',engine:'vLLM-Omni',device:'NVIDIA'});
+  assert(await page.getByText(/200 GiB free/).isVisible());
+  assert(await page.locator('[name=contextTokens]').isHidden());
+  await page.getByRole('combobox',{name:'Model',exact:true}).fill('Minmax h3');
+  await page.getByRole('option',{name:h3,exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-fl2va');
+  assert.equal(resolutions.at(-1).variant,'fl2va');
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.goto('https://models.test/storage');
   assert.equal(await page.locator('#storage-default option[value^="smb-"]').count(),0);
   assert.equal(await page.locator('#storage-unsloth option[value^="smb-"]').count(),0);
   assert.equal(await page.locator('#storage-models option[value^="smb-"]').count(),2);
   assert.deepEqual(errors,[]);
-  console.log('Model placement, pinned saved recipes, QEngine GPU selection and in-page download location changes passed.');
+  console.log('Model placement, pinned saved recipes, QEngine GPUs, H3 video tasks and download location changes passed.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

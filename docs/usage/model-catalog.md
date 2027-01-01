@@ -50,7 +50,7 @@ GPUs without dedicated memory are not assigned capacity from system RAM.
 They invoke their upstream `vllm serve`
 commands with the selected checkpoint revision; Omni uses `--omni`. vLLM uses
 tensor parallelism across the allocated GPUs. Omni uses its upstream deployment
-defaults; Xur does not invent multi-stage parallelism settings. Models requiring
+defaults unless a model has a dedicated recipe such as MiniMax H3. Models requiring
 custom deployment files or publisher patches need dedicated recipes. The model
 list is discovery, not a guarantee that every upstream architecture runs in the
 current engine. Save an authorized Hugging Face token in **Settings** for gated
@@ -78,6 +78,70 @@ indexes receive the same compatibility checks as inline configuration.
 Missing configuration and
 upstream HTTP errors are reported separately from connection failures; denied
 access points to repository permissions and the Hugging Face token in Settings.
+
+## MiniMax H3 video with audio
+
+Choose **vLLM-Omni** and search for **MiniMax H3** or paste
+[`MiniMaxAI/MiniMax-H3`](https://huggingface.co/MiniMaxAI/MiniMax-H3).
+Select a **Video task** before saving the profile.
+
+| Selection | Request task | Input |
+| --- | --- | --- |
+| FL2VA | `t2va` or `fl2va` | Text alone, or text with a first and/or last keyframe |
+| FL2VA from disk | `t2va` or `fl2va` | Same inputs, with weights read on demand on one NVIDIA GPU |
+| Ref2VA | `ref2va` | Images or video, optionally with audio |
+
+Each task directory is about **135 GiB**. Both FL2VA modes reuse the same
+files. Xur downloads only the selected directory at the saved revision and
+checks its components, shard indexes and file sizes. Switching to Ref2VA
+requires saving and reloading the profile. Review the
+[MiniMax license](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE)
+and the linked revision before loading. H3 requires `--trust-remote-code` to
+run MiniMax's video and audio codecs. Only the download container receives
+the optional Hugging Face token. The server mounts the repository read-only.
+
+### Choosing hardware
+
+- **FL2VA from disk** uses [file-backed offload](https://github.com/vllm-project/vllm-omni/pull/10512).
+  Xur allows one 16 GiB or larger NVIDIA GPU. Use a local SSD, small frames and
+  `quality=lossless`. Reading weights repeatedly can make generation slow.
+- **FL2VA and Ref2VA** can run with one or two NVIDIA GPUs in the 24 GiB
+  class or larger. When the full checkpoint does not fit on one card, Xur
+  prefers two cards and checks for **200 GiB available system RAM** at startup.
+  Two 32 GiB cards keep 20 transformer blocks on the GPUs. The 24 GiB
+  configuration keeps 12. With one card, layer offload requires space in
+  system RAM for the whole checkpoint plus transfer buffers.
+- If the entire checkpoint fits with headroom, Xur uses one NVIDIA or AMD
+  GPU without offload. Upstream's AMD targets are Instinct gfx942 and gfx950.
+  CPU and Intel execution are unavailable for H3 video.
+
+These are starting configurations. Actual capacity depends on the request,
+driver and GPU architecture. The [upstream H3 recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/MiniMaxAI/MiniMax-H3.md)
+reports a two-RTX-5090 run. The 24 GiB settings are estimates, including on
+RTX 3090 cards. Xur has not been tested end to end on H3 hardware.
+
+### Request a video
+
+After loading, find the route in **Profiles → Running workloads → Details**.
+Set `XUR_URL` to the server origin, `ROUTE` to the workload route and
+`XUR_TEST_KEY` to a [Testing API key](api-keys.md). With either FL2VA mode,
+this sample waits for a short MP4 with synchronized sound.
+
+```sh
+curl --fail --show-error --silent "$XUR_URL/inference/$ROUTE/v1/videos/sync" \
+  -H "Authorization: Bearer $XUR_TEST_KEY" \
+  -F 'prompt=Small waves wash over smooth pebbles on a quiet beach at dawn.' \
+  -F 'width=672' -F 'height=384' -F 'aspect_ratio=16:9' -F 'fps=24' \
+  -F 'quality=lossless' -F 'num_inference_steps=50' -F 'flow_shift=12' \
+  -F 'extra_params={"task":"t2va","duration":5,"audio_flow_shift":3}' \
+  --output beach.mp4
+```
+
+For longer jobs, submit the same form to `POST /inference/$ROUTE/v1/videos`,
+poll `GET /inference/$ROUTE/v1/videos/{id}` and download the completed MP4
+from `GET /inference/$ROUTE/v1/videos/{id}/content`. See the
+[Omni video API](https://docs.vllm.ai/projects/vllm-omni/en/latest/serving/videos_api/)
+for reference uploads. Model lab and LLM endpoints are for text models.
 
 ## QEngine on NVIDIA GPUs
 

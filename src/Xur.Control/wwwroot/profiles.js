@@ -60,9 +60,10 @@
    if(index>=0){input.setAttribute('aria-activedescendant',list.children[index].id);list.children[index].scrollIntoView({block:'nearest'});}
    else input.removeAttribute('aria-activedescendant');
   }
-  function render(filter=''){
+  function render(filter='',matches){
    if(filter.startsWith('https://huggingface.co/'))filter=filter.slice('https://huggingface.co/'.length).split('/').slice(0,2).join('/');
-   list.replaceChildren();choices=[...select.options].filter(o=>!o.disabled&&!o.hidden&&o.textContent.toLowerCase().includes(filter.toLowerCase()));
+   // The catalog can match an alias that isn't part of the repository ID.
+   list.replaceChildren();choices=[...select.options].filter(o=>!o.disabled&&!o.hidden&&(matches?.has(o.value)||o.textContent.toLowerCase().includes(filter.toLowerCase())));
    choices.forEach((option,i)=>{
     // A native button prevents Safari forwarding the label's click back to the
     // search input (whose focus handler selects its text) instead of choosing.
@@ -85,7 +86,7 @@
      select.querySelectorAll('[data-remote]').forEach(o=>{if(!o.selected)o.remove();});
      const known=new Set([...select.options].map(o=>o.value));
      for(const model of models){const value='hub:'+model.id;if(known.has(value))continue;known.add(value);const o=new Option(model.name,value);o.dataset.remote='true';o.dataset.engine=engine;select.add(o);}
-     render(filter);error(row,'');
+     render(filter,new Set(models.map(model=>'hub:'+model.id)));error(row,'');
     }catch(e){if(version===request)error(row,e.message);}
    },200);
   }
@@ -427,16 +428,31 @@
   try{
    const query=new URLSearchParams({model,engine});if(saved)query.set('revision',saved.dataset.revision);
    const options=await api('options?'+query);if(row.dataset.request!==version)return;
-   if(saved&&!options.ngram)return;
-   const variantLabel=document.createElement('label');variantLabel.append('Model format');const variant=document.createElement('select');variant.dataset.placeholder='Search formats…';
+   const h3=engine==='vLLM-Omni'&&model==='MiniMaxAI/MiniMax-H3';
+   if(saved&&!options.ngram&&!h3)return;
+   const variantLabel=document.createElement('label');variantLabel.append(h3?'Video task':'Model format');const variant=document.createElement('select');variant.dataset.placeholder=h3?'Search tasks…':'Search formats…';
    const size=bytes=>(bytes/1024**3).toFixed(1)+' GiB';
-   for(const v of options.variants)variant.add(new Option(v.name+' · '+size(v.bytes)+(options.ngram?' download':''),v.id));variantLabel.append(variant);
+   for(const v of options.variants)variant.add(new Option(v.name+' · '+size(v.bytes)+(options.ngram||h3?' download':''),v.id));variantLabel.append(variant);
+   if(h3&&saved)variant.value=saved.dataset.videoTask;
    const deviceLabel=document.createElement('label');deviceLabel.append('Run on');const device=document.createElement('select');device.dataset.placeholder='Search devices…';
-   for(const [value,label] of [['Auto','Automatic'],['CPU','CPU'],['NVIDIA','NVIDIA GPUs'],['AMD','AMD GPUs'],['Intel','Intel GPUs']])device.add(new Option(label,value));
+   for(const [value,label] of [['Auto','Automatic'],['CPU','CPU'],['NVIDIA','NVIDIA GPUs'],['AMD','AMD GPUs'],['Intel','Intel GPUs']])
+    if(!h3||!['CPU','Intel'].includes(value))device.add(new Option(label,value));
    if(saved)device.value=saved.dataset.vendor;
    deviceLabel.append(device);group.append(variantLabel);enhance(variant);
    if(engine==='QEngine')device.value='NVIDIA';
    else if(engine!=='llama.cpp'){group.append(deviceLabel);enhance(device);}
+   if(h3){
+    const note=document.createElement('small');
+    function updateVideoTask(){
+     const disk=variant.value==='fl2va-disk';
+     device.querySelector('option[value=AMD]').disabled=disk;
+     if(disk&&device.value==='AMD'){device.value='Auto';device.dispatchEvent(new CustomEvent('catalog-resolved'));}
+     note.textContent='H3 runs code from the selected MiniMax checkpoint. '+(disk?
+      'One NVIDIA GPU reads weights on demand. Use a local SSD and lossless quality.':
+      'NVIDIA offload needs system RAM for the checkpoint and buffers. Allow 200 GiB free for two GPUs. For less RAM, choose FL2VA from disk. AMD Instinct needs room for the full model in VRAM.');
+    }
+    variantLabel.append(note);variant.addEventListener('change',updateVideoTask);updateVideoTask();
+   }
    let placement,detail,applyPlacement;
    function updatePlacement(deviceChanged=false){
     if(!placement)return;
@@ -472,6 +488,7 @@
      Object.assign(option.dataset,{engine,kind:recipe.kind,gpus:count,vendor:recipe.vendor,memory:recipe.memoryMiB});select.value=recipe.id;
      if(engine==='QEngine')Object.assign(option.dataset,{minGpus:options.qEngine.minGpus,maxGpus:options.qEngine.maxGpus,memoryByCount:options.qEngine.memoryByCount});
      if(engine==='vLLM')Object.assign(option.dataset,{repository:model,revision:options.revision,ngram:placement?.value||''});
+     if(h3)Object.assign(option.dataset,{repository:model,revision:options.revision,videoTask:variant.value});
      applyPlacement?.remove();
      // Restore the displayed selection without triggering another metadata fetch.
      select.dispatchEvent(new CustomEvent('catalog-resolved'));gpus(row);refreshGpus();error(row,'');

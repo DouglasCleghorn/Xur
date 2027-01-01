@@ -67,7 +67,14 @@ else
                 <details class="runtime-details"><summary>Details</summary>
                     @if(w.Pid>0) { <p>Process @w.Pid</p> }
                     @if(definition?.Recipe.IsStreamingClient==true && w.State=="exited") { <p>@(definition.Recipe.Kind=="SteamLink"?"Steam Link":"Moonlight") closed. Load this profile again to reconnect.</p> }
-                    @if(definition is {Recipe.UsesSeat:false}) { @if(definition.Recipe.Kind=="Container" && !T3CodeWorkload.Is(definition.Recipe) && !UnslothWorkload.Is(definition.Recipe) && definition.Recipe.Port>0) { <a href="@("/inference/"+definition.Route+"/")">Open service</a> } else if(definition.Recipe.Engine=="audio.cpp") { <a href="@("/inference/"+definition.Route+"/")">Open audio.cpp</a> } else if(definition.Recipe.Kind=="Model") { <code>/inference/@definition.Route/v1/</code> } }</details>
+                    @if(definition is {Recipe.UsesSeat:false})
+                    {
+                        @if(definition.Recipe.Kind=="Container" && !T3CodeWorkload.Is(definition.Recipe) && !UnslothWorkload.Is(definition.Recipe) && definition.Recipe.Port>0) { <a href="@("/inference/"+definition.Route+"/")">Open service</a> }
+                        else if(definition.Recipe.Engine=="audio.cpp") { <a href="@("/inference/"+definition.Route+"/")">Open audio.cpp</a> }
+                        else if(ModelLaunchSettings.VideoVariant(definition.Recipe)!=null) { <code>POST /inference/@definition.Route/v1/videos</code> }
+                        else if(definition.Recipe.Kind=="Model") { <code>/inference/@definition.Route/v1/</code> }
+                    }
+                </details>
                 @if(definition!=null && T3CodeWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/t3-code">Connect to T3 Code</a> }
                 @if(definition!=null && UnslothWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/unsloth">Open Unsloth Studio</a> }
                 <a class="button quiet" href="/api/workloads/@w.Id/logs">Logs</a></article>

@@ -228,7 +228,7 @@ static class ControlPanelRender
                 observer.Snapshot=priorSnapshot;
             }
             observer.Snapshot=observer.Snapshot with{Gpus=[gpu with{ShortId="GPU 1",Cards=["/dev/dri/card0"]}]};
-            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor)),("moonlight-new",typeof(LinkedProfileEditor)),("moonlight",typeof(ProfileEditor)),("steam-link",typeof(ProfileEditor)),("qengine",typeof(ProfileEditor))})
+            foreach(var (fixture,type) in new[]{("empty",typeof(EmptyProfileEditor)),("primary",typeof(ProfileEditor)),("ngram",typeof(ProfileEditor)),("h3",typeof(ProfileEditor)),("moonlight-new",typeof(LinkedProfileEditor)),("moonlight",typeof(ProfileEditor)),("steam-link",typeof(ProfileEditor)),("qengine",typeof(ProfileEditor))})
             {
                 if(documentation && fixture=="moonlight-new")continue;
                 if(fixture is "moonlight" or "steam-link")
@@ -245,6 +245,16 @@ static class ControlPanelRender
                     var details=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<FixtureProfileView>()).ToHtmlString());
                     await File.WriteAllTextAsync(Path.Combine(output,"profile-view-"+fixture+".html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'></head><body><main>"+details+"</main></body></html>");
                     observer.Snapshot=observer.Snapshot with{Instances=[]};
+                }
+                if(fixture=="h3")
+                {
+                    if(documentation)continue;
+                    var hub=new HubModel(ModelLaunchSettings.MiniMaxH3,new string('c',40),"fixture");
+                    var recipe=new Recipe("h3-saved","MiniMax-H3 · FL2VA from disk",EngineImages.For("vLLM-Omni","NVIDIA"),
+                        ["serve","/app/models/snapshots/"+hub.Revision+"/FL2VA","--omni","--task-type","fl2va","--additional-config",ModelLaunchSettings.H3DiskConfig],
+                        8080,"/health","NVIDIA",1,16128,"Fixture model",Engine:"vLLM-Omni",Hub:hub);
+                    File.WriteAllText(root+"/catalog/h3.json",System.Text.Json.JsonSerializer.Serialize(recipe));
+                    store.Save(new Profile("1","Video",1,[new("h3","Video",recipe,[gpu.Pci],"video")]));
                 }
                 if(fixture=="qengine")
                 {
