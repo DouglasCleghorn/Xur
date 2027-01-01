@@ -208,7 +208,7 @@ fi
 # Run the upstream supervisor directly: Podman, rather than systemd inside the
 # container, owns its lifecycle. Keep the recipe's command stable for saved images.
 exec python3 -c "$(cat <<'XUR_T3_SERVICE'
-import json, os, re, subprocess, sys, tempfile
+import fcntl, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -232,32 +232,130 @@ binary = Path(os.environ['T3CODE_INSTALL_BIN_DIR']) / 't3'
 # T3 accepts protocol 3 for initial adoption on both old and new installs.
 # Its own updater can then save protocol 4 with the same state and IPC format.
 adoption_protocol = 3
-supported_protocols = (adoption_protocol, 4)
+launcher_protocol = 4
+supported_protocols = (adoption_protocol, launcher_protocol)
 number = r'(?:0|[1-9][0-9]*)'
 prerelease = rf'(?:{number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
 version_pattern = rf'{number}\.{number}\.{number}(?:-{prerelease}(?:\.{prerelease})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?'
 
-def runtime(version):
+def runtime(version, versions=home / 'runtime/versions'):
     if not isinstance(version, str) or not re.fullmatch(version_pattern, version):
         raise ValueError('Invalid T3 service version; saved state retained.')
-    directory = home / 'runtime/versions' / version
-    if (directory / '.install-complete').read_text().strip() != version or not os.access(directory / 't3', os.X_OK):
+    directory = versions / version
+    executable = directory / 't3'
+    if ((directory / '.install-complete').read_text().strip() != version or
+            not executable.is_file() or not os.access(executable, os.X_OK)):
         raise ValueError('Selected T3 runtime is incomplete; saved state retained.')
-    return directory / 't3'
+    return executable
+
+def preflight(executable, protocol, timeout=30):
+    result = subprocess.run([str(executable), '__service-preflight', '--database-path',
+                             str(home / 'userdata/statev2.sqlite'), '--launcher-protocol', str(protocol)],
+                            check=True, capture_output=True, text=True, timeout=timeout)
+    reply = json.loads(result.stdout)
+    if not isinstance(reply, dict):
+        raise ValueError('Invalid T3 service preflight response.')
+    if (reply.get('status') != 'ready' or reply.get('launcherProtocol') != protocol or
+            not isinstance(reply.get('version'), str)):
+        raise ValueError(reply.get('reason', 'T3 service preflight failed.'))
+    return reply['version']
+
+# T3's supervisor and the server it spawns can come from different releases.
+# The real home's service-state.json always selects the server. Give the CLI
+# updater a temporary home so it cannot repoint, restart or prune the server.
+def release(version):
+    match = re.fullmatch(rf'({number})\.({number})\.({number})(?:-nightly\.({number})\.({number}))?', version)
+    if match:
+        return ('nightly' if match[4] else 'stable', tuple(int(part) for part in match.groups() if part))
+    return None
+
+def launcher_for(state, server):
+    active = state['activeVersion']
+    selected = release(active)
+    update = state.get('update')
+    # Never interfere with T3's recovery of a pending or unsuccessful trial.
+    committed = (isinstance(update, dict) and update.get('status') == 'committed' and
+                 update.get('targetVersion') == active)
+    if not selected or ('update' in state and not committed):
+        return server
+    channel, current = selected
+    cache = home / 'runtime/xur-launcher' / channel
+    verified = cache / 'verified'
+    launcher = server
+
+    def latest(versions):
+        candidates = []
+        for path in versions.glob('*'):
+            key = release(path.name)
+            if key and key[0] == channel and path.is_dir() and not path.is_symlink():
+                candidates.append((key[1], path.name))
+        return max(candidates, default=((), None))
+
+    def checked(version, versions):
+        candidate = runtime(version, versions)
+        if preflight(candidate, launcher_protocol, 10) != version:
+            raise ValueError('T3 launcher version mismatch.')
+        return candidate
+
+    step = 'server compatibility check'
+    try:
+        # Protocol-3-only servers must continue to use their own launcher.
+        if preflight(server, launcher_protocol, 10) != active:
+            raise ValueError('T3 server version mismatch.')
+        step = 'cache access'
+        if any(path.is_symlink() for path in (cache.parent, cache, verified)):
+            raise ValueError('Invalid T3 launcher cache.')
+        verified.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (cache / 'refresh.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            cached_key, cached = latest(verified)
+            if cached and cached_key > current:
+                try:
+                    launcher = checked(cached, verified)
+                    current = cached_key
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    print('Ignoring an unusable cached T3 launcher.', file=sys.stderr)
+
+            # An up-to-date CLI leaves the staging directory empty. Never pick
+            # up a partial download from a failed or interrupted earlier update.
+            with tempfile.TemporaryDirectory(prefix='.update-', dir=cache) as tmp:
+                stage = Path(tmp)
+                env = dict(os.environ, T3CODE_HOME=tmp, T3CODE_INSTALL_BIN_DIR=str(stage / 'bin'))
+                step = 'update'
+                print(f'Checking for a {channel} T3 launcher update…', flush=True)
+                subprocess.run(['timeout', '--kill-after=5s', '45s', str(launcher), 'update',
+                                '--channel', channel, '--base-dir', tmp],
+                               env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, check=True)
+                step = 'download verification'
+                versions = stage / 'runtime/versions'
+                version_key, version = latest(versions)
+                if version and version_key > current:
+                    candidate = checked(version, versions)
+                    step = 'cache replacement'
+                    destination = verified / version
+                    if destination.exists():  # Replace a damaged copy only after verification.
+                        os.replace(destination, stage / 'damaged')
+                    os.replace(candidate.parent, destination)
+                    launcher = destination / 't3'
+                    if cached and cached != version:
+                        os.replace(verified / cached, stage / 'superseded')
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # No upstream output here: diagnostics can include credentials or URLs.
+        detail = type(error).__name__
+        if isinstance(error, subprocess.CalledProcessError):
+            detail = 'timed out' if error.returncode in (124, 137) else 'exit ' + str(error.returncode)
+        print(f'T3 launcher {step} failed ({detail}). Using the saved launcher.', file=sys.stderr)
+    if launcher != server:
+        print('Using T3 launcher ' + launcher.parent.name + ' for server ' + active + '.', flush=True)
+    return launcher
 
 try:
-    if starting and not state_path.exists():
+    adopting = starting and not state_path.exists()
+    if adopting:
         # Adopt the official installer's selection once, before any server runs.
         # Preflight checks the actual database and the upstream protocol contract.
-        result = subprocess.run([str(binary), '__service-preflight', '--database-path',
-                                 str(home / 'userdata/statev2.sqlite'), '--launcher-protocol', str(adoption_protocol)],
-                                check=True, capture_output=True, text=True, timeout=30)
-        preflight = json.loads(result.stdout)
-        if not isinstance(preflight, dict):
-            raise ValueError('Invalid T3 service preflight response.')
-        if preflight.get('status') != 'ready' or preflight.get('launcherProtocol') != adoption_protocol:
-            raise ValueError(preflight.get('reason', 'T3 service preflight failed.'))
-        version = preflight['version']
+        version = preflight(binary, adoption_protocol)
         runtime(version)
         state = {'protocol': adoption_protocol, 'activeVersion': version}
         state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -285,8 +383,8 @@ try:
         if not isinstance(state, dict) or state.get('protocol') not in supported_protocols:
             raise ValueError('Unsupported T3 service protocol; saved state retained.')
         binary = runtime(state.get('activeVersion'))
-        # Existing pending/committed/rollback records belong to upstream. Its
-        # launcher validates and recovers them before starting the selected child.
+        if starting and not adopting:
+            binary = launcher_for(state, binary)
     if starting and os.environ.get('XUR_T3_DOCKER') == '1':
         docker_source = __XUR_DOCKER__
         scope = {'SOURCE': docker_source}

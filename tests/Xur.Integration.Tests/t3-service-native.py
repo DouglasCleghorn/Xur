@@ -59,8 +59,22 @@ class NativeServiceTests(unittest.TestCase):
             directory = self.base/'runtime/versions'/version
             directory.mkdir(parents=True)
             (directory/'.install-complete').write_text(version)
-            (directory/'t3').write_text('#!/bin/sh\nif [ "$1" = __service-launcher ]; then\n'
-                ' exec "$NATIVE_T3" __service-launcher\nfi\nexec "$NATIVE_NODE" "$FIXTURE/child.cjs"\n')
+            (directory/'t3').write_text(r'''#!/bin/sh
+set -eu
+version=$(basename "$(dirname "$0")")
+case "$1" in
+  __service-preflight)
+    printf '{"status":"ready","version":"%s","launcherProtocol":4}\n' "$version" ;;
+  update)
+    dir="$T3CODE_HOME/runtime/versions/0.0.3"
+    mkdir -p "$dir"
+    if [ ! -e "$dir/t3" ]; then cp "$0" "$dir/t3"; echo 0.0.3 > "$dir/.install-complete"; fi ;;
+  __service-launcher)
+    echo "$version" > "$FIXTURE/launcher-version"
+    exec "$NATIVE_T3" __service-launcher ;;
+  *) exec "$NATIVE_NODE" "$FIXTURE/child.cjs" ;;
+esac
+''')
             (directory/'t3').chmod(0o755)
         self.state.write_text(json.dumps(dict(protocol=3, activeVersion='0.0.1')))
         (self.root/'bin').mkdir()
@@ -70,6 +84,8 @@ class NativeServiceTests(unittest.TestCase):
                         T3CODE_INSTALL_BIN_DIR=str(self.home/'.local/bin'), FIXTURE=str(self.root),
                         NATIVE_T3=str(T3), NATIVE_NODE=self.node,
                         PATH=str(self.root/'bin')+':'+os.environ['PATH'])
+        for name in ('T3_SERVICE_LAUNCHER_CONTEXT', 'T3_BOOT_SERVICE_UNIT', 'T3CODE_LISTENER_OWNER'):
+            self.env.pop(name, None)
         self.log = (self.root/'log').open('w')
         self.processes = []
 
@@ -113,6 +129,7 @@ class NativeServiceTests(unittest.TestCase):
         status = 'rolled-back' if fails else 'committed'
         version = '0.0.1' if fails else '0.0.2'
         self.wait(lambda: self.outcome()==status)
+        self.assertEqual((self.root/'launcher-version').read_text().strip(), '0.0.3')
         self.wait(lambda: json.loads((self.root/'context.json').read_text()).get('childVersion')==version)
         if not fails:
             self.wait(lambda: (self.root/'committed').exists())
