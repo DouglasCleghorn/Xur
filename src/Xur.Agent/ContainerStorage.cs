@@ -163,7 +163,7 @@ public sealed partial class DataStorage
         var drive=DataDrives(mounts).FirstOrDefault(d=>d.Uuid==request.Destination);
         if(request.Destination!="system"&&drive==null)throw new InvalidOperationException("Choose a writable local ext4 or XFS drive.");
         if(!Directory.Exists(GraphRoot))throw new InvalidOperationException("There is no container store to move.");
-        if(ContainerJobsBusy())throw new InvalidOperationException("Wait for container preparation to finish before moving storage.");
+        if(ContainerJobsBusy())throw new InvalidOperationException("Wait for container preparation to finish and stop t3os if it is running before moving storage.");
         var protection=ReviewStoreDestination(config,drive,mounts);
         try{await Checked("rsync",["--version"],15,"Check rsync on the server.");}
         catch(System.ComponentModel.Win32Exception){throw new InvalidOperationException("Install rsync on the server before moving container storage.");}

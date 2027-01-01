@@ -118,6 +118,7 @@ public sealed class StorageUsage(VictoriaMetrics? metrics=null,Func<Task<(Storag
             if(workspace.Count>0)categories.Add(await Measure("Unsloth data",workspace.ToArray()));
             categories.Add(await Measure("Workstation streaming",["/var/lib/xur-streaming","/var/lib/xur-streaming-runtime"]));
             categories.Add(await Measure("Containers & engines",["/var/lib/containers/storage"],caches));
+            if(Directory.Exists("/var/lib/xur-t3os"))categories.Add(await Measure("t3os systems",["/var/lib/xur-t3os"]));
             categories.Add(await Measure("User files",["/var/home"]));
             categories.Add(await Measure("Xur application versions",["/var/lib/xur/app"]));
             categories.Add(await Measure("System logs",["/var/log"]));

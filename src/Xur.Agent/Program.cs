@@ -378,7 +378,21 @@ app.MapPost("/unsloth/password",async Task<IResult>()=>{
     try{return Results.Json(await workloads.UnslothPassword());}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
 var containers=new ContainerLibrary(stateDir){StorageBusy=()=>workloads.StorageMoveBusy||dataStorage.Busy};
-dataStorage.ContainerJobsBusy=()=>containers.Busy;
+var t3Os=new T3OsService(()=>installer||workloads.StorageMoveBusy||dataStorage.Busy||
+    File.Exists(Path.Combine(stateDir,"app","maintenance")),app.Lifetime.ApplicationStopping);
+dataStorage.ContainerJobsBusy=()=>containers.Busy||t3Os.UsesStorage;
+if(!installer)_=Task.Run(t3Os.Watch);
+app.MapGet("/t3os/status",()=>installer?Results.Conflict():Results.Json(t3Os.Status()));
+app.MapPost("/t3os/{action}",async Task<IResult>(string action)=>{
+    if(installer)return Results.Conflict();
+    try
+    {
+        if(action=="pair")return Results.Json(await t3Os.Pair());
+        _=t3Os.Begin(action);
+        return Results.Accepted(value:t3Os.Status());
+    }
+    catch(T3OsException e){return Results.Conflict(new{error=e.Message});}
+});
 var t3Service=new T3PersistedService(persisted,recipeCatalog,workloads,containers);
 var t3Runtime=new T3RuntimeMode(stateDir,async mode=>{
     var service=persisted.Services().Single(s=>s.Id==T3PersistedService.Id);
@@ -554,7 +568,7 @@ app.MapPost("/workloads/stop",async(RuntimeStop request)=> {
         return Results.Json(new {error="The agent could not finish stopping the workload. Open Diagnostics for the stop failure. Device ownership is retained until release is verified."},statusCode:500);
     }
 });
-app.MapGet("/application-health",()=>Results.Json(new {id=ApplicationIdentity.Id,busy=containers.Busy||workloads.StorageMoveBusy}));
+app.MapGet("/application-health",()=>Results.Json(new {id=ApplicationIdentity.Id,busy=containers.Busy||workloads.StorageMoveBusy||t3Os.Busy}));
 app.MapGet("/application-updates",async Task<IResult>(CancellationToken ct)=> {
     if(installer)return Results.Conflict();
     try{return Results.Json(await appStatus.Read(ct));}

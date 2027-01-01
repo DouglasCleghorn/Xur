@@ -1,5 +1,17 @@
 # Screenshot and artwork register
 
+- 2027-01-01. Private t3os design preview based on `edda023` and the
+  uncommitted t3os page. The captures in
+  `.build/evidence/t3os-preview/{before,after}-{1440,390}.png` show a
+  running guest with an update available. The matching
+  `{before,after}-install-{1440,390}.png` files show the first visit.
+  The originals in `~/.t3/userdata/browser-artifacts/browser-screenshot-site-*.png`
+  and the comparison use the same rendered Razor fixtures. The approved
+  after views match the integrated page layout. Review used synthetic
+  status, public versions and a dummy host. No private addresses, credentials,
+  pairing tokens or user projects appear. Refresh after changes to t3os
+  or the manager shell.
+
 - 2027-01-01. Refreshed private Chromium captures at `4783f9f` to check GPU
   assignment, workstation editing and seat selection after the MiniMax H3
   changes. Files in `.build/evidence/profile-editor/{existing,new,devices}-{1440,900,390,320}.png`

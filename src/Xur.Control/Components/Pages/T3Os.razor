@@ -1,0 +1,133 @@
+@page "/t3os"
+@inject Appliance Device
+<PageTitle>t3os · Xur</PageTitle>
+@if (Device.Installer)
+{
+    <h1>t3os</h1>
+    <p>t3os is available after Xur is installed.</p>
+}
+else
+{
+    <HeadContent><link rel="stylesheet" href="/@Assets["t3os.css"]" /></HeadContent>
+    <div id="t3os" data-port="@T3OsStatus.Port">
+        <AntiforgeryToken />
+        <header class="os-head">
+            <div class="os-name">
+                <h1>t3os</h1>
+                <span id="t3os-state" role="status">Checking status…</span>
+            </div>
+            <p id="t3os-boot" hidden></p>
+            <div class="os-power">
+                <button type="button" data-action="start" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M7 5.5a9 9 0 1 0 10 0"/></svg>Start
+                </button>
+                <button type="button" class="os-outline" data-action="restart" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4 10a8.4 8.4 0 1 1 .9 6.2"/></svg>Restart
+                </button>
+                <button type="button" class="os-outline" data-action="stop" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="4.5" width="15" height="15" rx="2.4"/></svg>Stop
+                </button>
+            </div>
+        </header>
+        <div id="t3os-operation" hidden><p role="status" id="t3os-step"></p><progress aria-label="Current operation"></progress></div>
+        <p id="t3os-error" role="alert" hidden></p>
+        <p id="t3os-warning" role="status" hidden></p>
+
+        <section id="t3os-access" class="os-panel" aria-labelledby="t3os-system" hidden>
+            <div class="os-connect">
+                <div class="os-copy">
+                    <h2 id="t3os-system">Connect to T3 Code</h2>
+                    <p id="t3os-intro"></p>
+                    <div class="os-actions">
+                        <button type="button" data-action="install" hidden><UpdateIcon Name="download" />Install and start</button>
+                        <button type="button" data-action="pair" hidden>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 15 6-6m-3.5-2.5 2-2a4.2 4.2 0 1 1 6 6l-3 3a4.2 4.2 0 0 1-6 0m2-3a4.2 4.2 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l2-2"/></svg>
+                            Create pairing link
+                        </button>
+                        <a id="t3os-direct" title="Open an already paired browser over HTTP" target="_blank" rel="noopener noreferrer" hidden>Open T3 Code
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11v11M19 5 5 19"/></svg>
+                        </a>
+                    </div>
+                </div>
+                <img class="os-art" src="/@Assets["icons/t3os-devices.svg"]" width="310" height="160" alt="" />
+            </div>
+            <div id="t3os-setup" hidden>
+                <p>Installation downloads several gigabytes to the system drive. t3os starts automatically with Xur.</p>
+                <p>Paired agents can use sudo without a password inside t3os. Only pair devices on a trusted network.</p>
+            </div>
+            <div id="t3os-link" hidden>
+                <div class="os-pair-head">
+                    <label for="t3os-url">One-time pairing link</label>
+                    <button type="button" class="os-quiet" id="t3os-hide" aria-label="Hide pairing link">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                    </button>
+                </div>
+                <div class="os-line">
+                    <input type="text" id="t3os-url" readonly autocomplete="off" />
+                    <button type="button" class="os-outline" id="t3os-copy">Copy link</button>
+                </div>
+                <div class="os-actions"><a id="t3os-open" target="_blank" rel="noopener noreferrer">Pair this browser <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11v11M19 5 5 19"/></svg></a>
+                    <span id="t3os-expiry" role="status"></span></div>
+                <p>Keep the link private. It grants access over HTTP, so use a trusted network.</p>
+            </div>
+            <details id="t3os-desktop" hidden>
+                <summary>
+                    <svg class="os-display" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13.5" rx="2"/><path d="M12 18v3m-4 0h8"/></svg>
+                    <strong>Remote desktop</strong><span>VNC over SSH</span>
+                    <svg class="os-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                <div class="os-ssh">
+                    <p id="t3os-ssh-note" hidden>Start t3os before connecting.</p>
+                    <ol>
+                        <li>In the T3 Code terminal, add your public key to <code>~/.ssh/authorized_keys</code>. Run <code>cat ~/.config/t3os/vnc-password</code> to get your VNC password.</li>
+                        <li>Run this command on your computer and leave the tunnel open.
+                            <div class="os-line">
+                                <code id="t3os-tunnel" data-port="@T3OsStatus.SshPort"></code>
+                                <button type="button" class="os-outline" id="t3os-copy-tunnel">Copy command</button>
+                            </div>
+                        </li>
+                        <li>Connect a VNC viewer to <code>127.0.0.1:5999</code> with that password. VNC only listens inside t3os.</li>
+                    </ol>
+                </div>
+            </details>
+        </section>
+
+        <section id="t3os-updates" aria-labelledby="t3os-release" hidden>
+            <header class="os-release-head">
+                <div>
+                    <h2 id="t3os-release">Updates</h2>
+                    <p id="t3os-checked"></p>
+                </div>
+                <button type="button" data-action="check" class="os-outline" disabled>
+                    <UpdateIcon Name="refresh" /><span class="os-check-wide">Check for updates</span><span class="os-check-compact">Check now</span>
+                </button>
+            </header>
+            <div class="os-panel os-release" id="t3os-release-body">
+                <div class="os-path" id="t3os-versions">
+                    <div id="t3os-current"><span>Installed</span><strong id="t3os-installed"></strong></div>
+                    <span class="os-track" aria-hidden="true" id="t3os-track"></span>
+                    <div id="t3os-next"><span id="t3os-latest-label">Available</span><strong id="t3os-latest"></strong></div>
+                    <span id="t3os-match" hidden><UpdateIcon Name="check" />Up to date</span>
+                </div>
+                <div class="os-actions">
+                    <a href="https://github.com/pingdotgg/t3os/releases/latest" target="_blank" rel="noopener noreferrer">Release notes
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11v11M19 5 5 19"/></svg>
+                    </a>
+                    <button type="button" class="os-outline" data-action="update" hidden>Apply update</button>
+                </div>
+                <p id="t3os-update-info">t3os updates independently of Xur.</p>
+            </div>
+        </section>
+        <dialog id="t3os-confirm" aria-labelledby="t3os-confirm-title" aria-describedby="t3os-confirm-body">
+            <form method="dialog">
+                <h2 id="t3os-confirm-title"></h2>
+                <p id="t3os-confirm-body"></p>
+                <div class="os-actions">
+                    <button type="submit" class="os-outline" value="cancel" autofocus>Cancel</button>
+                    <button type="submit" id="t3os-accept" value="continue"></button>
+                </div>
+            </form>
+        </dialog>
+    </div>
+    <script src="/@Assets["t3os.js"]" defer></script>
+}

@@ -165,6 +165,15 @@ async Task StartHost()
     links?.UseProtocol(app, () => auth.AccountConfigured);
     var sessions = app.Services.GetRequiredService<LiveSessions>();
     T3CodeEndpoints.MapEndpoints(app,appliance);
+    app.MapGet("/api/t3os/status",async Task<IResult>()=>appliance.Installer?Results.Conflict():
+        Results.Json(await appliance.Agent.GetFromJsonAsync<T3OsStatus>("/t3os/status")));
+    app.MapPost("/api/t3os/{action}",async Task<IResult>(string action,HttpContext context)=>{
+        if(appliance.Installer)return Results.Conflict();
+        if(action is not ("check" or "install" or "update" or "start" or "stop" or "restart" or "pair"))return Results.BadRequest();
+        context.Response.Headers.CacheControl="no-store";
+        using var response=await appliance.Agent.PostAsJsonAsync("/t3os/"+action,new{},context.RequestAborted);
+        return Results.Content(await response.Content.ReadAsStringAsync(context.RequestAborted),"application/json",statusCode:(int)response.StatusCode);
+    });
     T3Mcp.Map(app,appliance,apiKeys);
     var unslothServe=new UnslothServe(proxy:"unix:"+unslothSocket);
     using var studioLoginClient=UnslothSession.CreateClient();
