@@ -20,7 +20,8 @@ static class HostFilesystemTests
         var disk=new Disk("/dev/nvme0n1","","","","",64L<<30,"",[],[]);
         var layout=new PlainRootLayout();var kickstart=layout.Kickstart(disk);
         check(layout.Actions.Any(a=>a.Contains("Btrfs root"))&&kickstart.Contains("part btrfs.01 --fstype=btrfs --size=8192 --grow --ondisk=nvme0n1\n")&&kickstart.Contains("btrfs / --label=xur-system btrfs.01\n"),"Disk review and Kickstart both select a Btrfs root on the approved disk");
-        check(kickstart.Contains("part /boot --fstype=ext4")&&kickstart.Contains("part /boot/efi --fstype=efi"),"Btrfs root preserves the separate ext4 boot and EFI partitions");
+        check(layout.Actions.Contains("Create 2048 MiB ext4 /boot")&&kickstart.Contains("part /boot --fstype=ext4 --size=2048 --ondisk=nvme0n1\n")&&
+            kickstart.Contains("part /boot/efi --fstype=efi --size=600"),"Disk approval and Kickstart reserve 2 GiB for OSTree boot images and keep the separate EFI partition");
         Directory.CreateDirectory(".build/evidence/steam-storage");
         File.WriteAllText(".build/evidence/steam-storage/layout.ks",kickstart);
     }

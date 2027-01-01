@@ -8,7 +8,7 @@ channel. Image pulls require the Bazzite signing key through containers/image's
 sigstore policy; TLS stays enabled.
 The installed update channel is saved in `/etc/xur/upstream.json`.
 
-Fresh disk plans create a FAT32 EFI partition, an ext4 `/boot`, and a Btrfs root
+Fresh disk plans create a FAT32 EFI partition, a 2 GiB ext4 `/boot`, and a Btrfs root
 volume using the remaining space. User homes under `/var/home` share that Btrfs
 filesystem, enabling automatic Steam game block sharing across users. The disk
 review lists Btrfs explicitly before approval. Older ext4 installations are

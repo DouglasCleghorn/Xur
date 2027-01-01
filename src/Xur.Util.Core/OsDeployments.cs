@@ -70,6 +70,44 @@ static class OsDeployments
         };
     }
 
+    internal sealed record Deployment(string Checksum, long Serial, string Digest, bool Pinned);
+
+    // rpm-ostree cleanup --rollback removes *all* unpinned deployments after
+    // the booted one. Account for the entire order, including entries that
+    // bootc omits from its three named slots. Never select by version or index.
+    public static Deployment[]? CleanupOrder(JsonObject raw, JsonObject rpm, BootSpace space)
+    {
+        // Missing flags cannot establish that a deployment is safe to remove.
+        static bool? Flag(JsonNode? value) => value is JsonValue scalar && scalar.TryGetValue<bool>(out var flag) ? flag : null;
+        if (raw["status"] is not JsonObject status || status["staged"] != null ||
+            status["rollbackQueued"] != null && Flag(status["rollbackQueued"]) != false ||
+            raw["spec"]?["bootOrder"] is {} bootOrder && Text(bootOrder) != "default" ||
+            !rpm.ContainsKey("transaction") || rpm["transaction"] != null ||
+            rpm["deployments"] is not JsonArray rows || rows.Count < 2 || rows.Count != space.Images)
+            return null;
+        var order = new List<Deployment>();
+        var commits = new HashSet<string>();
+        foreach (var node in rows)
+        {
+            if (node is not JsonObject row || Text(row["osname"]) != space.Stateroot ||
+                Text(row["checksum"]) is not {} checksum || !BootSpace.Checksum(checksum) || !commits.Add(checksum) ||
+                Integer(row["serial"]) is not long serial || serial < 0 ||
+                Text(Image(row)?["digest"]) is not {} digest || Text(row["unlocked"]) != "none" ||
+                row["live-inprogress"] != null || row["live-replaced"] != null ||
+                Flag(row["booted"]) != (order.Count == 0) || Flag(row["staged"]) != false ||
+                Flag(row["pinned"]) is not bool pinned) return null;
+            order.Add(new(checksum, serial, digest, pinned));
+        }
+        var snapshot = OsUpdate.Snapshot(raw, rpm);
+        bool Matches(string role, string field, Deployment item) =>
+            status[role]?["ostree"] is JsonObject entry && Text(entry["stateroot"]) == space.Stateroot &&
+            Text(entry["checksum"]) == item.Checksum && Integer(entry["deploySerial"]) == item.Serial &&
+            Text(snapshot[field]?["digest"]) == item.Digest;
+        if (snapshot["problem"] != null || !Matches("booted", "current", order[0]) ||
+            !order.Skip(1).Any(item => Matches("rollback", "previous", item))) return null;
+        return order.ToArray();
+    }
+
     public static void Resolve(JsonObject result, JsonObject status, JsonObject? rpm)
     {
         var deployments = rpm?["deployments"] as JsonArray ?? [];
@@ -100,7 +138,8 @@ static class OsDeployments
             result["problem"] = "Cannot verify the running OS image. Check the signed Bazzite origin in rpm-ostree status.";
         else if (Text(result["current"]?["image"]) != OsUpdate.Channel)
             result["problem"] = "The booted deployment does not track the configured upstream channel.";
-        else if (status["staged"] != null && Text(result["pending"]?["image"]) != OsUpdate.Channel)
+        else if (status["staged"] != null ? Text(result["pending"]?["image"]) != OsUpdate.Channel
+            : deployments.OfType<JsonObject>().Any(row => Boolean(row["staged"])))
             result["problem"] = "Cannot verify the staged deployment. Check the boot order before updating.";
         else if (Boolean(result["rollbackQueued"]) && Text(result["previous"]?["image"]) != OsUpdate.Channel)
             result["problem"] = "Cannot verify the queued rollback. Check the boot order before updating.";

@@ -15,6 +15,7 @@ static class RuntimeTests
     public static async Task OsUpdates()
     {
         await LayeredDeployments();
+        await BootCleanupTests.Run();
         foreach(var scenario in new[]{"switch-stages","upgrade-stages","switch-unverified","noop","signature-fails","rollback","queued","disabled","check","check-fails"})
         {
             using var fixture=new Fixture();fixture.Write("installed","");fixture.Write("upstream.json",new JsonObject{["channel"]=OsUpdate.Channel}.ToJsonString());
@@ -223,7 +224,7 @@ static class RuntimeTests
     {
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default)=>ValueTask.FromException(new IOException("Fixture disk full"));
     }
-    sealed class OsRuntime:FakeRuntime
+    internal sealed class OsRuntime:FakeRuntime
     {
         public Func<string[],Stream,int,CancellationToken,Task>? Logged;
         public int Exit { get; set; }
@@ -249,7 +250,7 @@ static class RuntimeTests
             Verify.That(command.Contains("--property=SuccessExitStatus=77")==
                 (native[0]=="/usr/bin/rpm-ostree" && native.Contains("--check")),
                 "Only rpm-ostree checks treat an unchanged exit as success");
-            Verify.That(native[0] is "/usr/bin/bootc" or "/usr/bin/rpm-ostree",
+            Verify.That(native[0] is "/usr/bin/bootc" or "/usr/bin/rpm-ostree" or "/usr/bin/ostree",
                 "systemd executes the install_exec_t binary directly, with no wrapper or shell");
             native[0]=Path.GetFileName(native[0]);
             await Logged!(native,log,seconds,token);

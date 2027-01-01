@@ -12,11 +12,12 @@
   names. Keep private and refresh after the next deployment.
 
 - 2026-12-30. Private Updates captures from the working tree based on
-  `dc19e6d`, with browser regression captures refreshed on `227cd6d` and
-  on 2026-12-31 in the working tree based on `2043ef2`.
+  `dc19e6d`, with browser regression captures refreshed on `227cd6d`,
+  on 2026-12-31 based on `2043ef2` and on 2027-01-01 based on `879a41f`.
   Screenshots from the local Blazor Server fixture in
   `.build/evidence/updates/*.png` cover installed versions with local packages,
   staging failures, the next boot, scheduling, logs and the tool list.
+  `updates-low-boot.png` shows the low-space warning with a queued local change.
   Original browser captures are in
   `~/.t3/userdata/browser-artifacts/browser-screenshot-localhost-*.png`.
   The layout and font reviews in `.build/evidence/updates/.taste-skill/look/**/*.jpg`

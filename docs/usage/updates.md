@@ -132,6 +132,32 @@ weights. Model engines check for their latest image at container start. Graphics
 updates; previous OS deployment rollback remains available. Automatic failed
 boot recovery is not claimed by Xur.
 
+### Space for boot images
+
+New installations reserve 2 GiB for `/boot`. Updates leave existing partitions
+at their original size. **Low boot space** shows the available space and an
+estimate based on the largest installed kernel and initramfs plus room for boot
+entries. A locally rebuilt driver can make an initramfs much larger. If space
+is low with an update already queued, review the boot storage before rebooting.
+
+With automatic updates enabled, the OS timer checks for a redundant rollback
+after a healthy boot. Xur also checks before manual and scheduled staging,
+including **Update all**. Viewing status and checking for updates never
+remove a deployment. If space is low, Xur requires a verified running system,
+at least one pinned rollback and exactly one unpinned rollback on the same
+signed channel. It skips cleanup if another transaction, a queued deployment,
+a rollback request or an ambiguous boot layout makes removal unsafe.
+
+Xur saves the unpinned commit under the rotating OSTree ref
+`xur/boot-cleanup` on the system drive. This keeps one recovery commit
+without copying private configuration or adding a boot menu entry. Xur
+rechecks the boot order, runs [rpm-ostree cleanup --rollback](https://github.com/coreos/rpm-ostree/blob/main/man/rpm-ostree.xml#L613-L642)
+and verifies the retained deployments, recovery ref and space gained.
+The pinned rollback stays in the boot menu. Check **Update log** for staging
+or `journalctl -u xur-os-update.service` for background cleanup. If there
+is no safe candidate, Xur leaves the existing deployments in place and the
+native updater handles space during the upgrade.
+
 ## Application packaging and GitHub
 
 The installer seeds a versioned bundle under `/var/lib/xur/app/releases`, with
@@ -178,7 +204,9 @@ model-cache volumes; running models continue until their next start. Download
 failures use the newest compatible locally downloaded image and record a warning
 in workload logs. Models in the loaded profile automatically restart after an
 exit or reboot, checking for latest each time and refreshing their gateway port
-once healthy. An intentional unload keeps them stopped. Xur update buttons
+once healthy. If Podman reports missing NVIDIA device numbers after a driver
+change, Xur recreates the affected stopped model container on start to refresh
+its GPU mappings. An intentional unload keeps models stopped. Xur update buttons
 use the application bundle lifecycle and do not restart running streams.
 
 Tailscale, Podman, Plasma, Mesa, the running kernel and NVIDIA driver report host

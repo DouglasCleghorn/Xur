@@ -153,8 +153,16 @@ async function fixture(child) {
         await visible('Local changes are queued for the next boot. The OS image is unchanged.');
         assert.equal(await os.getByText('45.20261228',{exact:true}).count(),2);
         await button('Reboot to finish').waitFor();
+        await state('low-boot');
+        await visible('Low boot space');
+        assert.match(await os.innerText(),/104 MiB free.*Check space before restarting/);
+        assert.match(await os.innerText(),/Local changes are queued/);
+        assert.doesNotMatch(await os.innerText(),/Ready for the next reboot/);
+        await button('Reboot to finish').waitFor();
+        await os.screenshot({path:path.join(out,'updates-low-boot.png')});
         await state('rebuilt');
         await visible('Ready for the next reboot');
+        assert.doesNotMatch(await os.innerText(),/Low boot space/);
         assert.equal(await os.getByText('45.20261228',{exact:true}).count(),2,'A version label can cover different images');
         assert.doesNotMatch(await os.innerText(),/Local changes are queued/);
         await state('missing');

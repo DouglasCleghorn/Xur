@@ -5,8 +5,8 @@
 # Install Xur
 
 Choose a whole disk of at least 64 GiB for the Bazzite host and OS deployments.
-New installations require Btrfs root storage; `/boot` remains ext4 and EFI uses
-FAT32. Older ext4-root Xur installations are deprecated. Back up their user data
+New installations use a Btrfs root, a 2 GiB ext4 `/boot` partition and a FAT32
+EFI partition. Older ext4-root Xur installations are deprecated. Back up their user data
 and reinstall from current media before using Btrfs-required releases. See
 [Steam storage](steam-storage.md) for automatic game block sharing and compatibility.
 

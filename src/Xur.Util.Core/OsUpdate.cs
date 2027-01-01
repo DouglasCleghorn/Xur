@@ -5,11 +5,12 @@ using Xur.IO;
 namespace Xur.Util;
 
 /// <summary>Standalone OS operations, with durable progress and a separate power guard.</summary>
-public sealed class OsUpdate(string state, string configuration, string installed, Runtime runtime, DurableFiles files,
-    string runDirectory = "/run", string releaseFile = "/etc/os-release")
+public sealed partial class OsUpdate(string state, string configuration, string installed, Runtime runtime, DurableFiles files,
+    string runDirectory = "/run", string releaseFile = "/etc/os-release", Func<BootSpace?>? bootSpace = null)
 {
     public UpdateSchedule Schedule { get; } = new(state, runtime, files);
-    public static OsUpdate Installed() => new("/var/lib/xur/updates", "/etc/xur/upstream.json", "/var/lib/xur/installed", new Runtime(), new DurableFiles());
+    public static OsUpdate Installed() => new("/var/lib/xur/updates", "/etc/xur/upstream.json", "/var/lib/xur/installed",
+        new Runtime(), new DurableFiles(), bootSpace: BootSpace.Read);
     public const string Channel = "ghcr.io/ublue-os/bazzite-nvidia-open:stable";
     string PathOf(string name) => Path.Combine(state, name);
     static JsonObject? Entry(JsonNode? value)
@@ -32,13 +33,18 @@ public sealed class OsUpdate(string state, string configuration, string installe
         OsDeployments.Resolve(result, status, rpm);
         return result;
     }
+    async Task<JsonObject> Bootc(CancellationToken token) =>
+        JsonNode.Parse(await runtime.Run(["bootc", "status", "--json"], 30, token))!.AsObject();
+    async Task<JsonObject> RpmStatus(CancellationToken token) =>
+        JsonNode.Parse(await runtime.Run(["rpm-ostree", "status", "--json"], 10, token)) as JsonObject
+        ?? throw new IOException("Invalid rpm-ostree status.");
     async Task<JsonObject> BootStatus(CancellationToken token)
     {
-        var raw = JsonNode.Parse(await runtime.Run(["bootc", "status", "--json"], 30, token))!.AsObject();
+        var raw = await Bootc(token);
         JsonObject? rpm = null;
         if (raw["status"] is JsonObject status && OsDeployments.NeedsRpm(status))
         {
-            try { rpm = JsonNode.Parse(await runtime.Run(["rpm-ostree", "status", "--json"], 10, token)) as JsonObject; }
+            try { rpm = await RpmStatus(token); }
             catch (Exception e) when (!token.IsCancellationRequested && e is IOException or System.Text.Json.JsonException
                 or OperationCanceledException or System.ComponentModel.Win32Exception) { /* Unverified images stay read-only. */ }
         }
@@ -70,6 +76,7 @@ public sealed class OsUpdate(string state, string configuration, string installe
         var busy = FileLease.Busy(PathOf("lock")) || Deploying;
         var result = busy ? DurableFiles.ReadJson(PathOf("deployment.json")) as JsonObject : null;
         result ??= await BootStatus(token);
+        if (!busy && bootSpace?.Invoke() is { Low: true } space) result["bootSpaceWarning"] = space.Description;
         result["automatic"] = Automatic(); result["operation"] = DurableFiles.ReadJson(PathOf("operation.json"));
         var logs = Tail(PathOf("operation.log"));
         if (busy && JsonValues.Text(result["operation"]?["stage"]) == "Running" &&
@@ -100,12 +107,29 @@ public sealed class OsUpdate(string state, string configuration, string installe
         try
         {
             var bytes = await runtime.Run(["journalctl", "--boot", "--quiet", "--no-pager", "--output=cat", "--lines=256",
-                "--unit=" + Unit(id, "switch"), "--unit=" + Unit(id, "upgrade"), "--unit=" + Unit(id, "rollback")], 8, token);
+                "--unit=" + Unit(id, "switch"), "--unit=" + Unit(id, "upgrade"), "--unit=" + Unit(id, "rollback"),
+                "--unit=" + Unit(id, "refs"), "--unit=" + Unit(id, "cleanup")], 8, token);
             return Limit(Encoding.UTF8.GetString(bytes));
         }
         catch (Exception e) when (!token.IsCancellationRequested &&
             e is IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
         { return "Could not read the OS update service log.\n"; }
+    }
+    async Task RunNative(Guid id, Stream log, string tool, string[] arguments, int seconds, CancellationToken token)
+    {
+        // PID 1 must exec the install_exec_t binary directly to enter
+        // install_t. A child of xurutil cannot write a newer policy's labels.
+        var check = arguments is ["upgrade", "--check"];
+        var unchanged = tool == "rpm-ostree" && check;
+        string[] guard = check ? [] : ["--property=RuntimeDirectory=xur-os-deploy"];
+        string[] success = unchanged ? ["--property=SuccessExitStatus=77"] : [];
+        var exit = await runtime.RunLogged(["systemd-run", "--collect", "--wait", "--quiet", "--unit=" + Unit(id, arguments[0]),
+            "--property=StandardOutput=journal", "--property=StandardError=journal", ..success,
+            "--service-type=exec", $"--property=RuntimeMaxSec={seconds}", ..guard,
+            "--", "/usr/bin/" + tool, ..arguments], log, seconds + 60, token);
+        // rpm-ostree upgrade --check implies --unchanged-exit-77.
+        if (exit != 0 && !(unchanged && exit == 77))
+            throw new IOException(tool + " failed. Review the OS update log.");
     }
     public static void VerifyStage(JsonObject after, JsonObject? before = null)
     {
@@ -144,6 +168,7 @@ public sealed class OsUpdate(string state, string configuration, string installe
         if (action == "auto")
         {
             await Schedule.Tick(operation => Execute(operation, token, user), notify ?? (_ => Task.CompletedTask), token);
+            await MaintainBoot(token);
             return null;
         }
         if (action is not ("check" or "stage" or "rollback")) throw new UserError("Unknown update action");
@@ -161,21 +186,8 @@ public sealed class OsUpdate(string state, string configuration, string installe
         files.WriteJson(PathOf("operation.json"), operation);
         await using var log = new FileStream(PathOf("operation.log"), FileMode.Create, FileAccess.Write, FileShare.Read);
         var layered = JsonValues.Boolean(before["layered"]);
-        async Task Run(string[] arguments, int seconds)
-        {
-            // PID 1 must exec the install_exec_t binary directly to enter
-            // install_t. A child of xurutil cannot write a newer policy's labels.
-            var tool = layered ? "rpm-ostree" : "bootc";
-            string[] guard = action == "check" ? [] : ["--property=RuntimeDirectory=xur-os-deploy"];
-            string[] success = layered && action == "check" ? ["--property=SuccessExitStatus=77"] : [];
-            var exit = await runtime.RunLogged(["systemd-run", "--collect", "--wait", "--quiet", "--unit=" + Unit(id, arguments[0]),
-                "--property=StandardOutput=journal", "--property=StandardError=journal", ..success,
-                "--service-type=exec", $"--property=RuntimeMaxSec={seconds}", ..guard,
-                "--", "/usr/bin/" + tool, ..arguments], log, seconds + 60, token);
-            // rpm-ostree upgrade --check implies --unchanged-exit-77.
-            if (exit != 0 && !(layered && action == "check" && exit == 77))
-                throw new IOException(tool + " failed. Review the OS update log.");
-        }
+        Task Run(string[] arguments, int seconds) =>
+            RunNative(id, log, layered ? "rpm-ostree" : "bootc", arguments, seconds, token);
         string? registryNote = null;
         try
         {
@@ -188,6 +200,15 @@ public sealed class OsUpdate(string state, string configuration, string installe
             if (action == "stage")
             {
                 using var guard = await FileLease.Acquire(PathOf("power.lock"), token);
+                if (bootSpace?.Invoke() is { Low: true } space)
+                {
+                    await ReclaimBoot(space, id, log, token);
+                    var fresh = await BootStatus(token);
+                    if (fresh["problem"] != null || fresh["pending"] != null || JsonValues.Boolean(fresh["rollbackQueued"]) ||
+                        layered != JsonValues.Boolean(fresh["layered"]) || !JsonNode.DeepEquals(fresh["current"], before["current"]))
+                        throw new UserError("The deployment changed while preparing /boot. Check the boot order.");
+                    files.WriteJson(PathOf("deployment.json"), fresh);
+                }
                 // rpm-ostree follows the verified signed origin and preserves
                 // local packages and initramfs settings. Never reset or rebase it.
                 if (layered) await Run(["upgrade"], 7200);
