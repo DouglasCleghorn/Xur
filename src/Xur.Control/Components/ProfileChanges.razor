@@ -22,6 +22,10 @@
         var repository = w.Recipe.Hub?.Repository ?? w.Recipe.Files![0].Asset.Upstream;
         var license = w.Recipe.Hub?.License ?? w.Recipe.Files![0].Asset.License;
         <p>Loading @ProfileDisplay.Name(w) may download files under the <a href="@("https://huggingface.co/" + repository)" target="_blank" rel="noopener">@license</a> license.</p>
+        @if (w.Recipe.Hub is {} hub && w.Recipe.Command.Contains("--trust-remote-code"))
+        {
+            <p class="notice warning">This model runs code from <a href="@("https://huggingface.co/" + repository + "/tree/" + hub.Revision)" target="_blank" rel="noopener">the selected checkpoint</a> inside the inference container. Load it only if you trust the publisher.</p>
+        }
     }
 </div>
 

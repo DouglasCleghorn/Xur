@@ -17,17 +17,18 @@ internal sealed record CheckpointWeights(string Format,long Bytes,JsonElement[] 
         "pytorch"=>["--config-format","hf","--load-format","hf"],
         _=>[]
     };
-    public static async Task<CheckpointWeights> Read(JsonElement metadata,Func<string,Task<string>> read)
+    public static async Task<CheckpointWeights> Read(JsonElement metadata,Func<string,Task<string>> read,string[]? componentFolders=null)
     {
         var files=metadata.GetProperty("siblings").EnumerateArray().ToDictionary(f=>f.GetProperty("rfilename").GetString()!,StringComparer.Ordinal);
         var indexes=new List<JsonElement>();var selected=new HashSet<string>(StringComparer.Ordinal);var folders=new HashSet<string>(StringComparer.Ordinal);
         JsonElement? rootIndex=null;
         bool Native(string file)=>!file.Contains('/')&&file.StartsWith("consolidated",StringComparison.Ordinal)&&file.EndsWith(".safetensors",StringComparison.Ordinal);
-        var mistral=files.ContainsKey("params.json")&&files.Keys.Any(Native);
-        var diffusion=!mistral&&!files.ContainsKey("config.json")&&files.ContainsKey("model_index.json");
+        var mistral=componentFolders==null&&files.ContainsKey("params.json")&&files.Keys.Any(Native);
+        var diffusion=componentFolders!=null||!mistral&&!files.ContainsKey("config.json")&&files.ContainsKey("model_index.json");
         var format=mistral?"mistral":diffusion?"diffusers":"";
         IEnumerable<string> roots;
-        if(mistral)roots=[""];
+        if(componentFolders!=null)roots=componentFolders;
+        else if(mistral)roots=[""];
         else if(diffusion)
         {
             using var pipeline=JsonDocument.Parse(await read("model_index.json"));var root=pipeline.RootElement;
@@ -48,9 +49,13 @@ internal sealed record CheckpointWeights(string Format,long Bytes,JsonElement[] 
                 // precision variant must not hide the default PyTorch weights.
                 if(diffusion)weights=weights.Where(file=>!Regex.IsMatch(file,@"\.(?:fp16|bf16|fp32)\.",RegexOptions.IgnoreCase)).ToArray();
                 var safe=weights.Where(f=>f.EndsWith(".safetensors",StringComparison.Ordinal)).ToArray();
-                weights=safe.Length>0?safe:weights.Where(f=>f.EndsWith(".bin",StringComparison.Ordinal)).ToArray();
+                weights=safe.Length>0||componentFolders!=null?safe:weights.Where(f=>f.EndsWith(".bin",StringComparison.Ordinal)).ToArray();
             }
-            if(weights.Length==0)continue;
+            if(weights.Length==0)
+            {
+                if(componentFolders!=null)throw new InvalidOperationException("The checkpoint has no supported weights in "+folder+".");
+                continue;
+            }
             var safeFormat=weights[0].EndsWith(".safetensors",StringComparison.Ordinal);
             if(folder==""&&format=="")format=safeFormat?"safetensors":"pytorch";
             var indexNames=mistral?["consolidated.safetensors.index.json"]:safeFormat

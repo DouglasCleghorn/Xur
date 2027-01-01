@@ -1,5 +1,13 @@
 # Screenshot and artwork register
 
+- 2027-01-01. Refreshed private Chromium captures at `4783f9f` to check GPU
+  assignment, workstation editing and seat selection after the MiniMax H3
+  changes. Files in `.build/evidence/profile-editor/{existing,new,devices}-{1440,900,390,320}.png`
+  and `.build/evidence/seats/{new,list,edit,conflict,attached,dialog}-{1440,900,390,320}.png`
+  use synthetic accounts, hardware and profiles. Privacy review found no
+  credentials, personal data or live model requests. Keep local and regenerate
+  after changes to these controls.
+
 - 2026-12-31 (Mountain time). Private post-reboot checks on Xur 26.12.019
   in `.build/evidence/os-reboots/xur-{epyc,255}.png`. The live Updates
   pages show Bazzite 45.20261228, its common stable image digest and each
