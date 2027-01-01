@@ -163,7 +163,7 @@ def account(provider):
             return "Unverified", "Could not verify a GitHub.com account. Check connectivity or sign in."
         return "Signed in", "GitHub CLI is connected to GitHub.com."
     if provider == "opencode":
-        return "Installed", "OpenCode is installed. Connect an Xur model below."
+        return "Installed", "Running Xur models are added automatically."
     args = [exe, "login", "status"] if provider == "codex" else [exe, "auth", "status"]
     result = subprocess.run(args, capture_output=True, timeout=20, env=subscription_environment())
     if result.returncode:
@@ -483,7 +483,7 @@ def probe_tools(model, provider):
 
 
 def connection_directory(model, provider):
-    if provider not in ("codex", "opencode") or not re.fullmatch(r"xur_[a-f0-9]{24}", model["id"]):
+    if provider != "codex" or not re.fullmatch(r"xur_[a-f0-9]{24}", model["id"]):
         raise SetupError("Invalid model connection.")
     return paths()[0] / ".config/xur-t3" / model["id"]
 
@@ -503,38 +503,113 @@ def connection_status(model, provider):
         return False
 
 
-def configure(model, provider):
-    directory = connection_directory(model, provider)
+def changed(path, content):
+    if not path.exists() or path.read_text() != content:
+        atomic(path, content)
+
+
+def connection_files(directory, certificate, token):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     cert = directory / "xur.crt"
-    atomic(cert, model["certificate"])
+    changed(cert, certificate)
     bundle = directory / "ca-bundle.crt"
     roots = ssl.get_default_verify_paths().cafile
-    atomic(bundle, (Path(roots).read_text() if roots else "") + "\n" + model["certificate"])
+    changed(bundle, (Path(roots).read_text() if roots else "") + "\n" + certificate)
     key = directory / "api-key"
-    atomic(key, model["apiKey"])
+    if token:
+        changed(key, token)
     environment = [{"name": "NODE_EXTRA_CA_CERTS", "value": str(cert)}, {"name": "SSL_CERT_FILE", "value": str(bundle)}]
+    return key, cert, bundle, environment
+
+
+def configure(model, provider):
+    directory = connection_directory(model, provider)
+    key, cert, bundle, environment = connection_files(directory, model["certificate"], model["apiKey"])
     custom = dict(slug=model["modelId"], name=model["name"], capabilities=dict(optionDescriptors=[]))
     config = dict(binaryPath=binary(provider), customModels=[custom])
-    if provider == "opencode":
-        native = directory / "opencode.json"
-        atomic(native, json.dumps({"providers": {model["id"]: {"name": "Xur", "package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": model["baseUrl"], "apiKey": "{file:" + str(key) + "}"}, "models": {model["modelId"]: {"name": model["name"], "capabilities": {"tools": True, "input": ["text"], "output": ["text"]}, "limit": {"context": model["contextTokens"], "output": min(8192, model["contextTokens"] // 4)}}}}}}))
-        environment.append({"name": "OPENCODE_CONFIG_DIR", "value": str(directory)})
-        custom["slug"] = model["id"] + "/" + model["modelId"]
-    else:
-        native = directory / "codex"
-        # JSON string quoting is also valid for TOML basic string values here.
-        atomic(native / "config.toml", "model_provider = \"xur\"\nmodel = " + json.dumps(model["modelId"], ensure_ascii=False) + "\nmodel_context_window = " + str(model["contextTokens"]) + "\n[model_providers.xur]\nname = \"Xur\"\nbase_url = " + json.dumps(model["baseUrl"]) + "\nwire_api = \"responses\"\nexperimental_bearer_token = " + json.dumps(model["apiKey"]) + "\nrequires_openai_auth = false\n")
-        config.update(setupMode="existing", homePath=str(native))
-        environment.append({"name": "CODEX_CA_CERTIFICATE", "value": str(cert)})
+    native = directory / "codex"
+    # JSON string quoting is also valid for TOML basic string values here.
+    atomic(native / "config.toml", "model_provider = \"xur\"\nmodel = " + json.dumps(model["modelId"], ensure_ascii=False) + "\nmodel_context_window = " + str(model["contextTokens"]) + "\n[model_providers.xur]\nname = \"Xur\"\nbase_url = " + json.dumps(model["baseUrl"]) + "\nwire_api = \"responses\"\nexperimental_bearer_token = " + json.dumps(model["apiKey"]) + "\nrequires_openai_auth = false\n")
+    config.update(setupMode="existing", homePath=str(native))
+    environment.append({"name": "CODEX_CA_CERTIFICATE", "value": str(cert)})
     entry = dict(driver=provider, displayName=model["name"] + " · Xur", enabled=True, environment=environment, config=config)
     provider_entry(model["id"], entry)
-    native_file = native if provider == "opencode" else native / "config.toml"
+    native_file = native / "config.toml"
     mcp_script = paths()[0] / ".local/share/xur-mcp/server"
     if mcp_script.exists():
         mcp_registration(native_file, provider, mcp_script)
     hashes = {str(file.relative_to(directory)): hashlib.sha256(file.read_bytes()).hexdigest() for file in (key, cert, bundle, native_file)}
     atomic(directory / "connection.json", json.dumps(dict(model=connection_metadata(model), entry=entry, files=hashes)))
+
+
+def sync_opencode(catalog):
+    home, _, settings = paths()
+    if not Path(binary("opencode")).is_file():
+        return "Missing", "Waiting for OpenCode installation."
+    identifier = "xur_opencode"
+    directory = home / ".config/xur-t3" / identifier
+    native = directory / "opencode.json"
+    key = directory / "api-key"
+    models = catalog["models"]
+
+    def managed(entry, instance):
+        return entry.get("driver") == "opencode" and any(
+            item.get("name") == "OPENCODE_CONFIG_DIR" and item.get("value") == str(directory.parent / instance)
+            for item in entry.get("environment", []))
+
+    settings.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(os.open(settings.with_suffix(".xur-lock"), os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = settings.read_text() if settings.exists() else "{}"
+        data = json.loads(old)
+        instances = data.setdefault("providerInstances", {})
+        if identifier in instances and not managed(instances[identifier], identifier):
+            raise SetupError("The Xur OpenCode provider ID is already in use in T3.")
+        config = json.loads(native.read_text()) if native.exists() else {}
+        if models and not catalog["apiKey"]:
+            token = key.read_text() if key.is_file() else ""
+            if not catalog["keyId"] or not re.fullmatch("xur_" + catalog["keyId"] + "_[a-f0-9]{64}", token):
+                return "MissingKey", "OpenCode needs an inference key."
+        for legacy in catalog["legacyIds"]:
+            if legacy in instances and managed(instances[legacy], legacy):
+                instances[legacy]["enabled"] = False
+
+        if models or identifier in instances:
+            environment = []
+            if models:
+                _, _, _, environment = connection_files(directory, catalog["certificate"], catalog["apiKey"])
+            custom, entries = [], {}
+            for model in models:
+                alias = model["id"]
+                # Peer-supplied labels are text, never OpenCode {file:...} or {env:...} expressions.
+                name = model["name"].replace("{", "(").replace("}", ")")
+                custom.append(dict(slug="xur/" + alias, name=name, capabilities=dict(optionDescriptors=[])))
+                entries[alias] = dict(name=name, capabilities=dict(tools=True, input=["text"], output=["text"]))
+                limit = model["contextTokens"]
+                if limit:
+                    entries[alias]["limit"] = dict(context=limit, output=min(8192, limit // 4))
+            config["policies"] = [dict(action="provider.use", resource="*", effect="deny")]
+            config["providers"] = {}
+            if entries:
+                config["policies"].append(dict(action="provider.use", resource="xur", effect="allow"))
+                config["providers"]["xur"] = dict(name="Xur", package="@opencode/ai/providers/openai-compatible",
+                    settings=dict(baseURL=catalog["baseUrl"], apiKey="{file:" + str(key) + "}"), models=entries)
+            script = home / ".local/share/xur-mcp/server"
+            if script.is_file():
+                config.setdefault("mcp", {}).setdefault("xur", dict(type="local", command=[str(script)], enabled=True))
+            content = json.dumps(config, indent=2) + "\n"
+            changed(native, content)
+            # T3 watches instance settings. Invalidate its helper even for a context-only change.
+            revision = hashlib.sha256((content + catalog["certificate"] + (catalog["keyId"] or "")).encode()).hexdigest()
+            environment.extend([dict(name="OPENCODE_CONFIG_DIR", value=str(directory)),
+                                dict(name="XUR_MODEL_REVISION", value=revision)])
+            instances.setdefault(identifier, {}).update(driver="opencode", displayName="OpenCode · Xur", enabled=bool(entries),
+                environment=environment, config=dict(binaryPath=binary("opencode"), customModels=custom))
+        if instances and data != json.loads(old):
+            if (settings.read_text() if settings.exists() else "{}") != old:
+                raise SetupError("T3 settings changed during setup. Retrying.")
+            atomic(settings, json.dumps(data, indent=2) + "\n")
+    return "Succeeded", "OpenCode model list updated."
 
 
 def mcp_registration(path, provider, script):
@@ -610,6 +685,9 @@ def configure_mcp(connection):
         raise SetupError("Merge the Xur MCP into your OpenCode JSONC configuration before reconnecting.")
     mcp_registration(opencode, "opencode", script)
     # Xur local-model providers have isolated native configurations.
+    managed = home / ".config/xur-t3/xur_opencode/opencode.json"
+    if managed.is_file():
+        mcp_registration(managed, "opencode", script)
     for manifest in (home / ".config/xur-t3").glob("*/connection.json"):
         if manifest == directory / "connection.json":
             continue
@@ -644,7 +722,8 @@ def local_status(provider):
 
 
 def main():
-    payload = json.loads(sys.stdin.buffer.readline(65537))
+    # The internal catalog may contain every model on several linked hosts.
+    payload = json.loads(sys.stdin.buffer.readline(16 * 1024 * 1024 + 1))
     action, provider = payload["action"], payload.get("provider", "")
     if action == "mcp-connect":
         configure_mcp(payload["mcp"])
@@ -659,6 +738,8 @@ def main():
         install(provider)
     elif action in ("login", "login-browser"):
         authenticate(provider, browser=action == "login-browser")
+    elif action == "sync-models":
+        emit(*sync_opencode(payload["catalog"]))
     elif action == "connection-status":
         configured = connection_status(payload["model"], provider)
         emit("Configured" if configured else "Missing", "Connection saved." if configured else "Reconnect this model to repair its configuration.")

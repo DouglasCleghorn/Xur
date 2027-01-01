@@ -7,15 +7,16 @@ using Xur.Domain;
 
 static class T3ModelTests
 {
-    sealed class Engine:HttpMessageHandler
+    internal sealed class Engine:HttpMessageHandler
     {
         public string? ModelsJson,PropsJson;
-        public int Posts;public string? ExpectedWorkload,ExpectedEndpoint,Body;
+        public bool ForwardedCredentials;public int Posts;public string? ExpectedWorkload,ExpectedEndpoint,Body;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             if(request.RequestUri!.AbsolutePath.EndsWith("/props"))return new(PropsJson==null?HttpStatusCode.NotFound:HttpStatusCode.OK){Content=new StringContent(PropsJson??"{}")};
             if(request.Method==HttpMethod.Get&&ModelsJson!=null)return new(HttpStatusCode.OK){Content=new StringContent(ModelsJson)};
             if(request.Method==HttpMethod.Get)return new(HttpStatusCode.OK){Content=JsonContent.Create(new{data=new[]{new{id="deepseek-1017",max_model_len=32768}}})};
+            ForwardedCredentials=request.Headers.Contains("Authorization")||request.Headers.Contains(LinkTransport.LinkHeader)||request.Headers.Contains("Cookie");
             Posts++;ExpectedWorkload=request.Headers.GetValues("X-Xur-Expected-Workload").Single();ExpectedEndpoint=request.Headers.GetValues("X-Xur-Expected-Endpoint").Single();Body=await request.Content!.ReadAsStringAsync(token);
             return new(HttpStatusCode.OK){Content=new StringContent("data: {\"choices\":[]}\n\ndata: [DONE]\n\n",Encoding.UTF8,"text/event-stream")};
         }
@@ -55,17 +56,73 @@ static class T3ModelTests
             var qDirectory=directory+"/qengine";
             var qKeys=new ApiKeys(qDirectory);
             T3ManagerEndpoint? direct=null;
-            var qModels=new T3Models(qDirectory,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,qKeys,Setup,
+            var syncCount=0;string? token=null;T3OpenCodeSetup? catalog=null;
+            Task<T3SetupState> Sync(T3SetupRequest request)
+            {
+                if(request is not {Action:"sync-models",Provider:"opencode",Catalog:not null})throw new Exception("Unexpected OpenCode action");
+                var change=request.Catalog;
+                if(change.Models.Length!=0&&change.ApiKey==null&&(token==null||change.KeyId==null||change.KeyId!=qKeys.Authenticate(token)?.Id))
+                    return Task.FromResult(new T3SetupState("MissingKey","Missing"));
+                syncCount++;catalog=change;token=change.ApiKey??token;
+                return Task.FromResult(new T3SetupState("Succeeded","Synced"));
+            }
+            T3Models OpenCode()=>new(qDirectory,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,qKeys,Sync,
                 ()=>direct??throw new InvalidOperationException("No certified host address."));
-            var request=new T3ModelConnectRequest(qengine.Id,"opencode","model","https://xur.example.ts.net");
-            try{await qModels.Connect(request);throw new Exception("Accepted a missing manager endpoint");}
-            catch(InvalidOperationException){check(configured==null&&qKeys.List().Length==0,"An unavailable direct address stops setup before creating a coding key");}
+            var qModels=OpenCode();
+            try{await qModels.Reconcile(true,default);throw new Exception("Accepted a missing manager endpoint");}
+            catch(InvalidOperationException){check(catalog==null&&qKeys.List().Length==0,"An unavailable direct address stops setup before creating a coding key");}
             direct=manager;
-            var saved=await qModels.Connect(request);
-            check(saved.Configured&&configured is {ModelId:"model",ContextTokens:262144}&&configured.BaseUrl==manager.Origin+"/api/t3-code/inference/"+saved.Id+"/v1"&&configured.Certificate==manager.Certificate,
-                "QEngine setup from a Tailscale browser uses the direct manager URL, certificate and live context");
-            await qModels.Connect(request with{Origin="https://192.0.2.10:9443"});
-            check(qKeys.List().Length==1,"Changing browser addresses preserves a verified T3 model connection");
+            await qModels.Reconcile(true,default);
+            var first=catalog!.Models.Single();
+            check(first.ContextTokens==262144&&catalog.BaseUrl==manager.Origin+"/api/t3-code/inference/xur_opencode/v1"&&catalog.Certificate==manager.Certificate,
+                "Automatic QEngine setup uses the direct manager URL, certificate and live context");
+            await qModels.Reconcile(true,default);
+            check(syncCount==1&&qKeys.List().Length==1&&!File.ReadAllText(qDirectory+"/t3-connections.json").Contains(token!),
+                "An unchanged OpenCode catalog skips setup and persists no token in control");
+            engine.ModelsJson="""{"data":[{"id":"owner/other"},{"id":"model","max_model_len":4096}]}""";
+            await qModels.Reconcile(true,default);
+            check(syncCount==2&&catalog.Models.Length==2&&catalog.Models.Single(m=>m.Id==first.Id).ContextTokens==4096&&catalog.Models.Any(m=>m.ContextTokens==0),
+                "OpenCode follows changes of served IDs and context, including unknown limits");
+            qModels=OpenCode();await qModels.Reconcile(true,default);
+            check(syncCount==3&&qKeys.List().Length==1&&catalog.ApiKey==null,"Manager restart reuses the OpenCode credential and rebuilds the catalog");
+            var alias=catalog.Models.Single(m=>m.Id!=first.Id).Id;
+            var chat=Context(alias,qKeys.Authenticate(token!));chat.Request.Headers.Authorization="Bearer fixture";
+            await qModels.Forward(chat,T3Models.OpenCodeId,"chat/completions");
+            check(chat.Response.StatusCode==200&&engine.Posts==1&&engine.Body!.Contains("owner/other")&&!engine.ForwardedCredentials,
+                "OpenCode resolves a stable alias to the exact served ID without forwarding the coding credential");
+            engine.ModelsJson="""{"data":[]}""";
+            await qModels.Reconcile(true,default);
+            var stale=Context(alias,qKeys.Authenticate(token!));
+            await qModels.Forward(stale,T3Models.OpenCodeId,"chat/completions");
+            check(catalog.Models.Length==0&&stale.Response.StatusCode==503&&engine.Posts==1,"Removing the final served model clears the managed provider and refuses stale selections");
+            engine.Posts=0;
+            qKeys.Revoke(qKeys.List().Single().Id);engine.ModelsJson=null;
+            await qModels.Reconcile(true,default);
+            check(qKeys.List().Length==1&&qKeys.Authenticate(token!)==null&&catalog.Models.Length==0,"Automatic sync clears the provider and never undoes an explicit key revocation");
+            check((await qModels.Reconnect()).State=="Succeeded"&&qKeys.Authenticate(token!)!=null&&qKeys.List().Length==2,
+                "Explicit OpenCode reconnect can restore a revoked inference key");
+            var upgrade=directory+"/upgrade";
+            var oldKeys=new ApiKeys(upgrade);
+            var manual=oldKeys.Create(new("Legacy model","coding",0));
+            var codex=oldKeys.Create(new("Codex","coding",0));
+            var oldConnection=new T3Connection("xur_"+new string('a',24),qengine.Id,qengine.Fingerprint,"model","opencode",manual.Key.Id,"Legacy",true);
+            var preserve=oldConnection with {Id="xur_"+new string('b',24),KeyId=codex.Key.Id,Harness="codex"};
+            File.WriteAllText(upgrade+"/t3-connections.json",System.Text.Json.JsonSerializer.Serialize(new[]{oldConnection,preserve}));
+            bool publish=false;
+            Task<T3SetupState> Migrate(T3SetupRequest request)
+            {
+                check(request.Catalog!.LegacyIds.SequenceEqual([oldConnection.Id]),"Only legacy OpenCode provider IDs are selected for migration");
+                return Task.FromResult(new T3SetupState(request.Catalog.ApiKey==null?"MissingKey":publish?"Succeeded":"Failed","upgrade"));
+            }
+            var upgraded=new T3Models(upgrade,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,oldKeys,Migrate,()=>manager);
+            await upgraded.Reconcile(true,default);
+            check(upgraded.Connections().Contains(oldConnection)&&oldKeys.Authenticate(manual.Token)!=null&&oldKeys.List().Count(k=>k.RevokedAt==null)==2,
+                "Failed OpenCode migration retires only the temporary credential");
+            publish=true;
+            await upgraded.Reconcile(true,default);
+            check(upgraded.Connections().Select(c=>c.Id).Order().SequenceEqual(new[]{preserve.Id,T3Models.OpenCodeId}.Order())&&
+                oldKeys.Authenticate(manual.Token)==null&&oldKeys.Authenticate(codex.Token)!=null,
+                "Successful migration retires old OpenCode credentials and preserves Codex");
             var llama=workload with{Recipe=workload.Recipe with{Engine="llama.cpp"}};
             state=state with{Active=profile with{Workloads=[llama]},Profiles=[profile with{Workloads=[llama]}],Runtime=state.Runtime with{Instances=[instance with{Fingerprint=llama.Fingerprint}]}};
             engine.ModelsJson="""{"models":[{"model":"deepseek-1017","meta":{"n_ctx_train":131072}}]}""";
@@ -85,35 +142,35 @@ static class T3ModelTests
             check(ModelContext.Command(workload).SequenceEqual(recipe.Command),"Existing workloads retain their exact serving command until the context is edited");
             foreach(var origin in new[]{"http://xur.test","https://localhost","https://127.0.0.1","https://user:secret@xur.test","https://xur.test/path","https://xur.test/#fragment"})
             {bool denied=false;try{T3Models.ValidateOrigin(origin);}catch(InvalidOperationException){denied=true;}check(denied,"T3 rejects unreachable or unsafe endpoint origins: "+origin);}
-            var connection=await models.Connect(new(workload.Id,"opencode","deepseek-1017","https://xur.test:8443"));
+            var connection=await models.Connect(new(workload.Id,"codex","deepseek-1017","https://xur.test:8443"));
             check(configured?.ContextTokens==32768,"An automatic T3 context resolves to the active serving limit");
             check(connection.Configured&&configured?.BaseUrl==manager.Origin+"/api/t3-code/inference/"+connection.Id+"/v1"&&configured.Certificate=="public certificate only","T3 connection receives a workload-bound endpoint and public TLS certificate");
             check(!File.ReadAllText(directory+"/t3-connections.json").Contains(configured!.ApiKey)&&keys.Authenticate(configured.ApiKey)?.Scope=="coding","T3 connection records retain key IDs without bearer secrets");
-            check((await New().Connect(new(workload.Id,"opencode","deepseek-1017","https://xur.test:8443",32768))).Id==connection.Id&&keys.List().Length==1,"T3 connections survive restart and repeated connect does not mint extra keys");
+            check((await New().Connect(new(workload.Id,"codex","deepseek-1017","https://xur.test:8443",32768))).Id==connection.Id&&keys.List().Length==1,"T3 connections survive restart and repeated connect does not mint extra keys");
             var oldToken=configured.ApiKey;storagePresent=false;
-            connection=await models.Connect(new(workload.Id,"opencode","deepseek-1017","https://xur.test:8443",32768));
+            connection=await models.Connect(new(workload.Id,"codex","deepseek-1017","https://xur.test:8443",32768));
             check(connection.Configured&&keys.Authenticate(oldToken)==null&&keys.Authenticate(configured.ApiKey)!=null&&keys.List().Length==2,"Reconnect repairs missing T3 storage and revokes the replaced credential");
             DefaultHttpContext Context(string model="deepseek-1017",ApiKeyInfo? key=null)
             {
                 var c=new DefaultHttpContext();c.Items["apiKey"]=key??keys.Authenticate(configured!.ApiKey);c.Request.Method="POST";c.Request.ContentType="application/json";
                 c.Request.Body=new MemoryStream(Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new{model,messages=new[]{new{role="user",content="hello"}}})));c.Response.Body=new MemoryStream();return c;
             }
-            var good=Context();await models.Forward(good,connection.Id,"chat/completions");
+            var good=Context();await models.Forward(good,connection.Id,"responses");
             check(good.Response.StatusCode==200&&engine.Posts==1&&engine.ExpectedWorkload==workload.Id&&engine.ExpectedEndpoint==instance.Endpoint&&engine.Body!.Contains("deepseek-1017"),"T3 forwards streaming bodies with gateway workload identity guards");
-            var wrong=Context("different");await models.Forward(wrong,connection.Id,"chat/completions");check(wrong.Response.StatusCode==400&&engine.Posts==1,"T3 rejects model substitution");
-            var other=keys.Create(new("other","coding",0));var foreign=Context(key:other.Key);await models.Forward(foreign,connection.Id,"chat/completions");check(foreign.Response.StatusCode==403&&engine.Posts==1,"A coding key cannot access another model connection");
+            var wrong=Context("different");await models.Forward(wrong,connection.Id,"responses");check(wrong.Response.StatusCode==400&&engine.Posts==1,"T3 rejects model substitution");
+            var other=keys.Create(new("other","coding",0));var foreign=Context(key:other.Key);await models.Forward(foreign,connection.Id,"responses");check(foreign.Response.StatusCode==403&&engine.Posts==1,"A coding key cannot access another model connection");
             var original=state;state=state with{Active=null,Runtime=state.Runtime with{Instances=[]}};routes=[];
-            var unloaded=Context();await models.Forward(unloaded,connection.Id,"chat/completions");
+            var unloaded=Context();await models.Forward(unloaded,connection.Id,"responses");
             check(unloaded.Response.StatusCode==503&&engine.Posts==1&&(await models.Available()).Single().State=="Profile not loaded"&&models.Connections().Length==1,"Unloading preserves saved model selection and prevents requests");
             state=original;routes=[new("chat","someone-else",instance.Endpoint)];
-            var changed=Context();await models.Forward(changed,connection.Id,"chat/completions");check(changed.Response.StatusCode==503&&engine.Posts==1,"Republishing a route for another workload cannot redirect the saved connection");
-            routes=[new("chat",workload.Id,instance.Endpoint)];fail=true;
-            bool failed=false;try{await models.Connect(new(workload.Id,"codex","deepseek-1017","https://xur.test:8443",32768));}catch(InvalidOperationException){failed=true;}
+            var changed=Context();await models.Forward(changed,connection.Id,"responses");check(changed.Response.StatusCode==503&&engine.Posts==1,"Republishing a route for another workload cannot redirect the saved connection");
+            routes=[new("chat",workload.Id,instance.Endpoint)];fail=true;engine.ModelsJson="""{"data":[{"id":"second"},{"id":"deepseek-1017"}]}""";
+            bool failed=false;try{await models.Connect(new(workload.Id,"codex","second","https://xur.test:8443",32768));}catch(InvalidOperationException){failed=true;}
             check(failed&&models.Connections().Length==1&&keys.List().Count(k=>k.RevokedAt!=null)==2,"Failed compatibility checks revoke the temporary key and preserve existing connections");
             storagePresent=false;failed=false;
-            try{await models.Connect(new(workload.Id,"opencode","deepseek-1017","https://xur.test:8443",32768));}catch(InvalidOperationException){failed=true;}
+            try{await models.Connect(new(workload.Id,"codex","deepseek-1017","https://xur.test:8443",32768));}catch(InvalidOperationException){failed=true;}
             check(failed&&models.Connections().Single()==connection&&keys.Authenticate(configured.ApiKey)!=null,"A failed repair restores the original connection and credential");
-            check(ApiKeys.Allows("coding","POST","/api/t3-code/inference/"+connection.Id+"/v1/chat/completions")&&!ApiKeys.Allows("coding","POST","/api/profiles/apply"),"Coding credentials are restricted to model inference");
+            check(ApiKeys.Allows("coding","POST","/api/t3-code/inference/"+connection.Id+"/v1/responses")&&ApiKeys.Allows("coding","POST","/api/t3-code/inference/xur_opencode/v1/chat/completions")&&!ApiKeys.Allows("coding","POST","/api/profiles/apply"),"Coding credentials are restricted to model inference");
             foreach(var scope in new[]{"coding","automation","testing","diagnostics"})foreach(var endpoint in new[]{"setup","connect","pair"})
                 check(!ApiKeys.Allows(scope,"POST","/api/t3-code/"+endpoint),"API keys cannot manage coding credentials: "+scope+" "+endpoint);
         }

@@ -324,8 +324,9 @@ public sealed class AgentWorkloadRuntime(HttpClient client,HttpClient? downloadC
 }
 public sealed class LocalWorkloadGateway(HttpClient client):IWorkloadGateway
 {
+    public event Action? Changed;
     public async Task Drain(string id)
-    {var r=await client.PostAsJsonAsync("/drain",new {id});if(!r.IsSuccessStatusCode)throw new InvalidOperationException("Active requests have not finished draining. Resume after they finish.");}
+    {using var r=await client.PostAsJsonAsync("/drain",new {id});Changed?.Invoke();if(!r.IsSuccessStatusCode)throw new InvalidOperationException("Active requests have not finished draining. Resume after they finish.");}
     public async Task Publish(BackendRoute[] routes)
-    {var r=await client.PostAsJsonAsync("/routes",routes);r.EnsureSuccessStatusCode();}
+    {using var r=await client.PostAsJsonAsync("/routes",routes);r.EnsureSuccessStatusCode();Changed?.Invoke();}
 }

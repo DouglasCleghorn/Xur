@@ -34,7 +34,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/t3-code/status":
             return self.send(dict(state="Running" if state["running"] else "Starting" if state["enabled"] else "Disabled", workloadId="t3", installed=state["installed"], enabled=state["enabled"]))
         if path == "/api/t3-code/models":
-            return self.send(dict(models=[dict(workloadId="12", name="DeepSeek 1017 <test>", engine="vLLM", state="Ready" if state["modelReady"] else "Profile not loaded", profiles=["Coding"], modelIds=["deepseek-1017"] if state["modelReady"] else [], contextLimits={"deepseek-1017": 32768})], connections=[]))
+            local = dict(workloadId="12", name="DeepSeek 1017 <test>", engine="vLLM", state="Ready" if state["modelReady"] else "Profile not loaded",
+                         profiles=["Coding"], modelIds=["deepseek-1017"] if state["modelReady"] else [], contextLimits={"deepseek-1017": 32768})
+            models = [dict(id="xur_" + "a" * 24, name=local["name"], contextTokens=32768),
+                      dict(id="xur_" + "b" * 24, name="Shared model · Studio", contextTokens=8192)]
+            return self.send(dict(models=[local], connections=[], openCode=models if state["modelReady"] else [], status=dict(state="Succeeded")))
         if path == "/t3-code" or path == "/":
             file = ROOT / ".build/evidence/t3-ui" / ("t3-code.html" if state["installed"] else "t3-install.html")
         elif path == "/endpoints":

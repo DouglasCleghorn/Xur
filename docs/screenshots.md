@@ -23,8 +23,9 @@
   No invitation, owner account, certificate or live network data appears.
   Keep these captures private and regenerate after changes to the map.
 
-- 2026-12-30. Private Chromium captures for direct server links on the working
-  tree based on `dc19e6d`. Files under `.build/evidence/moonlight/` with names
+- 2026-12-31. Regenerated private Chromium captures for direct server links
+  and the model sharing grant on the working tree based on `83125cf`.
+  Files under `.build/evidence/moonlight/` with names
   `{setup,accept,links,link-edit}-{1440,900,390,320}.png` and
   `{client,external,steam-link}-{1440,390}.png`
   cover invitation creation, acceptance, grants, expiry, removal and profile

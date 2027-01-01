@@ -59,31 +59,64 @@ class SetupTests(unittest.TestCase):
         with self.assertRaises(helper.SetupError):
             helper.local_status("gh")
 
-    def test_config_preserves_subscription_and_has_no_inline_opencode_secret(self):
-        helper.atomic(self.settings, json.dumps({"providerInstances": {"codex": {"driver": "codex", "config": {"setupMode": "managed"}}}, "unrelated": "keep"}))
-        model = dict(id="xur_" + "a" * 24, name="DeepSeek", modelId="owner/model", baseUrl="https://xur.test/api/v1", apiKey="fixture-secret", certificate="fixture-cert", contextTokens=16384)
-        helper.configure(model, "opencode")
+    def test_opencode_sync_replaces_only_managed_models_and_preserves_subscriptions(self):
+        (self.bin / "opencode").touch()
+        directory = self.home / ".config/xur-t3/xur_opencode"
+        script = self.home / ".local/share/xur-mcp/server"
+        script.parent.mkdir(parents=True)
+        script.touch()
+        legacy = "xur_" + "b" * 24
+        original = {"codex": {"driver": "codex", "config": {"setupMode": "managed"}},
+                    "personal": {"driver": "opencode", "config": {"customModels": ["keep"]}}}
+        old = dict(driver="opencode", enabled=True, environment=[
+            dict(name="OPENCODE_CONFIG_DIR", value=str(directory.parent / legacy))])
+        helper.atomic(self.settings, json.dumps({"providerInstances": {**original, legacy: old}, "unrelated": "keep"}))
+        first = dict(id="xur_" + "a" * 24, name="DeepSeek", contextTokens=16384)
+        second = dict(id="xur_" + "d" * 24, name="Remote {file:private}", contextTokens=0)
+        token = "xur_" + "a" * 32 + "_" + "b" * 64
+        catalog = dict(baseUrl="https://xur.test/api/v1", certificate="fixture-cert",
+                       keyId="a" * 32, apiKey=None, models=[first, second], legacyIds=[legacy])
+        self.assertEqual(helper.sync_opencode(catalog)[0], "MissingKey")
+        self.assertEqual(helper.sync_opencode(dict(catalog, apiKey=token))[0], "Succeeded")
         data = json.loads(self.settings.read_text())
-        self.assertEqual(data["providerInstances"]["codex"]["config"]["setupMode"], "managed")
+        for identifier in original:
+            self.assertEqual(data["providerInstances"][identifier], original[identifier])
+        self.assertFalse(data["providerInstances"][legacy]["enabled"])
         self.assertEqual(data["unrelated"], "keep")
-        entry = data["providerInstances"][model["id"]]
-        self.assertEqual(entry["config"]["customModels"][0]["slug"], model["id"] + "/owner/model")
-        directory = Path(next(e["value"] for e in entry["environment"] if e["name"] == "OPENCODE_CONFIG_DIR"))
-        config = json.loads((directory / "opencode.json").read_text())
+        entry = data["providerInstances"]["xur_opencode"]
+        self.assertEqual([m["slug"] for m in entry["config"]["customModels"]], ["xur/" + first["id"], "xur/" + second["id"]])
+        self.assertIn(dict(name="OPENCODE_CONFIG_DIR", value=str(directory)), entry["environment"])
+        native = directory / "opencode.json"
+        config = json.loads(native.read_text())
+        self.assertEqual(config["policies"], [dict(action="provider.use", resource="*", effect="deny"),
+                                              dict(action="provider.use", resource="xur", effect="allow")])
+        self.assertEqual(list(config["providers"]), ["xur"])
+        self.assertEqual(config["mcp"]["xur"]["command"], [str(script)])
         roots = helper.ssl.get_default_verify_paths().cafile
         if roots:
             self.assertIn(Path(roots).read_text(), (directory / "ca-bundle.crt").read_text())
-        self.assertIn(model["certificate"], (directory / "ca-bundle.crt").read_text())
-        self.assertEqual(config["providers"][model["id"]]["models"]["owner/model"]["limit"]["context"], 16384)
-        self.assertNotIn("fixture-secret", self.settings.read_text() + (directory / "opencode.json").read_text())
+        self.assertIn(catalog["certificate"], (directory / "ca-bundle.crt").read_text())
+        self.assertEqual(config["providers"]["xur"]["models"][first["id"]]["limit"]["context"], 16384)
+        self.assertNotIn("limit", config["providers"]["xur"]["models"][second["id"]])
+        self.assertNotIn("{file:private}", native.read_text())
+        self.assertNotIn(token, self.settings.read_text() + native.read_text())
         self.assertEqual((directory / "api-key").stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.settings.stat().st_mode & 0o777, 0o600)
-        (self.bin / "opencode").touch()
-        self.assertTrue(helper.connection_status(model, "opencode"))
-        self.assertFalse(helper.connection_status(dict(model, contextTokens=8192), "opencode"))
-        self.assertFalse(helper.connection_status(dict(model, baseUrl="https://other.test/v1"), "opencode"))
+        with patch.object(helper, "atomic", side_effect=AssertionError("Unchanged settings were rewritten")):
+            self.assertEqual(helper.sync_opencode(catalog)[0], "Succeeded")
+        self.assertEqual(helper.sync_opencode(dict(catalog, models=[dict(first, contextTokens=8192)]))[0], "Succeeded")
+        updated = json.loads(self.settings.read_text())["providerInstances"]["xur_opencode"]
+        self.assertNotEqual(updated["environment"], entry["environment"])
+        self.assertEqual(list(json.loads(native.read_text())["providers"]["xur"]["models"]), [first["id"]])
+        self.assertEqual(len(updated["config"]["customModels"]), 1)
+        self.assertEqual(helper.sync_opencode(dict(catalog, models=[]))[0], "Succeeded")
+        empty = json.loads(self.settings.read_text())["providerInstances"]["xur_opencode"]
+        self.assertFalse(empty["enabled"])
+        self.assertEqual(empty["config"]["customModels"], [])
+        self.assertEqual(json.loads(native.read_text())["providers"], {})
+        self.assertEqual(json.loads(native.read_text())["policies"], [dict(action="provider.use", resource="*", effect="deny")])
         (directory / "api-key").unlink()
-        self.assertFalse(helper.connection_status(model, "opencode"))
+        self.assertEqual(helper.sync_opencode(catalog)[0], "MissingKey")
 
     def test_codex_configuration_is_separate_from_subscription(self):
         model = dict(id="xur_" + "b" * 24, name="DeepSeek", modelId="model", baseUrl="https://xur.test/api/v1", apiKey="fixture-key", certificate="fixture-cert", contextTokens=8192)

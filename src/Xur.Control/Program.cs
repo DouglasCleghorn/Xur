@@ -82,7 +82,6 @@ async Task StartHost()
     using var linkCertificate = appliance.Installer ? null : LocalTls.Load(identityDirectory, links:true);
     var linkTransport = linkCertificate == null ? null : new LinkTransport(linkCertificate);
     var linkRegistry = linkTransport == null ? null : new LinkRegistry(identityDirectory, Environment.MachineName, linkTransport);
-    var links = linkRegistry == null ? null : new LinkEndpoints(linkRegistry, appliance.Agent);
     var auth = new Bootstrap(signingKey:Bootstrap.LoadSigningKey(identityDirectory),directory:identityDirectory);
     var apiKeys=new ApiKeys(identityDirectory);
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args=Array.Empty<string>(), ContentRootPath=AppContext.BaseDirectory });
@@ -106,7 +105,8 @@ async Task StartHost()
     // in addition to the image pull and cold-start health checks.
     var downloadClient=Xur.IO.HttpClients.Unix(Path.Combine(appliance.RunDirectory,"agent.sock"),TimeSpan.FromHours(8));
     var gatewayClient=LocalClient.Create(Path.Combine(appliance.RunDirectory,"gateway-admin.sock"));
-    var profileManager=new ProfileManager(profileStore,new AgentWorkloadRuntime(runtimeClient,downloadClient),new LocalWorkloadGateway(gatewayClient),catalog,async()=>await runtimeClient.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [],
+    var workloadGateway=new LocalWorkloadGateway(gatewayClient);
+    var profileManager=new ProfileManager(profileStore,new AgentWorkloadRuntime(runtimeClient,downloadClient),workloadGateway,catalog,async()=>await runtimeClient.GetFromJsonAsync<StationAccount[]>("/station-users") ?? [],
         entry=>applicationLog.Write("ProfileSwitch",LogLevel.Information,JsonSerializer.Serialize(entry,new JsonSerializerOptions(JsonSerializerDefaults.Web))),
         ()=>SeatInventory.Read(appliance));
     builder.Services.AddSingleton(profileManager);builder.Services.AddSingleton(catalog);
@@ -157,6 +157,11 @@ async Task StartHost()
     var httpMetrics=new HttpRequestMetrics("control",httpStore,applicationLog);
     if(!appliance.Installer)builder.Services.AddHostedService(_=>httpMetrics);
     var app = builder.Build();
+    var live=app.Services.GetRequiredService<LiveFeed>();
+    var gatewayData=LocalClient.Create(Path.Combine(appliance.RunDirectory,"gateway.sock"));gatewayData.Timeout=Timeout.InfiniteTimeSpan;
+    var t3Models=linkRegistry==null?null:T3Models.Map(app,appliance,profileManager,gatewayData,gatewayClient,apiKeys,live,linkRegistry);
+    if(t3Models!=null)workloadGateway.Changed+=t3Models.Refresh;
+    var links = linkRegistry == null ? null : new LinkEndpoints(linkRegistry, appliance.Agent, t3Models);
     links?.UseProtocol(app, () => auth.AccountConfigured);
     var sessions = app.Services.GetRequiredService<LiveSessions>();
     T3CodeEndpoints.MapEndpoints(app,appliance);
@@ -491,7 +496,6 @@ async Task StartHost()
         return Results.Content(await result.Content.ReadAsStringAsync(),"application/json",statusCode:(int)result.StatusCode);
     });
     app.MapPost("/local/{action}",async(string action)=>{ if(action is not ("reboot" or "poweroff")) return Results.BadRequest(); return Results.StatusCode((int)(await appliance.Agent.PostAsync("/power/"+action,null)).StatusCode); });
-    var live=app.Services.GetRequiredService<LiveFeed>();
     if(!appliance.Installer)
     {
         live.Register(appliance,profileManager,unslothServe,studioSession);
@@ -507,9 +511,7 @@ async Task StartHost()
     app.MapUpdates(appliance);
     app.MapNetworkSettings(appliance);
     app.MapConsoleSetup(appliance);
-    var gatewayData=LocalClient.Create(Path.Combine(appliance.RunDirectory,"gateway.sock"));gatewayData.Timeout=Timeout.InfiniteTimeSpan;
     app.MapModelLab(appliance,profileManager,gatewayData,gatewayClient,maintenance,live);
-    if(!appliance.Installer)T3Models.Map(app,appliance,profileManager,gatewayData,gatewayClient,apiKeys,live);
     app.Map("/inference/{**path}",async(HttpContext c,string? path)=> {
         if(appliance.Installer){c.Response.StatusCode=409;return;}
         if(c.Request.Method=="GET" && path is {} routePath && routePath.TrimEnd('/').IndexOf('/')<0)
@@ -546,6 +548,8 @@ async Task StartHost()
     await app.StartAsync();
     var certificateMaintenance = tailnetHttp3.MaintainCertificate(app.Lifetime.ApplicationStopping);
     var linkMaintenance = linkRegistry?.CheckGrants(app.Lifetime.ApplicationStopping);
+    var modelSync = t3Models?.Watch(async stop=>auth.AccountConfigured &&
+        (await appliance.Agent.GetFromJsonAsync<T3CodeStatus>("/t3-code/status",stop))?.State=="Running",app.Lifetime.ApplicationStopping);
     await using var switcher=new ProfileSwitcherBroker(profileManager,async(uid,cancellation)=> {
         using var response=await runtimeClient.GetAsync("/profile-switcher/session/"+uid,cancellation);
         if(response.StatusCode==System.Net.HttpStatusCode.NotFound)return null;
@@ -754,6 +758,7 @@ async Task StartHost()
     await shutdown;
     await certificateMaintenance;
     if (linkMaintenance != null) await linkMaintenance;
+    if (modelSync != null) await modelSync;
 }
 record EndpointIdentity(string Kind);
 record ApiBootstrapRequest(string? Token);

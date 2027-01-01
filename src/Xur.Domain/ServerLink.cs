@@ -19,7 +19,7 @@ public sealed record LinkPeer(string Name, string Address, string Certificate)
 
 // Each end owns its grants and can impose an earlier deadline. A peer cannot
 // select our profile IDs or change what we share with it.
-public sealed record LinkPolicy(bool ShareMoonlight = false, int Months = 3)
+public sealed record LinkPolicy(bool ShareMoonlight = false, int Months = 3, bool ShareModels = false)
 {
     public bool Valid() => Months is 0 or 1 or 3 or 6 or 12;
 }

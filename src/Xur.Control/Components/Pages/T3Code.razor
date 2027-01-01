@@ -133,9 +133,10 @@ else
                 </article>
                 <article class="t3-provider" data-provider="opencode">
                     <h3>OpenCode · local models</h3>
-                    <p>Connect one of your Xur models below.</p>
+                    <p>Choose <strong>OpenCode · Xur</strong> in T3 to use your running models.</p>
                     <p class="t3-provider-status" role="status">Waiting for T3…</p>
                     <button type="button" data-action="install" class="secondary">Retry setup</button>
+                    <a class="t3-provider-link" data-instance="xur_opencode" target="_blank" rel="noopener noreferrer">Open OpenCode in T3</a>
                     <div class="t3-auth" hidden></div>
                 </article>
             </div>
@@ -143,11 +144,16 @@ else
             <p id="t3-setup-error" role="alert" hidden></p>
         </section>
         <section class="panel" id="t3-models" aria-labelledby="t3-models-heading">
-            <div class="section-heading"><h2 id="t3-models-heading">Use Xur models in T3</h2><button id="t3-models-refresh" class="secondary" type="button">Refresh models</button></div>
-            <p>Choose the exact model and harness. Xur checks streaming and a tool-call round trip from the T3 environment before enabling the connection.</p>
-            <p class="secondary-text">Choose OpenCode for Chat Completions, including QEngine. Codex requires streaming tool calls through the Responses API.</p>
-            <p id="t3-models-status" role="status">Loading models…</p><div id="t3-model-list"></div>
-            <p>Model connections remain saved when a profile is unloaded. Review and load a compatible profile in <a href="/profiles">Profiles</a> to use them again.</p>
+            <div class="section-heading"><h2 id="t3-models-heading">Running models in OpenCode</h2><button id="t3-models-refresh" class="secondary" type="button">Refresh models</button></div>
+            <p>OpenCode automatically lists language models from loaded <a href="/profiles">profiles</a> and those shared by <a href="/links">linked servers</a>. To share a server’s models, enable <strong>Share running models</strong> in Links on that server.</p>
+            <p id="t3-models-status" role="status">Loading models…</p>
+            <ul id="t3-opencode-models"></ul>
+            <button id="t3-opencode-reconnect" type="button" hidden>Reconnect OpenCode</button>
+            <details id="t3-codex-models">
+                <summary>Connect a local model to Codex</summary>
+                <p>Codex requires streaming tool calls through the Responses API. Xur checks compatibility before saving each connection. Use OpenCode for Chat Completions, including QEngine.</p>
+                <div id="t3-model-list"></div>
+            </details>
         </section>
         <script src="/t3-code.js"></script>
         <script src="/t3-setup.js"></script>

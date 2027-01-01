@@ -126,20 +126,39 @@
    await Promise.all([localStatuses(local,force),...due.filter(c=>!local.includes(c)).map(c=>action(c,'status',flows.has(c.dataset.provider)?{flowId:flows.get(c.dataset.provider)}:{}))]);
   }catch(e){running=false;cards.forEach(c=>render(c,{state:'Unavailable',message:'Check the T3 workload and retry.'}));fail(e);}
  }
+ const openCodeList=document.getElementById('t3-opencode-models'),reconnect=document.getElementById('t3-opencode-reconnect');
+ function openCode(data){
+  const entries=data.openCode||[],status=data.status;
+  modelStatus.textContent=!running?'Enable T3 Code to use OpenCode.':status&&status.state!=='Succeeded'?status.message:
+   entries.length?entries.length+' running '+(entries.length===1?'model':'models')+' · Updates automatically':'No running language models.';
+  reconnect.hidden=!running||status?.state!=='Revoked'||!entries.length;
+  page.querySelector('[data-provider="opencode"] .t3-provider-link').hidden=!running||!entries.length||status?.state!=='Succeeded';
+  openCodeList.replaceChildren(...entries.map(model=>el('li',model.name+(model.contextTokens?' · '+model.contextTokens.toLocaleString()+' tokens':''))));
+ }
+ reconnect.onclick=async()=>{
+  reconnect.disabled=true;
+  try{
+   const state=await api('connect',{harness:'opencode',workloadId:'',modelId:'',origin:location.origin});
+   modelStatus.textContent=state.message;reconnect.hidden=state.state==='Succeeded';
+  }catch(e){fail(e);}finally{reconnect.disabled=false;}
+ };
  let pendingModels;
  function flushModels(){
   if(pendingModels!==undefined&&!modelsBusy&&!connecting&&!modelList.contains(document.activeElement))models(pendingModels);
  }
  modelList.addEventListener('focusout',()=>requestAnimationFrame(flushModels));
  async function models(snapshot){
+  if(snapshot)openCode(snapshot);
   if(modelsBusy||connecting||modelList.contains(document.activeElement)){
    if(snapshot!==undefined)pendingModels=snapshot;
    return;
   }
   pendingModels=undefined;modelsBusy=true;
   try{
-   const data=snapshot===undefined?await api('models'):snapshot;if(!data)throw Error('Models unavailable.');const signature=JSON.stringify([data,running]);if(signature===previous)return;previous=signature;modelList.replaceChildren();
-   modelStatus.textContent=data.models.length?'Choose a model below. Availability refreshes every 15 seconds.':'No saved language models. Add one to a profile first.';
+   const data=snapshot===undefined?await api('models'):snapshot;if(!data)throw Error('Models unavailable.');
+   if(snapshot===undefined)openCode(data);
+   const signature=JSON.stringify([data.models,data.connections,running]);if(signature===previous)return;previous=signature;modelList.replaceChildren();
+   if(!data.models.length)modelList.append(el('p','No local language models. Add one to a profile first.'));
    for(const model of data.models){
     const row=el('article',null,'t3-model'),name=el('h3',model.name),state=el('p',model.state+' · '+model.engine);row.append(name,state);
     if(model.profiles.length)row.append(el('p','Profiles: '+model.profiles.join(', '),'secondary-text'));
@@ -149,22 +168,21 @@
      if(model.modelIds.length===1){select.value=model.modelIds[0];select.readOnly=true;}
      else for(const id of model.modelIds)select.add(new Option(id,id));
      modelLabel.append(select);
-     const harnessLabel=el('label','Harness'),harness=el('select');for(const [id,title] of [['opencode','OpenCode'],['codex','Codex']]){const option=el('option',title);option.value=id;harness.append(option);}harnessLabel.append(harness);
      const contextLabel=el('label','Context limit (tokens)'),context=el('input');context.type='number';context.min='1024';context.max='2097152';const contextHelp=el('small');contextLabel.append(context,contextHelp);
      function servingLimit(){const limit=model.contextLimits?.[select.value]||0;context.max=String(limit||2097152);context.required=!limit;context.value='';context.placeholder=limit?'Automatic · '+limit.toLocaleString():'Enter serving limit';contextHelp.textContent=limit?'Defaults to the running model’s '+limit.toLocaleString()+'-token serving limit. Change serving context in the profile editor and reload to increase it.':'This server did not report its context. Enter its configured serving limit.';}
      select.onchange=servingLimit;servingLimit();
-     const button=el('button','Connect to T3'),result=el('p');result.setAttribute('role','status');button.type='button';button.disabled=!running;
-     const fields=el('div',null,'t3-model-fields');fields.append(modelLabel,harnessLabel,contextLabel,button);row.append(fields,result);
+     const button=el('button','Connect to Codex'),result=el('p');result.setAttribute('role','status');button.type='button';button.disabled=!running;
+     const fields=el('div',null,'t3-model-fields');fields.append(modelLabel,contextLabel,button);row.append(fields,result);
      button.onclick=async()=>{
       if(connecting||!context.reportValidity())return;
       connecting=true;button.disabled=true;result.textContent='Checking compatibility from T3. This can take a few minutes…';
-      try{const connection=await api('connect',{workloadId:model.workloadId,harness:harness.value,modelId:select.value,origin:location.origin,contextTokens:Number(context.value)});
+      try{const connection=await api('connect',{workloadId:model.workloadId,harness:'codex',modelId:select.value,origin:location.origin,contextTokens:Number(context.value)});
        result.textContent='Connected. In T3, refresh provider status and select this model. ';const link=el('a','Open model in T3');link.href=providerUrl(connection.id);link.target='_blank';link.rel='noopener noreferrer';result.append(link);
       }catch(e){result.textContent=e.message;}finally{connecting=false;button.disabled=!running;flushModels();}
      };
     }else{const link=el('a','Review profiles','button secondary');link.href='/profiles';row.append(link);}
     for(const connection of data.connections.filter(c=>c.workloadId===model.workloadId&&c.configured)){
-     const link=el('a','Saved: '+(connection.harness==='codex'?'Codex':'OpenCode')+' · '+connection.modelId);link.href=providerUrl(connection.id);link.target='_blank';link.rel='noopener noreferrer';const p=el('p');p.append(link);row.append(p);
+     const link=el('a','Saved Codex connection · '+connection.modelId);link.href=providerUrl(connection.id);link.target='_blank';link.rel='noopener noreferrer';const p=el('p');p.append(link);row.append(p);
     }
     modelList.append(row);
    }

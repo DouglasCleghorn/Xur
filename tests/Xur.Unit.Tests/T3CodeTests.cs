@@ -156,6 +156,9 @@ static class T3CodeTests
             await agent.StartAsync();await front.StartAsync();using var client=new HttpClient{BaseAddress=new Uri(front.Urls.Single())};client.DefaultRequestHeaders.Host="coding.test:8443";
             var status=await client.GetFromJsonAsync<T3CodeStatus>("/api/t3-code/status");
             check(status is {State:"Running",WorkloadId:"t3"},"Connection status reports the selected running T3 workload");
+            using var injected=await client.PostAsJsonAsync("/api/t3-code/setup",new T3SetupRequest("sync-models","opencode",
+                Catalog:new("https://example.invalid","fixture",null,null,[],[])));
+            check(injected.StatusCode==HttpStatusCode.BadRequest,"Browser setup cannot provide a model catalog or inference endpoint");
             using var runtimeChanged=await client.PostAsJsonAsync("/api/t3-code/runtime",new T3RuntimeRequest("Native"));
             var selectedRuntime=await client.GetFromJsonAsync<JsonElement>("/api/t3-code/runtime");
             check(runtimeChanged.IsSuccessStatusCode&&selectedRuntime.GetProperty("mode").GetString()=="Native","Runtime configuration round-trips through the authenticated control API");

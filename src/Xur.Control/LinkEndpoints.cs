@@ -4,7 +4,7 @@ using Xur.Domain;
 
 namespace Xur.Control;
 
-public sealed class LinkEndpoints(LinkRegistry registry, HttpClient agent)
+public sealed class LinkEndpoints(LinkRegistry registry, HttpClient agent, T3Models? models = null)
 {
     // Terminate all requests on the machine TLS identity here. Even a linked
     // machine cannot use this connection to reach the browser or admin APIs.
@@ -14,28 +14,39 @@ public sealed class LinkEndpoints(LinkRegistry registry, HttpClient agent)
         {
             var request = context.Request;
             bool machine = context.Features.Get<LinkTransport.MachineConnection>() != null;
-            if (!machine && request.Path != LinkTransport.Path) { await next(); return; }
+            bool chat = request.Path == LinkTransport.ChatPath;
+            if (!machine && request.Path != LinkTransport.Path && !chat) { await next(); return; }
             context.Response.Headers.CacheControl = "no-store";
             var ip = context.Connection.RemoteIpAddress;
             if (ip?.IsIPv4MappedToIPv6 == true) ip = ip.MapToIPv4();
-            if (!machine || request.Path != LinkTransport.Path || !configured() || !request.IsHttps ||
+            if (!machine || request.Path != LinkTransport.Path && !chat || !configured() || !request.IsHttps ||
                 context.Features.Get<EndpointIdentity>() != null || context.Connection.ClientCertificate is not {} certificate ||
                 !LinkPeer.PrivateAddress(ip?.ToString()) || !HttpMethods.IsPost(request.Method) ||
-                !request.HasJsonContentType() || request.ContentLength is not (> 0 and <= 4096) ||
+                !request.HasJsonContentType() || request.ContentLength is not > 0 || request.ContentLength > (chat ? ModelRelay.MaxBody : 4096) ||
                 request.Headers.ContainsKey("Origin") || request.Headers.ContainsKey("Cookie") ||
                 request.Headers.ContainsKey("Authorization"))
             { context.Response.StatusCode = 403; return; }
             IResult result;
             try
             {
+                var fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+                if (chat)
+                {
+                    var id = request.Headers[LinkTransport.LinkHeader].ToString();
+                    if (models==null || !Guid.TryParseExact(id,"N",out _) || registry.Active(id) is not {} link ||
+                        !link.Options.ShareModels || link.Peer.Address!=ip!.ToString() || link.Peer.Certificate!=fingerprint)
+                    { context.Response.StatusCode=403; return; }
+                    await models.Chat(context,link.Id);
+                    return;
+                }
                 var call = await request.ReadFromJsonAsync<LinkRequest>(context.RequestAborted);
-                result = call == null ? Results.BadRequest() : await Handle(call, ip!.ToString(),
-                    certificate.GetCertHashString(HashAlgorithmName.SHA256), context.RequestAborted);
+                result = call == null ? Results.BadRequest() : await Handle(call, ip!.ToString(),fingerprint,context.RequestAborted);
             }
             catch (Exception e) when (e is JsonException or BadHttpRequestException) { result = Results.BadRequest(); }
             catch (Exception e) when (e is IOException or HttpRequestException or OperationCanceledException or InvalidOperationException)
             { result = Results.Conflict(); }
-            await result.ExecuteAsync(context);
+            if (context.Response.HasStarted) context.Abort();
+            else await result.ExecuteAsync(context);
         });
     }
 
@@ -53,12 +64,17 @@ public sealed class LinkEndpoints(LinkRegistry registry, HttpClient agent)
         switch (call.Action)
         {
             case "status": return Results.Json(true);
+            case "models" when models!=null && link.Options.ShareModels:
+                return Results.Json(models.Shared);
+            case "models-changed" when models!=null:
+                models.PeerChanged(link.Id);
+                return Results.Json(true);
             case "revoke":
                 registry.Remove(link.Id);
                 return Results.Json(true);
             case "inventory":
-                if (!link.Options.ShareMoonlight) return Results.Json(new LinkInventory(false, []));
-                return Results.Json(new LinkInventory(true, await Desktops(stop)));
+                return Results.Json(new LinkInventory(link.Options.ShareMoonlight,
+                    link.Options.ShareMoonlight ? await Desktops(stop) : [], link.Options.ShareModels));
             case "pair" when link.Options.ShareMoonlight && ValidPair(call.StationId, call.Pin):
                 // Use the authenticated socket address, never a forwarded client address.
                 using (var approval = await agent.PostAsJsonAsync("/links/approve",
@@ -114,7 +130,7 @@ public sealed class LinkEndpoints(LinkRegistry registry, HttpClient agent)
     {
         var value = form["months"].ToString();
         int months = value == "" ? 3 : int.TryParse(value, out var count) ? count : -1;
-        return new(form["moonlight"] == "true", months);
+        return new(form["moonlight"] == "true", months, form["models"] == "true");
     }
 
     public void MapManagement(WebApplication app)
