@@ -19,7 +19,7 @@ public sealed class RoboticsWebContainer(string runDirectory,
     public const string Unit="xur-robot-container";
     string SocketDirectory=>Path.Combine(runDirectory,"robot-web");
     string Ownership=>Path.Combine(runDirectory,"robot-ownership","active");
-    internal bool OwnsControllers=>File.Exists(Ownership);
+    bool OwnsControllers=>File.Exists(Ownership);
     string StateDirectory=>stateDirectory??"/var/lib/xur/robotics";
     string BootId=>File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
     async Task<ProcessResult> Command(string executable,IEnumerable<string> args,int seconds=30)
@@ -94,6 +94,29 @@ public sealed class RoboticsWebContainer(string runDirectory,
     }
     public async Task<bool> Running()=>(await Identity())?.Status=="running";
 
+    internal async Task<RoboticsReservation?> ControllerReservation(Workload[] definitions)
+    {
+        var robot=definitions.FirstOrDefault(w=>w.Recipe.Kind=="Robotics");
+        if(OwnsControllers)return new(robot?.Name);
+        if(robot==null)return null;
+        // A cancelled unload can leave a pending receipt after Podman removed
+        // the container. Only confirmed absence without a reservation is free.
+        // Never delete receipts or clear the recovery marker from a menu read.
+        try
+        {
+            var current=await Identity();
+            if(current==null && !OwnsControllers)return null;
+            if(current?.Runtime==RuntimeLabel && current.WorkloadId==robot.Id && current.Fingerprint==robot.Fingerprint)
+                return new(robot.Name);
+        }
+        catch(Exception e) when(e is InvalidOperationException or IOException or UnauthorizedAccessException
+            or OperationCanceledException or System.ComponentModel.Win32Exception or JsonException or KeyNotFoundException)
+        {
+            Console.Error.WriteLine("Cannot verify robotics controller ownership: "+Diagnostic(e.Message));
+        }
+        return new(WorkloadName:null);
+    }
+
     static bool KnownLegacyWeb(string image)=>new[]{"ghcr.io/douglascleghorn/xur-robot:","ghcr.io/douglascleghorn/xur-robot@sha256:","localhost/xur-robot-web:"}.Any(prefix=>image.StartsWith(prefix,StringComparison.Ordinal));
     // Migration only retires the fixed legacy containers. No robot settings,
     // calibration receipts, model files or persisted E-stop state are read.
@@ -133,11 +156,7 @@ public sealed class RoboticsWebContainer(string runDirectory,
         if((await Inspect(workload))?.State=="running")Reserve();
     }
     public void ReserveForRecovery()=>Reserve();
-    void ReleaseOwnership()
-    {
-        try{File.Delete(Ownership);}
-        catch(DirectoryNotFoundException){} // A first startup has no reservation directory.
-    }
+    void ReleaseOwnership()=>FileCleanup.DeleteIfPresent(Ownership);
     public async Task ReconcileOwnership()
     {
         if(await Identity()==null)ReleaseOwnership();else Reserve();
@@ -225,15 +244,19 @@ public sealed class RoboticsWebContainer(string runDirectory,
             throw;
         }
     }
+    async Task FinishStop()
+    {
+        await Command("systemctl",["stop",Unit+".service"],20);
+        // The container can survive a reboot while its socket directory in
+        // /run does not. Retrying cleanup must work in either case.
+        FileCleanup.DeleteIfPresent(Path.Combine(SocketDirectory,"app.sock"));
+        ReleaseOwnership();
+    }
     public async Task Stop(RuntimeStop request)
     {
         await MigrateLegacy();
         var current=await Identity();
-        if(current==null)
-        {
-            await Command("systemctl",["stop",Unit+".service"],20);
-            ReleaseOwnership();return;
-        }
+        if(current==null){await FinishStop();return;}
         if(current.WorkloadId!=request.Id||current.InstanceId!=request.InstanceId||(current.Status=="running"||current.Pid>0)&&
             (request.Pid!=null&&current.Pid!=request.Pid||request.BootId!=null&&request.BootId!=BootId))
             throw new InvalidOperationException("The robotics container changed outside this stop operation.");
@@ -256,8 +279,7 @@ public sealed class RoboticsWebContainer(string runDirectory,
         var after=await Identity();
         if(after!=null&&(after.InstanceId!=current.InstanceId||after.Status=="running"||after.Pid!=0))throw new InvalidOperationException("Robotics container release could not be verified.");
         if(after!=null&&(await Run(["rm",current.InstanceId])).ExitCode!=0)throw new InvalidOperationException("Could not remove the stopped robotics container.");
-        await Command("systemctl",["stop",Unit+".service"],20);
-        File.Delete(Path.Combine(SocketDirectory,"app.sock"));ReleaseOwnership();
+        await FinishStop();
     }
     public async Task<string> Logs()
     {

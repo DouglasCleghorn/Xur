@@ -37,14 +37,13 @@ public sealed partial class WorkloadRuntime
         .Concat(Compute?.Services().Where(s => s.Enabled).Select(s => s.Workload) ?? [])
         .DistinctBy(w => w.Id).ToArray();
 
-    internal static ThinClientDisplay[] ClientDisplays(GpuDevice[] gpus, Workload[] reserved, bool robotics)
+    internal static ThinClientDisplay[] ClientDisplays(GpuDevice[] gpus, Workload[] reserved)
     {
-        var robot = reserved.FirstOrDefault(w => w.Recipe.Kind == "Robotics")?.Name ?? (robotics ? "Robotics" : null);
         return gpus.Where(g => g.Cards is { Length: > 0 } && g.Displays is { Length: > 0 }).Select(g =>
         {
             var outputs = string.Join(", ", g.Displays!.Select(d =>
                 DisplayPower.MonitorName(d) is { Length: > 0 } name ? $"{name} ({d})" : d));
-            var owner = robot ?? reserved.FirstOrDefault(w => w.Gpus.Contains(g.Pci))?.Name;
+            var owner = reserved.FirstOrDefault(w => w.Gpus.Contains(g.Pci))?.Name;
             return new ThinClientDisplay(g.Pci, $"{outputs} · {g.DisplayName}", owner);
         }).ToArray();
     }
@@ -52,10 +51,11 @@ public sealed partial class WorkloadRuntime
     public async Task<ThinClientInventory> ThinClientStatus()
     {
         var gpus = await GpuInventory.Observe(probeRuntime: false);
-        var displays = ClientDisplays(gpus, ReservedHardware(), robotWeb.OwnsControllers);
+        var reserved = ReservedHardware();
         var current = opening;
         var progress = current == null ? null : $"{current.Message} ({(Environment.TickCount64-current.Started)/1000}s)";
-        return new(displays, progress, thinClientError);
+        return new(ClientDisplays(gpus, reserved), progress, thinClientError,
+            await robotWeb.ControllerReservation(reserved));
     }
 
     public async Task LaunchThinClient(ThinClientLaunch request)
@@ -66,9 +66,9 @@ public sealed partial class WorkloadRuntime
             var w = ThinClients.Build(request, catalog);
             var reserved = ReservedHardware();
             var gpus = await GpuInventory.Observe(probeRuntime: false);
-            var selected = ClientDisplays(gpus, reserved, robotWeb.OwnsControllers).SingleOrDefault(d => d.Gpu == request.Gpu)
+            var selected = ClientDisplays(gpus, reserved).SingleOrDefault(d => d.Gpu == request.Gpu)
                 ?? throw new InvalidOperationException("Connect a display to the selected GPU and try again.");
-            if (selected.Owner != null) throw new InvalidOperationException($"Display in use by {selected.Owner}.");
+            ThinClients.CheckAvailable(await robotWeb.ControllerReservation(reserved), selected.Owner);
             var seats = reserved.Where(s => s.Recipe.UsesSeat).ToArray();
             w = StationSeats.AssignClientDevices(seats, w, StationDeviceInventoryReader.Read(gpus), request.SeatOnly);
             thinClientError = null;
@@ -92,19 +92,18 @@ public sealed partial class WorkloadRuntime
         try
         {
             await using var operation = await Stops.Enter();
-            await using var allocation = await Stops.Resources(["workload:"+w.Id, "user:"+StationAccounts.Username(w), "gpu:"+pci]);
+            await using var allocation = await Stops.Resources(["workload:"+w.Id, "user:"+StationAccounts.Username(w), "gpu:"+pci, RobotControllers]);
             if (StorageMoveBusy) throw new InvalidOperationException("Wait for the storage move to finish.");
             var gpu = (await GpuInventory.Observe()).SingleOrDefault(g => g.Pci == pci)
                 ?? throw new InvalidOperationException("The display adapter was disconnected.");
             var card = StreamingClientRuntime.DisplayCard(gpu);
-            void CheckAvailable()
+            async Task CheckAvailable()
             {
-                var other = ReservedHardware().FirstOrDefault(d => d.Id != w.Id &&
-                    (d.Recipe.Kind == "Robotics" || d.Gpus.Contains(pci)));
-                if (other != null) throw new InvalidOperationException($"Hardware in use by {other.Name}.");
-                if (robotWeb.OwnsControllers) throw new InvalidOperationException("Robotics has reserved the controllers.");
+                var reserved = ReservedHardware();
+                var other = reserved.FirstOrDefault(d => d.Id != w.Id && d.Gpus.Contains(pci));
+                ThinClients.CheckAvailable(await robotWeb.ControllerReservation(reserved), other?.Name);
             }
-            CheckAvailable();
+            await CheckAvailable();
             if (StationSeats.Registered(w.Id) || !await clients.Closed(w))
                 throw new InvalidOperationException($"{w.Name} is already running.");
             await GpuInventory.VerifyReleased([gpu]);
@@ -114,7 +113,7 @@ public sealed partial class WorkloadRuntime
                 opening = opening! with { Message = $"Preparing {w.Name} · installing if needed" };
                 await clients.Start(w, gpu, async () =>
                 {
-                    CheckAvailable();
+                    await CheckAvailable();
                     var current = (await GpuInventory.Observe(probeRuntime:false)).SingleOrDefault(g => g.Pci == pci);
                     if (current == null || StreamingClientRuntime.DisplayCard(current) != card)
                         throw new InvalidOperationException("The display changed during setup. Choose it again.");

@@ -127,7 +127,7 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
             if(view=="computer-name"){await computerName.Open();return;}
             if(view=="setup"){await setup.Open();return;}
             if(view=="network"){await network.Open();return;}
-            if(view=="profiles"){await profiles.Open();return;}
+            if(view=="profiles"){returnView="";await profiles.Open();return;}
             if(view=="thin-clients"){if(installer){Closed=true;return;}await thinClients.Open();return;}
             if(view=="displays"){await displays.Open();return;}
             await ReadStatus();
@@ -178,8 +178,21 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
             if(view=="setup"){await setup.Select(key);Closed=setup.Closed;return;}
             if(view=="computer-name"){computerName.Select(key);Closed=computerName.Closed;return;}
             if(view=="network"){await network.Select(key);Closed=network.Closed;return;}
-            if(view=="profiles"){await profiles.Select(key);Closed=profiles.Closed;return;}
-            if(view=="thin-clients"){await thinClients.Select(key);Closed=thinClients.Closed;return;}
+            if(view=="profiles")
+            {
+                await profiles.Select(key);
+                if(profiles.Closed && returnView=="thin-clients"){view=returnView;await thinClients.Open();}
+                else Closed=profiles.Closed;
+                return;
+            }
+            if(view=="thin-clients")
+            {
+                if(key=='f' && Screen.Options.Any(o=>o.Key==key && o.Enabled))
+                {
+                    returnView=view;view="profiles";await profiles.Open("Back to Thin clients");return;
+                }
+                await thinClients.Select(key);Closed=thinClients.Closed;return;
+            }
             if(view=="displays"){await displays.Select(key);if(displays.Closed)view="power";return;}
             if(view=="schedule"){await schedule.Select(key);if(schedule.Closed){view="os";await ReadStatus();}return;}
             var option=Screen.Options.FirstOrDefault(o=>o.Key==key);

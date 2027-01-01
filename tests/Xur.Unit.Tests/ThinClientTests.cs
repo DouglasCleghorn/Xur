@@ -24,6 +24,7 @@ static partial class StreamingClientTests
     {
         public ThinClientInventory Inventory = new([Tv], null, null);
         public readonly List<ThinClientLaunch> Requests = [];
+        public TaskCompletionSource? ReadInventory;
         public TaskCompletionSource? Started;
         public int Expected = 1;
         public bool ShowProgress = true;
@@ -33,6 +34,7 @@ static partial class StreamingClientTests
             if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/thin-clients")
             {
                 Reads++;
+                ReadInventory?.TrySetResult();
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(Inventory) };
             }
             if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/thin-clients/start")
@@ -72,11 +74,16 @@ static partial class StreamingClientTests
             "Arbitrary recipes, mismatched seat hardware and profile use of console identities are rejected");
         var active = moon with { Devices = new(true) };
         var workstation = new Workload("desktop", "Office", catalog.Recipes.Single(r=>r.Kind=="Workstation"), [Runtime.Other.Pci], "office");
+        var robot = new Workload("robot", "XLeRobot", catalog.Recipes.Single(r=>r.Kind=="Robotics"), [], "robot");
         var displays = WorkloadRuntime.ClientDisplays([Gpu, Runtime.Other with { Displays = ["card2-DP-1"] },
-            Gpu with { Pci = "disconnected", Displays = [] }], [workstation], false);
-        check(displays is [{ Owner: null }, { Owner: "Office" }] && displays[0].Name.Contains("HDMI-A-1")
-            && WorkloadRuntime.ClientDisplays([Gpu], [], true).Single().Owner == "Robotics",
-            "Display inventory filters unplugged adapters and names managed owners and robotics reservations");
+            Gpu with { Pci = "disconnected", Displays = [] }], [robot,workstation]);
+        check(displays is [{ Owner: null }, { Owner: "Office" }] && displays[0].Name.Contains("HDMI-A-1"),
+            "Robotics cannot claim a free display or mask a GPU owner in the connected display list");
+        var recovery = new RoboticsReservation(WorkloadName:null);
+        var robotOwner = new RoboticsReservation(robot.Name);
+        check(Denied(()=>ThinClients.CheckAvailable(robotOwner,null)) &&
+            Denied(()=>ThinClients.CheckAvailable(recovery,null)) && Denied(()=>ThinClients.CheckProfile([robot],[active])),
+            "Gamepads remain exclusive to robotics on launch, recovery and profile changes");
         var devices = new StationDeviceInventory([], [new("/dev/input/event0","Input"),new("/dev/snd/controlC0","Audio",Gpu:Gpu.Pci)], []);
         StationSeats.CheckClientDevices([], active, devices);
         check(StationDevicePolicy.Plan([active], devices) is [{Primary:true,Nodes.Length:2,Audio.Length:1}] &&
@@ -149,6 +156,7 @@ static partial class StreamingClientTests
             await using var app = builder.Build();
             app.MapGet("/local/status", () => new { installer = false });
             app.MapThinClients(false,agent,manager,access);
+            app.MapConsoleProfiles(new Appliance(),manager,access);
             await app.StartAsync();
             try
             {
@@ -280,6 +288,74 @@ static partial class StreamingClientTests
                 access.Save(ProfileAccessSettings.Console);
                 check(!await manager.RestoreThinClients(agent,access,default) && fake.Requests.Count==6,
                     "Changing access later in the boot does not launch a player");
+
+                fake.Inventory = new([Tv],null,null);
+                await menu.Open("thin-clients");
+                store.Put("active","current",profile with { Name="Workshop", Workloads=[robot] });
+                await menu.Refresh();
+                check(menu.Screen.Options.Single(o=>o.Key=='m').Enabled && !menu.Screen.Body.Contains("XLeRobot"),
+                    "A profile snapshot alone cannot claim gamepads that the agent reports free");
+                fake.Inventory = new([Tv],null,null,robotOwner);
+                await menu.Select('m');
+                LocalConsole.OpenMaintenance(menu.Screen);
+                var frame = LocalConsole.ExportFrame(80,25);
+                check(frame.Contains("XLeRobot reserves all gamepads") && frame.Contains("Switch profile") &&
+                    menu.Screen.Body.Split("XLeRobot").Length==2 &&
+                    !frame.Contains("In use by XLeRobot") && menu.Screen.Options.Where(o=>o.Key is 'm' or 's').All(o=>!o.Enabled) &&
+                    fake.Requests.Count==6, "A stale launch shows the gamepad conflict and keeps the TV separate from XLeRobot");
+                await menu.Select('b');
+                await menu.Select('s');
+                using var blocked = await local.PostAsJsonAsync("/local/thin-clients/boot",named);
+                check(blocked.StatusCode==HttpStatusCode.Conflict && (await manager.ClientMenu(agent)).Boot is [{Kind:"Moonlight"}],
+                    "A robotics reservation blocks enabling startup but still allows turning it off");
+                await menu.Select('0');
+                await menu.Select('f');
+                check(menu.Screen.Id=="profiles" && menu.Screen.Options.Any(o=>o.Label=="Back to Thin clients") &&
+                    store.List<ProfilePlan>("plan").Length==0, "Switch profile opens the existing console picker without unloading anything");
+                await menu.Select('u');
+                check(menu.Screen.Title=="Review unload all" && menu.Screen.Body.Contains("Workshop") &&
+                    menu.Screen.Options[0].Key=='0', "A loaded robotics profile with no running instance still offers a clear unload review");
+                await menu.Select('0');
+                await menu.Select('0');
+                check(menu.Screen.Id=="thin-clients" && !menu.Closed && (await manager.State()).Active?.Name=="Workshop",
+                    "Cancelling unload returns to Thin clients with the profile intact");
+                await runtime.Start(robot);
+                await menu.Select('f');
+                await menu.Select('u');
+                check(menu.Screen.Body.Contains("Stop: XLeRobot") && runtime.Running.ContainsKey(robot.Id),
+                    "Reviewing a running robot leaves its workload and controllers alone");
+                await menu.Select('y');
+                await manager.Wait();
+                fake.Inventory = new([Tv],null,null,recovery);
+                await menu.Select('0');
+                check(menu.Screen.Body.Contains("Check the robotics service") && !menu.Screen.Options.Any(o=>o.Key=='f') &&
+                    !menu.Screen.Options.Single(o=>o.Key=='s').Enabled && (await manager.State()).Active==null && runtime.Running.IsEmpty,
+                    "An outstanding gamepad reservation after unload still blocks playback without blaming the display or another profile");
+                fake.ReadInventory = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                fake.Inventory = new([Tv,Desk],null,null,robotOwner);
+                store.Put("thin-client-boot",otherClient.Kind,new {Choice=otherClient,Boot="previous"});
+                await manager.RestoreThinClients(agent,access,default);
+                await fake.ReadInventory.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                check((await manager.ClientMenu(agent)).Error?.Contains("Gamepads were unavailable at startup (XLeRobot)")==true &&
+                    !await manager.RestoreThinClients(agent,access,default) && fake.Requests.Count==6,
+                    "A runtime robotics reservation blocks automatic startup on every display for this boot");
+                // A cancelled unload can leave a pending row with no active
+                // profile, process, controller marker or Podman container.
+                var pending = new RuntimeInstance(robot.Id,robot.Fingerprint,"pending:"+robot.Fingerprint,0,"boot","","pending",[]);
+                runtime.Running[robot.Id]=pending;
+                var container = new RoboticsWebContainer(root, (executable,arguments,_,_) =>
+                    executable=="podman" && arguments.SequenceEqual(["container","exists",RoboticsWebContainer.Name])
+                        ? Task.FromResult(new ProcessResult(1,""))
+                        : throw new Exception("Unexpected command while checking a missing robot container"));
+                fake.Inventory = new([Tv],null,null,await container.ControllerReservation([robot]));
+                await menu.Select('v');
+                check(menu.Screen.Options.Where(o=>o.Key is 'm' or 's').All(o=>o.Enabled) && fake.Requests.Count==6 &&
+                    !menu.Screen.Body.Contains("reserves all gamepads") && !menu.Screen.Options.Any(o=>o.Key=='f') &&
+                    (await manager.State()).Active==null,
+                    "A pending XLeRobot receipt with no container leaves both thin clients available");
+                await menu.Select('s');
+                check(fake.Requests.Count==7 && fake.Requests.Last().Kind=="SteamLink" && (await manager.State()).Active==null &&
+                    runtime.Running[robot.Id]==pending, "Launching after a cancelled unload neither changes the pending receipt nor creates a profile");
             }
             finally { await app.StopAsync(); }
         }

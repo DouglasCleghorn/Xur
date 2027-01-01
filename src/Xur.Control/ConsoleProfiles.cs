@@ -5,7 +5,7 @@ namespace Xur.Control;
 
 public sealed class ConsoleProfiles(HttpClient client)
 {
-    ProfileState? state;ProfilePlan? plan;string error="";int page;
+    ProfileState? state;ProfilePlan? plan;string error="",backLabel="Back to menu";int page;
     public bool Closed {get;private set;}
     public string Trigger {get;set;}="terminal";
     bool Busy=>state?.Operation?.Stage is "Applying" or "Cancelling" or "Failed";
@@ -19,23 +19,24 @@ public sealed class ConsoleProfiles(HttpClient client)
             {
                 var definitions=(state?.Profiles.SelectMany(p=>p.Workloads)??[]).Concat(state?.Active?.Workloads??[]).Concat(plan.Target.Workloads).GroupBy(w=>w.Id).ToDictionary(g=>g.Key,g=>g.Last());
                 body=string.Join('\n',plan.Steps.Where(s=>s.Kind is "Keep" or "Stop" or "Start").Select(s=>(s.Kind=="Keep"?"Keep running":s.Kind)+": "+definitions.GetValueOrDefault(s.WorkloadId)?.Name));
+                if(plan.Unload && body.Length==0)body=$"Unload {plan.Target.Name}. No profile workloads need to stop.";
                 if(plan.Steps.Any(s=>s.Kind=="Stop"&&definitions.GetValueOrDefault(s.WorkloadId)?.Recipe.Kind=="Workstation"))body+="\n\nYour current desktop may stop. Save your work first.";
                 options.AddRange([new('0',"Back"),new('y',plan.Unload?"Unload all":"Load profile",plan.Expires>DateTimeOffset.UtcNow)]);
             }
             else
             {
                 body=state==null?"Profiles unavailable.":"Loaded: "+(state.Active?.Name??"No complete profile loaded");
-                if(Busy)body+="\nA profile change needs attention or is in progress. Open the web manager.";
+                if(Busy)body+=state?.Operation?.Stage=="Failed" ? "\nThe profile change failed. Open the web manager." : "\nProfile change in progress. Wait for it to finish.";
                 for(var i=0;i<Choices.Length;i++)options.Add(new((char)('1'+i),Choices[i].Name,!Busy));
                 if((state?.Profiles.Length??0)>(page+1)*6)options.Add(new('d',"Next profiles"));
                 if(page>0)options.Add(new('b',"Previous profiles"));
-                options.AddRange([new('u',"Unload all",!Busy&&state?.Runtime.Instances.Length>0),new('v',"Refresh"),new('0',"Back to menu")]);
+                options.AddRange([new('u',"Unload all",!Busy && (state?.Active!=null || state?.Runtime.Instances.Length>0)),new('v',"Refresh"),new('0',backLabel)]);
             }
             if(error.Length>0)body=error+"\n\n"+body;
             return new("profiles",plan==null?"Switch profile":plan.Unload?"Review unload all":"Review "+plan.Target.Name,LocalConsole.Clean(body),options.ToArray());
         }
     }
-    public async Task Open(){Closed=false;page=0;plan=null;await Refresh();}
+    public async Task Open(string back="Back to menu"){Closed=false;page=0;plan=null;backLabel=back;await Refresh();}
     public async Task Refresh()
     {
         if(plan!=null)return;

@@ -4,11 +4,28 @@ namespace Xur.Domain;
 // the agent. The local menu never supplies a workload, account or command.
 public sealed record ThinClientLaunch(string Kind, string Gpu, SeatDefinition? Seat, bool SeatOnly = false);
 public sealed record ThinClientDisplay(string Gpu, string Name, string? Owner);
-public sealed record ThinClientInventory(ThinClientDisplay[] Displays, string? Progress, string? Error);
+public sealed record ThinClientInventory(ThinClientDisplay[] Displays, string? Progress, string? Error,
+    RoboticsReservation? Robotics = null);
+
+// Only the agent can verify gamepad ownership. A saved definition can
+// outlive its container, and recovery can reserve input without a definition.
+public sealed record RoboticsReservation(string? WorkloadName)
+{
+    public string Reason() => WorkloadName == null ? "Robotics gamepad access needs verification."
+        : $"{WorkloadName} reserves all gamepads.";
+}
 
 public static class ThinClients
 {
     public const string Moonlight = "Moonlight", SteamLink = "SteamLink";
+    public static void CheckAvailable(RoboticsReservation? robotics, string? displayOwner, bool atBoot = false)
+    {
+        if (robotics != null) throw new InvalidOperationException(atBoot
+            ? $"Gamepads were unavailable at startup ({robotics.WorkloadName ?? "robotics"})." : robotics.Reason());
+        if (displayOwner != null) throw new InvalidOperationException(atBoot
+            ? $"The display was in use by {displayOwner}." : $"Display in use by {displayOwner}.");
+    }
+
     public static string Name(string kind) => kind switch
     {
         Moonlight => "Moonlight",
@@ -42,9 +59,11 @@ public static class ThinClients
     public static void CheckProfile(Workload[] target, Workload[] clients)
     {
         if (clients.Length == 0) return;
+        if (target.FirstOrDefault(w => w.Recipe.Kind == "Robotics") is { } robot)
+            throw new InvalidOperationException($"Quit all thin clients before loading {robot.Name}. It needs exclusive access to gamepads.");
         foreach (var client in clients)
         {
-            if (target.Any(w => w.Recipe.Kind == "Robotics" || w.Gpus.Contains(client.Gpus.Single())))
+            if (target.Any(w => w.Gpus.Contains(client.Gpus.Single())))
                 throw new InvalidOperationException($"Quit {client.Name} in Thin clients before using its hardware.");
         }
         if (clients.Any(c => c.Devices?.Primary == true) &&

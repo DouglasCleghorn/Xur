@@ -68,6 +68,9 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         catch{gate.Release();throw;}
     }
     readonly RoboticsWebContainer robotWeb=new(Environment.GetEnvironmentVariable("XUR_RUN")??"/run/xur",stateDirectory:Path.Combine(Path.GetDirectoryName(directory)!,"robotics"));
+    // Serialize robotics startup with console client admission. A robot
+    // installing its image may have a receipt but no Podman container yet.
+    const string RobotControllers="robot-controllers";
     readonly SemaphoreSlim gate=new(1,1);
     ParallelStopGate? stopGate;
     ParallelStopGate Stops=>LazyInitializer.EnsureInitialized(ref stopGate,()=>new ParallelStopGate(gate));
@@ -245,7 +248,10 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     async Task<RuntimeInstance> Start(Workload w,bool restoring,CancellationToken cancellationToken=default)
     {
         await using var operation=await Stops.Enter();
-        await using var allocation=await Stops.Resources(new[]{"workload:"+w.Id}.Concat(w.Gpus.Select(p=>"gpu:"+p)).Concat(w.Recipe.UsesSeat?new[]{"user:"+StationAccounts.Username(w)}:[]).Concat(T3CodeWorkload.Is(w.Recipe)?new[]{"t3-code"}:[]).Concat(UnslothWorkload.Is(w.Recipe)?new[]{"unsloth"}:[]));
+        await using var allocation=await Stops.Resources(new[]{"workload:"+w.Id}.Concat(w.Gpus.Select(p=>"gpu:"+p))
+            .Concat(w.Recipe.UsesSeat?new[]{"user:"+StationAccounts.Username(w)}:[])
+            .Concat(w.Recipe.Kind=="Robotics"?new[]{RobotControllers}:[])
+            .Concat(T3CodeWorkload.Is(w.Recipe)?new[]{"t3-code"}:[]).Concat(UnslothWorkload.Is(w.Recipe)?new[]{"unsloth"}:[]));
         try
         {
             if(restoring)

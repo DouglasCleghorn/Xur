@@ -40,7 +40,11 @@ internal sealed partial class StreamingClientRuntime
             using var links = settings.NodeId == null ? null : control?.Invoke() ??
                 LocalClient.Create(Path.Combine(Environment.GetEnvironmentVariable("XUR_RUN") ?? "/run/xur", "control.sock"));
             var link = links == null ? null : new LinkTarget(settings.NodeId!, settings.StationId!);
-            string[] launch = [client];
+            // Fedora denies systemd (init_t) direct execution of data_home_t.
+            // Start a host executable as the client user. Like the pairing
+            // scripts, env replaces itself with Moonlight and keeps the unit PID.
+            string[] native = ["/usr/bin/env", client];
+            var launch = native;
             if (!settings.Picker)
             {
                 var target = settings;
@@ -58,7 +62,7 @@ internal sealed partial class StreamingClientRuntime
                 {
                     // Even "list" constructs a QGuiApplication before contacting the server.
                     var result = await Run("systemd-run", [..session, "--wait", "--pipe",
-                        "--property=RuntimeMaxSec=40", "--setenv=LC_ALL=C.UTF-8", "--setenv=LANGUAGE=en", client, "list", target.Address], 50);
+                        "--property=RuntimeMaxSec=40", "--setenv=LC_ALL=C.UTF-8", "--setenv=LANGUAGE=en", ..native, "list", target.Address], 50);
                     if (result.ExitCode != 0 && (result.Output.Contains("Could not open DRM device", StringComparison.OrdinalIgnoreCase)
                         || result.Output.Contains("Qt Fatal:", StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidOperationException($"Moonlight could not initialize KMSDRM on {card}. Check the display and GPU driver, then resume.");
@@ -75,7 +79,7 @@ internal sealed partial class StreamingClientRuntime
                 }
                 if (apps.ExitCode == 0 && !apps.StandardOutput.Split('\n', StringSplitOptions.TrimEntries).Contains(target.App, StringComparer.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The selected app was not found. Check the app name on the streaming server.");
-                launch = apps.ExitCode == 0 ? [..launch, ..target.StreamArguments()] :
+                launch = apps.ExitCode == 0 ? [..native, ..target.StreamArguments()] :
                     ["/bin/bash", "-c", ExternalPair, "xur", client, ..target.StreamArguments()];
             }
             await StartClient(w,session,launch);

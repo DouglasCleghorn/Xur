@@ -45,16 +45,25 @@ public sealed class ConsoleThinClients(HttpClient client)
                 }
                 else
                 {
-                    if (!Starting)
+                    if (menu.Robotics is { } robot)
+                    {
+                        lines.Add(robot.Reason());
+                        if (robot.WorkloadName == null)
+                            lines.Add("Check the robotics service, then refresh.");
+                        else if (!boot)
+                            lines.Add("Use a keyboard to open Switch profile. Choose a profile without robotics or review Unload all.");
+                    }
+                    else if (!Starting)
                     {
                         lines.Add(boot ? "Choose a client to turn automatic startup on or off."
                             : "Choose a computer in the app. Quit the app to return here.");
                         if (!boot) lines.Add("Anyone at this console can use its paired computers.");
                     }
                     var available = menu.Targets.Where(t => t.Owner == null).ToArray();
+                    var canStart = !Starting && menu.Robotics == null && available.Length > 0;
                     if (menu.Targets.Length == 0) lines.Add("Connect a display and refresh.");
                     else if (available.Length == 1) lines.Add("Display: " + available[0].Label);
-                    else if (available.Length > 1) lines.Add("Choose a display after selecting a client.");
+                    else if (available.Length > 1 && menu.Robotics == null) lines.Add("Choose a display after selecting a client.");
                     foreach (var target in menu.Targets.Where(t => t.Owner != null))
                         lines.Add($"{target.Label} · In use by {target.Owner}");
                     void Add(char key, string kind)
@@ -70,11 +79,12 @@ public sealed class ConsoleThinClients(HttpClient client)
                                 lines.Add($"{ThinClients.Name(kind)} at boot: {target?.Label ?? "Display unavailable"}");
                             }
                         }
-                        options.Add(new(key, label, boot && saved != null || !Starting && available.Length > 0));
+                        options.Add(new(key, label, canStart || (boot && saved != null)));
                     }
                     Add('m', ThinClients.Moonlight);
                     Add('s', ThinClients.SteamLink);
                     if (!boot) options.Add(new('b', "Start on boot · " + (menu.Boot.Length == 0 ? "Off" : "On")));
+                    if (!boot && menu.Robotics?.WorkloadName != null) options.Add(new('f', "Switch profile"));
                 }
             }
             if (choosing == null) options.Add(new('v', "Refresh"));
@@ -113,6 +123,12 @@ public sealed class ConsoleThinClients(HttpClient client)
             var error = await response.Content.ReadFromJsonAsync<JsonElement>();
             notice = error.TryGetProperty("error", out var message) ? message.GetString() : "Thin clients unavailable.";
             if (response.StatusCode == System.Net.HttpStatusCode.Forbidden || choice == null) menu = null;
+            else if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+            {
+                // A reservation can appear after the user chose a display.
+                await Refresh();
+                if (notice == menu?.Robotics?.Reason()) notice = null;
+            }
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException)
         {
@@ -142,6 +158,7 @@ public sealed class ConsoleThinClients(HttpClient client)
             await Request(choice);
             return;
         }
+        if (key is not ('m' or 's')) return;
         var kind = key == 'm' ? ThinClients.Moonlight : ThinClients.SteamLink;
         if (boot && menu!.Boot.Any(c => c.Kind == kind))
         {
