@@ -82,16 +82,20 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         var all=new List<Workload>();
         if(Directory.Exists(directory))foreach(var path in Directory.GetFiles(directory,"*.json"))
             try {all.Add(JsonSerializer.Deserialize<Workload>(File.ReadAllText(path))!);}catch(FileNotFoundException) { /* A completed stop removed its receipt during observation. */ }
-        return all.ToArray();
+        return [..all,..ConsoleReservations()];
     }
     async Task<RuntimeObservation> ObserveUnlocked(bool profilesOnly=false, GpuDevice[]? displayInventory=null)
     {
         var gpus=displayInventory??await GpuInventory.Observe();var instances=new List<RuntimeInstance>();
-        var workloads=Definitions().Where(w=>!profilesOnly||!Persisted(w)).OrderBy(w=>w.Id,StringComparer.Ordinal).ToArray();
+        var definitions=Definitions().OrderBy(w=>w.Id,StringComparer.Ordinal).ToArray();
+        var reserved=definitions.Where(w=>ThinClients.Reserved(w.Id)).ToArray();
+        var workloads=definitions.Where(w=>!profilesOnly||!Persisted(w)&&!ThinClients.Reserved(w.Id)).ToArray();
         var batch=displayInventory==null?null:await InspectContainers(workloads);
         foreach(var w in workloads)
             instances.Add(batch?.GetValueOrDefault(w.Id) ?? await Inspect(w) ?? Pending(w));
-        var all=instances.ToArray();return new(Canonical.Hash(new {gpus,instances=all}),gpus,all);
+        var all=instances.ToArray();
+        return new(Canonical.Hash(new {gpus,instances=all,reserved}),gpus,all)
+            {ConsoleClients=reserved.Length==0?null:reserved};
     }
     public async Task<object> Graphics(string id)
     {
@@ -104,7 +108,9 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     public async Task Prepare(Workload[] workloads)
     {
         if(workloads.Any(Persisted))throw new InvalidOperationException("Persisted Compute services are managed independently of profiles.");
-        ProfilePolicy.Validate(new("runtime","Runtime",1,workloads),await ObserveUnlocked());
+        var observation=await ObserveUnlocked();
+        ProfilePolicy.Validate(new("runtime","Runtime",1,workloads),observation);
+        ThinClients.CheckProfile(workloads,observation.ConsoleClients??[]);
         await StationSeats.SetIntent(workloads.Where(w=>w.Recipe.UsesSeat).ToArray());
     }
     public Task<RuntimeObservation> Observe()=>ObserveUnlocked(profilesOnly:true);
@@ -192,6 +198,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
         if(w.Recipe.IsStreamingClient)
         {
             if(await clients.Inspect(w) is {} client)return client;
+            if(ThinClients.Reserved(w.Id))return null;
             return ClosedClient(w,await ReadSeatMarker(w),BootId());
         }
         var native=T3CodeWorkload.Is(w.Recipe)?await NativeT3.Inspect(w):null;
@@ -453,6 +460,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     async Task Stop(RuntimeStop request,bool persistent)
     {
         if(!ProfilePolicy.EntityIdentifier(request.Id))throw new InvalidOperationException("Invalid workload ID");
+        if(ThinClients.Reserved(request.Id))throw new InvalidOperationException("Quit the thin client from its own interface.");
         await using var operation=await Stops.Enter();
 
         try
@@ -610,7 +618,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     public async Task RestoreStations()
     {
         using var slots=new SemaphoreSlim(4,4);
-        await Task.WhenAll(Definitions().Where(w=>w.Recipe.UsesSeat).Select(async w=>
+        await Task.WhenAll(Definitions().Where(w=>w.Recipe.UsesSeat&&!ThinClients.Reserved(w.Id)).Select(async w=>
         {
             await slots.WaitAsync();try {
             // Resolve PCI identities again on every boot; never persist card indices.

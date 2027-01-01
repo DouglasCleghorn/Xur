@@ -71,6 +71,7 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
     async Task<HashSet<string>> DesktopCards()
     {
         var result=new HashSet<string>(handingOff);
+        result.UnionWith(StationSeats.ConsoleClients().SelectMany(w=>w.Gpus));
         if(Directory.Exists(directory))foreach(var p in Directory.GetFiles(directory,"*.json"))
         {
             Workload? w;try{w=JsonSerializer.Deserialize<Workload>(await File.ReadAllTextAsync(p));}catch{continue;}

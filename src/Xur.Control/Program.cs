@@ -29,7 +29,7 @@ async Task Root()
         var choice=Console.ReadLine()?.Trim();if(choice is null or "0")return;
         if(!int.TryParse(choice,out var selected) || selected<1 || selected>LocalConsole.RootOptions(installer).Length)continue;
         var key=LocalConsole.RootKey(selected-1,installer);
-        if(key is 'u' or 'w' or 'j' or 'm' or 'i' or 'f'){await InteractiveMaintenance(menu,key=='f'?"profiles":key=='u'?"updates":key=='j'?"network":key=='m'?"computer-name":key=='i'?"setup":"power");continue;}
+        if(ConsoleMaintenance.RootView(key) is {} view){await InteractiveMaintenance(menu,view);continue;}
         var action=key switch { '1'=>"status", '2'=>"qr", '3'=>"network", '4'=>"hardware", '5'=>"logs", _=>"" };
         if(action.Length>0)await RunCommand(action,false);
         if(key=='1')await RunCommand("login",false);
@@ -47,7 +47,7 @@ async Task InteractiveMaintenance(ConsoleMaintenance menu,string view)
         var frame="\n"+screen.Title+"\n"+screen.Body+"\n"+string.Join('\n',screen.Options.Select((o,i)=>$"{i+1}. {o.Display}"))+"\n0. Back\nSelection: ";
         if(frame!=lastFrame){Console.Write(frame);if(screen.InputValue!=null)Console.Write(screen.Secret?"Password (hidden; Escape cancels): ":"Current: "+screen.InputValue+"\nNew value (blank clears; /cancel goes back): ");lastFrame=frame;}
         read??=Task.Run(()=>screen.Secret?ConsolePassword.Read():Console.ReadLine());
-        if(await Task.WhenAny(read,Task.Delay(screen.Id=="wifi-scanning"?250:5000))!=read){if(screen.InputValue==null)await menu.Refresh();continue;}
+        if(await Task.WhenAny(read,Task.Delay(screen.Id=="wifi-scanning"?250:menu.StartingClient?1000:5000))!=read){if(screen.InputValue==null)await menu.Refresh();continue;}
         var entered=await read;var choice=screen.Secret?entered:entered?.Trim();read=null;lastFrame="";if(choice==null)return;
         if(screen.InputValue!=null){if(choice=="/cancel")await menu.Select('0');else await menu.Submit(choice);continue;}
         if(choice=="0"){await menu.Select('0');continue;}
@@ -288,6 +288,7 @@ async Task StartHost()
     });
     app.MapGet("/local/application-health",()=>Results.Json(new {id=ApplicationIdentity.Id,active=maintenance.Active,profileBusy=profileManager.UpdateBusy}));
     app.MapConsoleProfiles(appliance,profileManager,profileAccess);
+    app.MapThinClients(appliance.Installer,appliance.Agent,profileManager,profileAccess);
     app.MapDiagnosticAccess(appliance);
     app.MapPost("/settings/profile-access",async Task<IResult>(HttpContext context)=> {
         try {var form=await context.Request.ReadFormAsync();profileAccess.Save(form["mode"].ToString());return Results.Redirect("/settings?profileAccessSaved=true");}
@@ -584,6 +585,8 @@ async Task StartHost()
     await LocalConsole.Start(appliance,auth);
     app.Lifetime.ApplicationStopping.Register(LocalConsole.Stop);
     if(appliance.Installer){await consoleMenu.Open("setup");ShowConsoleMenu();}
+    else if(await profileManager.RestoreThinClients(appliance.Agent,profileAccess,app.Lifetime.ApplicationStopping))
+    {await consoleMenu.Open("thin-clients");ShowConsoleMenu();}
     consoleReady=true;
     async Task RefreshNetworkConsole()
     {
@@ -608,13 +611,13 @@ async Task StartHost()
     {
         if(LocalConsole.ViewingMaintenance && key is not ('n' or 'p'))
         {await consoleMenu.Select(key);ShowConsoleMenu();return;}
+        if(ConsoleMaintenance.RootView(key) is {} view)
+        {await consoleMenu.Open(view);ShowConsoleMenu();return;}
         switch(key)
         {
             case '0': case '1':LocalConsole.Status(appliance,auth);break;
             case '2':if(!await appliance.StartQr()){await consoleMenu.Open("computer-name");ShowConsoleMenu();}break;
             case '4':LocalConsole.Show("Hardware",await appliance.Agent.GetStringAsync("/hardware"));break;
-            case 'u':case 'w':case 'j':case 'm':case 'i':case 'f':
-                await consoleMenu.Open(key=='f'?"profiles":key=='u'?"updates":key=='j'?"network":key=='m'?"computer-name":key=='i'?"setup":"power");ShowConsoleMenu();break;
             case '5':LocalConsole.UpdateLogs(await diagnosticLogs.Read(console:true));LocalConsole.OpenLogs();break;
             case 'n':LocalConsole.Page(1);break;
             case 'p':LocalConsole.Page(-1);break;
@@ -717,7 +720,7 @@ async Task StartHost()
             await Task.Delay(500);
             if(!await networkRefreshGate.WaitAsync(0))continue;
             try{
-                if(LocalConsole.ViewingMaintenance&&consoleMenu.Screen.Id=="wifi-scanning")
+                if(LocalConsole.ViewingMaintenance&&(consoleMenu.Screen.Id=="wifi-scanning" || consoleMenu.StartingClient))
                 {await consoleMenu.Refresh();LocalConsole.OpenMaintenance(consoleMenu.Screen,refreshOnly:true);}
                 LocalConsole.Refresh();
             }catch{ /* Retry on the next tick, including during link changes. */ }

@@ -71,6 +71,8 @@ public sealed partial class ProfileManager
             if(active!=null&&store.Get<Profile>("profile",active.Id)?.Revision!=active.Revision)
                 throw new InvalidOperationException("The active profile has newer saved changes. Load its saved version or unload it before moving data.");
             var observed=await runtime.Observe();
+            if(observed.ConsoleClients is {Length:>0})
+                throw new InvalidOperationException("Quit the console thin clients before moving storage.");
             if(active==null&&observed.Instances.Length>0)
                 throw new InvalidOperationException("Unload the remaining workloads in Profiles before moving data.");
             var protection=estimate?.Protection;

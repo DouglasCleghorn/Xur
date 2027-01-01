@@ -78,6 +78,7 @@ public sealed partial class WorkloadRuntime
             if(consoles!=null)await consoles.Release(pci);
             if(w.Recipe.IsStreamingClient)await clients.Stop(w);
             else await station.Stop(w);
+            if(ThinClients.Reserved(w.Id))await WakeAfterClient();
             await GpuInventory.VerifyReleased((await GpuInventory.Observe()).Where(g=>g.Pci==pci).ToArray());
         }
         finally

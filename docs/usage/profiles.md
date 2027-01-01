@@ -55,7 +55,10 @@ workloads unloaded:
 - **Web manager, server console, and all workstations** (default)
 
 The server console offers **Switch profile**, with D-pad/arrow navigation and
-a separate confirmation. Local controls need no Xur account login. Access
+a separate confirmation. The same console permission enables
+[Thin clients](console-menu.md#thin-clients), including optional startup at
+boot. These sessions remain independent of profile loads and unloads.
+Local controls need no Xur account login. Access
 changes apply immediately, including to open reviews. Creating, editing and
 deleting saved profiles stays in the web manager. Profile-switch logs include
 the user, local workstation when applicable, trigger and result; recovery keeps

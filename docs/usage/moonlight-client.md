@@ -1,5 +1,10 @@
 # Play on a Xur Moonlight client
 
+For a quick start without a profile, choose
+[Thin clients → Moonlight](console-menu.md#thin-clients) on the installed
+console. Pick and pair the computer in Moonlight. The profile instructions
+below also support a fixed destination or a linked desktop.
+
 Use a small Xur PC by the TV to play on a more powerful computer elsewhere.
 The standalone **Moonlight client** workload uses KMSDRM to drive a connected
 display directly. The receiving PC needs no Workstation profile, desktop login,

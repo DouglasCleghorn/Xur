@@ -1,7 +1,8 @@
 # Console menu
 
 The installed console offers **Status and login**, **Tailscale QR**, **Network settings**,
-**Hardware**, **Logs**, **Updates**, **Power**, **Server name**, and **Local setup**.
+**Hardware**, **Logs**, **Updates**, **Power**, **Server name**, **Local setup**,
+**Switch profile**, and **Thin clients**.
 The installer offers **Setup and installation**, **Network settings**, **Hardware**,
 **Logs**, and **Power**. Web management and Tailscale begin after installation.
 The physical/serial console and the interactive `xur` command share the update
@@ -61,6 +62,49 @@ continues to work. Password text stays masked, and diagnostic console snapshots
 omit the transient character preview. Waking the display, reconnecting a
 controller, changing fields or recovering an input overrun cancels an unfinished
 typing gesture; start a fresh gesture to type.
+
+## Thin clients
+
+On an installed server, open **Thin clients** on the physical console or in
+the interactive `xur` menu. Choose **Moonlight** for a PC running Sunshine or
+**Steam Link** for Steam Remote Play. No profile, desktop login or browser
+setup is required. The app opens on a display connected to the Xur server.
+
+1. Highlight the client and press **A** or **Enter**. With one available
+   display assignment, the client starts immediately. If several are
+   available, choose the TV or [seat](seats.md) you want. All outputs on
+   the same GPU go together.
+2. The first launch needs internet access. The menu shows setup progress
+   while Xur installs the client. If installation fails, check the message,
+   fix the problem and select the client again.
+3. Choose the gaming PC in the app and follow its pairing instructions.
+   For [Moonlight](moonlight-client.md), approve the PIN on the host.
+   For [Steam Link](steam-link-client.md), enter the PIN in Steam.
+4. Quit the app to return to the console. Ending a stream can leave the
+   app open. The next launch reuses the installation, preferences and
+   pairings for that client and seat, or for that GPU if it has no seat.
+   Clients launched from profiles keep separate pairings.
+
+The first display session gets unassigned controllers, keyboard, mouse and
+built-in audio. Display audio follows the GPU. Existing workloads keep
+running. If a display is busy, the menu names its owner. A second session
+needs another GPU and its own available input devices. No profile is created
+or changed. Quit the client before loading a profile that needs its hardware.
+
+**Thin clients → Start on boot** lets you enable or disable each client.
+Startup is off by default. Choose the display if prompted. The client opens
+its computer picker on the next boot. Quitting it or restarting Xur leaves
+it closed for the rest of that boot unless you open it again. Starting both
+clients requires separate GPUs and a seat with its own controller or keyboard
+for at least one client. If a saved display is unavailable, Xur leaves the
+other displays alone.
+
+Anyone who can use this console can access its paired computers. To disable
+console launches and automatic startup, select **Web manager only** under
+**Settings → Profile access**. Revoke a pairing on the gaming PC to remove
+access to that computer.
+
+## Updates
 
 **Updates** shows installed versions, the selected Xur channel, and the latest
 Update All progress and results. Choose **Update All** to check and stage OS

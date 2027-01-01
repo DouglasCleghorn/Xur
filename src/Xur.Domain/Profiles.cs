@@ -51,7 +51,12 @@ public record GpuDevice(string Pci,string Vendor,string Name,string Driver,strin
     public string DisplayName=>string.IsNullOrEmpty(ShortId)?Name:ShortId+" · "+Name;
 }
 public record RuntimeInstance(string Id,string Fingerprint,string InstanceId,int Pid,string BootId,string Endpoint,string State,string[] Gpus);
-public record RuntimeObservation(string Generation,GpuDevice[] Gpus,RuntimeInstance[] Instances);
+public record RuntimeObservation(string Generation,GpuDevice[] Gpus,RuntimeInstance[] Instances)
+{
+    // Reservations only. These sessions are outside the profile's stop set.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Workload[]? ConsoleClients { get; init; }
+}
 public record RuntimeStart(Workload Workload);
 public record RuntimeStop(string Id,string InstanceId,int? Pid=null,string? BootId=null);
 public record BackendRoute(string Name,string WorkloadId,string Endpoint);
@@ -100,6 +105,7 @@ public static class ProfilePolicy
         var ids=new HashSet<string>();var routes=new HashSet<string>();var allocations=new HashSet<string>();
         foreach(var w in profile.Workloads)
         {
+            if(ThinClients.Reserved(w.Id))throw new InvalidOperationException("This workload identity is reserved for a console thin client.");
             if(!EntityIdentifier(w.Id) || !ids.Add(w.Id) || !Identifier(w.Route) || !routes.Add(w.Route) || string.IsNullOrWhiteSpace(w.Name) || w.Name.Length>80)
                 throw new InvalidOperationException("Workload IDs and routes must be unique lowercase names.");
             ValidateRecipe(w.Recipe);
@@ -193,6 +199,7 @@ public static class ProfilePolicy
     }
     public static TransitionStep[] Steps(Profile target,RuntimeObservation observed,bool restartStations=false)
     {
+        ThinClients.CheckProfile(target.Workloads,observed.ConsoleClients??[]);
         var steps=new List<TransitionStep>();
         foreach(var old in observed.Instances.OrderBy(i=>i.Id,StringComparer.Ordinal))
         {
