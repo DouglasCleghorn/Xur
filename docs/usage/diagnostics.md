@@ -1,5 +1,30 @@
 # Diagnostics
 
+## Check NVIDIA peer access and GPU Unlock
+
+In the installed manager, open **Settings → P2P and GPU Unlock → Open GPU
+checks** and select **Run checks**. Opening the page only reads the GPU
+inventory. The tests use temporary CUDA memory and can briefly slow GPU work.
+They leave drivers, profiles and boot settings unchanged.
+
+- **Peer access (P2P)** requires two or more NVIDIA GPUs. Choose a cell to
+  inspect how the GPU in that row accessed memory on the GPU in that column.
+  Each direction must pass four 1 MiB reads and four 1 MiB writes with
+  byte-for-byte verification. For four GPUs there are 12 directions. A pair
+  can pass over NVLink even when other pairs lack direct access.
+- **GPU Unlock** checks BF16 tensor calculations on supported GeForce RTX 30
+  and 40 series cards. The marker shows the stock limit of 512 operations per
+  streaming multiprocessor per clock cycle. Verification requires correct math
+  and a median rate more than 10% above that limit. This measures the effect
+  on tensor throughput. It cannot identify which driver or patch produced it.
+
+**Inconclusive** means the test could not establish the result. If GPU
+memory is full, retry once workloads finish or unload the active profile
+when it is safe to interrupt it. **Unsupported** indicates a direction CUDA
+cannot access or a card without a supported BF16 reference. **Failed**
+means the data or the calculation was incorrect. Check the driver and
+hardware before relying on the affected result.
+
 ## Trace a slow page
 
 Open **Diagnostics → OpenTelemetry traces** in the installed manager and choose

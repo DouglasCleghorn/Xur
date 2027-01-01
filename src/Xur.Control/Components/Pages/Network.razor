@@ -21,6 +21,9 @@
 @if(ProfileAccessSaved) {<p role="status">Profile access saved.</p>}
 @if(!string.IsNullOrEmpty(ProfileAccessError)) {<p role="alert">@ProfileAccessError</p>}
 </section>
+<section class="panel" id="gpu-checks"><h2>P2P and GPU Unlock</h2>
+<p>Test direct memory access between NVIDIA GPUs and check each card’s BF16 tensor performance.</p>
+<a class="button secondary" href="/settings/gpu-checks">Open GPU checks</a></section>
 <section class="panel" id="diagnostic-ssh"><h2>Diagnostic SSH</h2>
 <p><strong>Discouraged for normal use. Grants unrestricted root access.</strong> Enable only while troubleshooting with someone you trust, then disable it. Read-only reports are already available in <a href="/diagnostics">Diagnostics</a>.</p>
 @if(diagnosticSsh!=null) {
