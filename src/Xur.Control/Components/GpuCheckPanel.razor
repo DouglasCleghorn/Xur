@@ -1,0 +1,117 @@
+@implements IDisposable
+@inject Appliance Device
+@inject LiveConnection Connection
+
+<div class="gpu-checks">
+    <a href="/settings#gpu-checks">Back to Settings</a>
+    <div class="checks-heading">
+        <div>
+            <h1>P2P and GPU Unlock</h1>
+            <p>Test direct memory access and BF16 tensor speed. Checks may briefly slow active GPU work.</p>
+        </div>
+        <button type="button" @onclick="Run" disabled="@(!Available)" aria-disabled="@(busy ? "true" : null)">
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+                <path d="M1 10h4l3-7 4 14 3-7h4" />
+            </svg>
+            @(busy ? "Checking…" : "Run checks")
+        </button>
+    </div>
+    @if (error != null || report?.Error != null)
+    {
+        <p role="alert" class="notice error">@(error ?? report?.Error)</p>
+    }
+    @if (report?.Devices.Length == 0)
+    {
+        <p class="notice" role="status">No NVIDIA GPUs detected. GPU Unlock needs a supported GeForce card. Peer access needs two NVIDIA GPUs.</p>
+    }
+    else if (report != null)
+    {
+        <div class="check-scope">
+            <span>@ModelSummary(report.Devices)</span>
+            <span role="status">
+                @if (busy) { <span>Running CUDA checks…</span> }
+                else if (report.Results is {} results)
+                {
+                    <time datetime="@results.CheckedAt.ToString("O")">Checked @results.CheckedAt.UtcDateTime.ToString("MMM d, HH:mm:ss 'UTC'")</time>
+                    @if (Blocked == null)
+                    {
+                        <span class="sr-only">@results.Peers.Count(x => x.State == GpuCheckState.Passed) of @results.Peers.Length peer directions passed. @results.Unlock.Count(x => x.State == GpuCheckState.Passed) of @results.Unlock.Length GPUs verified above stock.</span>
+                    }
+                }
+                else { <span>Not tested</span> }
+            </span>
+        </div>
+        @if (Blocked is {} reason)
+        {
+            <div class="checks-blocked" role="status">
+                <h2>Inconclusive</h2>
+                <p>@reason</p>
+                <p>Checks leave active workloads running. <a href="/profiles">View profiles</a></p>
+            </div>
+        }
+        else
+        {
+            <GpuCheckResults @key="report" Report="report" Busy="busy" />
+        }
+        <details class="checks-method">
+            <summary>How these checks work</summary>
+            <p><strong>Peer access.</strong> A CUDA kernel on the row GPU reads and writes memory on the column GPU. Each direction must match four 1 MiB patterns on both reads and writes. Transfers through system memory do not count.</p>
+            <p><strong>GPU Unlock.</strong> Xur verifies the BF16 calculation and measures the median number of operations per streaming multiprocessor (SM) per clock cycle. On supported GeForce RTX 30 and 40 series cards, the result must exceed the stock limit of 512 by more than 10%. Heavy GPU use can lower the measurement.</p>
+            <p>Checks use temporary GPU memory. They do not stop workloads, install drivers or change settings. Results apply to this run only.</p>
+        </details>
+    }
+    else if (error == null) { <p role="status">Reading GPU inventory…</p> }
+</div>
+
+@code {
+    readonly CancellationTokenSource lifetime = new();
+    GpuCheckReport? report;
+    bool busy;
+    string? error;
+    bool Available => RendererInfo.IsInteractive && Connection.Connected && !Connection.SignedOut &&
+        report is { Devices.Length: > 0 };
+    string? Blocked => report?.Results is { Unlock: [var first, ..] } results &&
+        results.Unlock.All(x => x.State == GpuCheckState.Inconclusive && x.OperationsPerCycle == null && x.Detail == first.Detail) &&
+        results.Peers.All(x => x.State == GpuCheckState.Inconclusive && x.Detail == first.Detail) ? first.Detail : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            report = await Device.Agent.GetFromJsonAsync<GpuCheckReport>("/gpu-checks", lifetime.Token)
+                ?? throw new JsonException();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            error = "GPU inventory is unavailable. Refresh this page to try again.";
+        }
+    }
+
+    async Task Run()
+    {
+        if (busy || !Available || report == null) return;
+        busy = true;
+        error = null;
+        report = new(report.Devices);
+        try
+        {
+            using var response = await Device.Agent.PostAsync("/gpu-checks", null, lifetime.Token);
+            response.EnsureSuccessStatusCode();
+            report = await response.Content.ReadFromJsonAsync<GpuCheckReport>(lifetime.Token) ?? throw new JsonException();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            error = "The GPU check did not finish. Check the server connection and try again.";
+        }
+        finally { busy = false; }
+    }
+
+    static string ModelSummary(GpuCheckDevice[] devices) =>
+        string.Join(", ", devices.GroupBy(d => d.Name).Select(g => g.Count() > 1 ? $"{g.Count()} × {g.Key}" : g.Key));
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

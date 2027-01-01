@@ -2,6 +2,14 @@ using Xur.Agent;
 using Xur.Domain;
 using System.Text.Json;
 
+// Run before service startup. A diagnostic child must never touch agent.sock,
+// start hosted services or change any host settings.
+if (args is ["--gpu-checks", .. var addresses])
+{
+    Console.WriteLine(JsonSerializer.Serialize(CudaProbe.Measure(addresses)));
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 var applicationLog = new ApplicationLog("xur-agent");
@@ -578,6 +586,11 @@ app.MapPost("/application-updates",async Task<IResult>(ApplicationUpdateRequest 
     if(installer)return Results.Conflict();
     try{await appUpdates.Act(request);appStatus.Invalidate();return Results.Accepted();}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
+var gpuChecks = new GpuChecks(() => gpuDiscovery.Devices());
+app.MapGet("/gpu-checks", async Task<IResult> () =>
+    installer ? Results.Conflict() : Results.Json(await gpuChecks.Inventory()));
+app.MapPost("/gpu-checks", async Task<IResult> (CancellationToken token) =>
+    installer ? Results.Conflict() : Results.Json(await gpuChecks.Run(token)));
 var gpuPower=new GpuPower(stateDir);
 if(!installer)_=Task.Run(()=>gpuPower.Run(app.Lifetime.ApplicationStopping));
 app.MapGet("/gpu-power",async Task<IResult>()=>installer?Results.Conflict():Results.Json(await gpuPower.Status(await gpuDiscovery.Devices())));

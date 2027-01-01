@@ -21,7 +21,8 @@ home=pathlib.Path.home()
 def install(tool, version='0.0.1'):
     target=home/'.opencode/bin/opencode' if tool=='opencode' else home/'.local/bin'/tool
     if tool=='t3':
-        actual=home/'.t3/runtime/versions'/version/'t3'
+        target=pathlib.Path(os.environ['T3CODE_INSTALL_BIN_DIR'])/'t3'
+        actual=pathlib.Path(os.environ['T3CODE_HOME'])/'runtime/versions'/version/'t3'
         actual.parent.mkdir(parents=True,exist_ok=True)
         (actual.parent/'.install-complete').write_text(version)
         shutil.copyfile(root/'fake.py',actual);actual.chmod(0o700)
@@ -89,14 +90,30 @@ elif args==['self','update']:
     gate(tool)
 elif args==['--version']:
     print(tool+' fixture')
+elif tool=='t3' and args[:1]==['update']:
+    (root/'update-call').write_text(json.dumps(dict(args=args,home=os.environ['T3CODE_HOME'],
+        bin=os.environ['T3CODE_INSTALL_BIN_DIR'],updater=str(pathlib.Path(sys.argv[0]).resolve()))))
+    gate(tool)
+    if (root/'offer').exists() and not (root/'no-update').exists():
+        version=(root/'offer').read_text()
+        install(tool,version)
+        if (root/'incomplete').exists():
+            (pathlib.Path(os.environ['T3CODE_HOME'])/'runtime/versions'/version/'.install-complete').unlink()
+        if (root/'bad-download').exists():
+            print('secret=fixture',file=sys.stderr);sys.exit(1)
 elif args and args[0] in ('update','upgrade'):
     gate(tool)
-    if tool=='t3': install(tool,'0.0.2')
 elif args and args[0]=='__service-preflight':
-    if (root/'preflight-blocked').exists():
+    executable=pathlib.Path(sys.argv[0]).resolve()
+    protocol=int(args[args.index('--launcher-protocol')+1])
+    version=executable.parent.name
+    if 'xur-launcher' in executable.parts:
+        (root/'candidate-db').write_text(args[args.index('--database-path')+1])
+        if (root/('wrong-version-'+version)).exists(): version='0.0.99'
+    if (root/'preflight-blocked').exists() or (root/('reject-'+version)).exists():
         print(json.dumps(dict(status='blocked',reason='Fixture incompatible database')))
     else:
-        print(json.dumps(dict(status='ready',version=pathlib.Path(sys.argv[0]).resolve().parent.name,launcherProtocol=3)))
+        print(json.dumps(dict(status='ready',version=version,launcherProtocol=3 if (root/'old-protocol').exists() else protocol)))
 elif args and args[0]=='__service-launcher':
     (root/'service-env').write_text(json.dumps({k:os.environ.get(k) for k in ('T3CODE_HOME','T3CODE_HOST','T3CODE_PORT','T3CODE_NO_BROWSER')}))
     (root/'service-cwd').write_text(os.getcwd())
@@ -134,8 +151,8 @@ class StartupTests(unittest.TestCase):
         self.log.close()
         self.temp.cleanup()
 
-    def install(self, tool):
-        subprocess.run([sys.executable,str(self.root/'fake.py'),'install',tool],env=self.env,check=True)
+    def install(self, tool, version='0.0.1'):
+        subprocess.run([sys.executable,str(self.root/'fake.py'),'install',tool,version],env=self.env,check=True)
 
     def release(self, *tools):
         for tool in tools: (self.root/(tool+'.release')).touch()
@@ -145,10 +162,141 @@ class StartupTests(unittest.TestCase):
         while not condition() and time.monotonic()<until: time.sleep(.01)
         self.assertTrue(condition(), (self.root/'log').read_text())
 
-    def start(self):
-        p=subprocess.Popen(['sh',str(LAUNCHER),'start'],env=self.env,stdout=self.log,stderr=self.log,start_new_session=True)
+    def start(self, launcher=LAUNCHER):
+        p=subprocess.Popen(['sh',str(launcher),'start'],env=self.env,stdout=self.log,stderr=self.log,start_new_session=True)
         self.processes.append(p)
         return p
+
+    def stop(self, process):
+        os.killpg(process.pid,signal.SIGTERM)
+        process.wait(timeout=5)
+        (self.root/'launched').unlink()
+
+    def saved_service(self, version='0.0.1', **extra):
+        self.install('t3',version)
+        state=self.home/'.t3/runtime/service-state.json'
+        state.write_text(json.dumps(dict(protocol=4,activeVersion=version,**extra)))
+        db=self.home/'.t3/userdata/statev2.sqlite'
+        db.parent.mkdir(exist_ok=True);db.write_bytes(b'original database')
+        return state
+
+    def launched(self):
+        path=self.root/'launched'
+        self.wait(lambda:path.exists() and path.stat().st_size>0)
+        return Path(path.read_text())
+
+    def test_refresh_updates_only_the_launcher_before_start_and_reuses_it_offline(self):
+        state=self.saved_service('0.0.9',update=dict(id='u',status='committed',fromVersion='0.0.8',targetVersion='0.0.9'))
+        before=state.read_bytes()
+        self.install('t3','0.0.7')  # The standalone CLI can lag behind the selected service.
+        cli=(self.home/'.local/bin/t3').resolve()
+        (self.root/'offer').write_text('0.0.10')
+        process=self.start()
+        self.wait(lambda:(self.root/'t3.started').exists())
+        self.assertFalse((self.root/'launched').exists())
+        call=json.loads((self.root/'update-call').read_text())
+        cache=self.home/'.t3/runtime/xur-launcher/stable'
+        stage=Path(call['home'])
+        self.assertEqual(stage.parent,cache)
+        self.assertEqual(call,dict(home=str(stage),bin=str(stage/'bin'),
+            updater=str(self.home/'.t3/runtime/versions/0.0.9/t3'),
+            args=['update','--channel','stable','--base-dir',str(stage)]))
+        self.release('t3')
+        fresh=cache/'verified/0.0.10/t3'
+        self.assertEqual(self.launched(),fresh)
+        self.assertFalse(stage.exists())
+        db=self.home/'.t3/userdata/statev2.sqlite'
+        self.assertEqual((self.root/'candidate-db').read_text(),str(db))
+        self.assertEqual(json.loads((self.root/'service-env').read_text())['T3CODE_HOME'],str(self.home/'.t3'))
+        self.stop(process)
+        (self.root/'fail').touch()
+        process=self.start()
+        self.assertEqual(self.launched(),fresh)
+        self.assertEqual(state.read_bytes(),before)
+        self.assertEqual(db.read_bytes(),b'original database')
+        self.assertEqual((self.home/'.local/bin/t3').resolve(),cli)
+        (self.root/'update-call').unlink()
+        pair=subprocess.run(['sh',str(LAUNCHER),'auth','pairing','create'],env=self.env,
+                            capture_output=True,text=True,check=True,timeout=5)
+        self.assertIn('fixture pairing 0.0.9',pair.stdout)
+        self.assertFalse((self.root/'update-call').exists())
+        self.stop(process)
+        # Once a native server update catches up, its own launcher takes over.
+        self.saved_service('0.0.10')
+        self.start()
+        self.assertEqual(self.launched(),self.home/'.t3/runtime/versions/0.0.10/t3')
+
+    def test_rejected_refresh_preserves_last_verified_launcher_and_service(self):
+        state=self.saved_service()
+        before=state.read_bytes()
+        self.release('t3')
+        (self.root/'offer').write_text('0.0.2')
+        process=self.start()
+        good=self.launched()
+        self.assertEqual(good.parent.name,'0.0.2')
+        self.stop(process)
+        (self.root/'offer').write_text('0.0.3')
+        for failure in ('bad-download','no-update','fail','incomplete','wrong-version-0.0.3','reject-0.0.3'):
+            with self.subTest(failure=failure):
+                (self.root/failure).touch()
+                process=self.start()
+                self.assertEqual(self.launched(),good)
+                self.assertEqual(state.read_bytes(),before)
+                self.stop(process)
+                (self.root/failure).unlink()
+        self.assertNotIn('secret=fixture',(self.root/'log').read_text())
+        (good.parent/'.install-complete').unlink()
+        (self.root/'fail').touch()
+        process=self.start()
+        self.assertEqual(self.launched(),self.home/'.t3/runtime/versions/0.0.1/t3')
+        self.stop(process)
+        (self.root/'fail').unlink()
+        self.start()
+        self.assertEqual(self.launched().parent.name,'0.0.3')
+        self.assertFalse(good.exists())
+
+    def test_launcher_timeout_falls_back_to_server(self):
+        self.saved_service()
+        # Shorten only the launcher's update deadline. The fake update stalls.
+        wrapper=self.root/'bin/timeout'
+        wrapper.write_text('''#!/bin/sh
+if [ "$1 $2 ${4:-}" = "--kill-after=5s 45s update" ]; then
+    shift 2
+    exec "$REAL_TIMEOUT" --kill-after=1s 1s "$@"
+fi
+exec "$REAL_TIMEOUT" "$@"
+''')
+        wrapper.chmod(0o700)
+        self.env['REAL_TIMEOUT']=shutil.which('timeout')
+        self.start()
+        self.assertEqual(self.launched(),self.home/'.t3/runtime/versions/0.0.1/t3')
+        self.assertIn('T3 launcher update failed (timed out)',(self.root/'log').read_text())
+
+    def test_nightly_uses_its_own_channel_and_never_downgrades(self):
+        version='0.0.2-nightly.20260101.9'
+        self.saved_service(version);self.release('t3')
+        for offer in ('0.0.3','0.0.2-nightly.20260101.8','0.0.2-nightly.20260101.10'):
+            (self.root/'offer').write_text(offer)
+            process=self.start()
+            self.assertEqual(self.launched().parent.name,offer if offer.endswith('.10') else version)
+            self.assertIn('nightly',json.loads((self.root/'update-call').read_text())['args'])
+            self.stop(process)
+
+    def test_skip_refresh_during_recovery_and_on_legacy_or_preview_servers(self):
+        for status in ('pending','rolled-back','failed','unknown','legacy','preview'):
+            with self.subTest(status=status):
+                version='0.0.1-preview.1' if status=='preview' else '0.0.1'
+                extra={} if status in ('legacy','preview') else dict(update=dict(
+                    id='u',status=status,fromVersion=version,targetVersion='0.0.2'))
+                state=self.saved_service(version,**extra)
+                before=state.read_bytes()
+                if status=='legacy': (self.root/'old-protocol').touch()
+                process=self.start()
+                self.assertEqual(self.launched(),self.home/'.t3/runtime/versions'/version/'t3')
+                self.assertFalse((self.root/'update-call').exists())
+                self.assertEqual(state.read_bytes(),before)
+                self.stop(process)
+                (self.root/'old-protocol').unlink(missing_ok=True)
 
     def test_installed_server_uses_service_while_harness_updates_are_blocked(self):
         for tool in ('t3','claude','opencode'): self.install(tool)
@@ -267,7 +415,8 @@ class StartupTests(unittest.TestCase):
 
     @unittest.skipUnless(NATIVE_LAUNCHER, 'Requires the expanded native launcher')
     def test_container_native_container_preserves_pairing_home_and_runtime(self):
-        self.install('t3');self.install('micromamba');self.release('tools')
+        self.install('t3');self.install('micromamba');self.release('tools','t3')
+        (self.root/'offer').write_text('0.0.2')
         secret=self.home/'.t3/pairing-fixture'
         secret.write_bytes(b'fixture saved environment credential')
         native=self.env | {'XUR_T3_DOCKER':'0'}
@@ -282,8 +431,7 @@ class StartupTests(unittest.TestCase):
                                       '--base-dir',str(self.home/'.t3'),'--no-browser',str(self.home/'projects')],
                                      env=native,stdout=self.log,stderr=self.log,start_new_session=True)
             self.processes.append(process)
-            self.wait(lambda:(self.root/'launched').exists())
-            versions.append((self.root/'launched').read_text())
+            versions.append(self.launched())
             self.assertEqual(secret.read_bytes(),b'fixture saved environment credential')
             self.assertEqual((self.home/'projects/keep').read_text(),'saved project')
             env=json.loads((self.root/'service-env').read_text())
@@ -292,8 +440,12 @@ class StartupTests(unittest.TestCase):
             pairing=subprocess.run(['sh',str(launcher),'auth','pairing','create'],env=native,
                                    capture_output=True,text=True,timeout=5)
             self.assertEqual(pairing.returncode,0,pairing.stderr)
+            self.assertIn('fixture pairing 0.0.1',pairing.stdout)
             os.killpg(process.pid,signal.SIGTERM);process.wait(timeout=5)
-        self.assertEqual(len(set(versions)),1,'Both modes select the same persistent native T3 release')
+        runtime=self.home/'.t3/runtime'
+        refreshed=runtime/'xur-launcher/stable/verified/0.0.2/t3'
+        self.assertEqual(versions,[runtime/'versions/0.0.1/t3',refreshed,refreshed])
+        self.assertEqual(json.loads((runtime/'service-state.json').read_text())['activeVersion'],'0.0.1')
 
     def update_gh(self):
         self.release('gh')

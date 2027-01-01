@@ -12,6 +12,17 @@
   pairing tokens or user projects appear. Refresh after changes to t3os
   or the manager shell.
 
+- 2027-01-01. Private Chromium captures of Settings → P2P and GPU Unlock
+  on the GPU checks branch based on `6975240`. Files in
+  `.build/evidence/gpu-checks/{ready,verified,busy,mixed,one,many,none}-*.png`
+  and `.build/evidence/gpu-checks/.taste-skill/look/*.jpg` check the desktop
+  and mobile layouts, direction selection, memory pressure and device counts
+  from 320 to 1440 pixels. The local manager fixture replays EPYC measurements
+  for verified and busy states and uses synthetic edge cases. Privacy review
+  found GPU models, PCI addresses, rates and times only, with no credentials,
+  host addresses, personal data or workload prompts. Keep local and regenerate
+  when the checks or layout change.
+
 - 2027-01-01. Refreshed private Chromium captures at `4783f9f` to check GPU
   assignment, workstation editing and seat selection after the MiniMax H3
   changes. Files in `.build/evidence/profile-editor/{existing,new,devices}-{1440,900,390,320}.png`

@@ -1,0 +1,13 @@
+@page "/settings/gpu-checks"
+@inject Appliance Device
+<PageTitle>P2P and GPU Unlock · Xur</PageTitle>
+@if (Device.Installer)
+{
+    <h1>P2P and GPU Unlock</h1>
+    <p>GPU checks are available after installation.</p>
+}
+else
+{
+    <HeadContent><link rel="stylesheet" href="/@Assets["gpu-checks.css"]" /></HeadContent>
+    <GpuCheckPanel @rendermode="RenderMode.InteractiveServer" />
+}

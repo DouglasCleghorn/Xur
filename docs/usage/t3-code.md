@@ -14,9 +14,9 @@ Xur does not proxy its HTTP or WebSocket connections.
    connection and account controls appear when it finishes.
 2. Auto-run is enabled by default. On first start, T3's native installer downloads the latest stable version into
    the persistent home volume. This needs internet access; workload logs show
-   installation progress and any download errors. Later starts launch the saved
-   installation immediately. Use T3's update controls to update the server;
-   harnesses and development tools check for updates in the background.
+   installation progress and any download errors. On later starts Xur checks
+   for a compatible [launcher update](#updates) before starting the saved server.
+   Harnesses and development tools check for updates in the background.
 3. Install the T3 Code app on your device, then return to Xur's
    **T3 Code → Create pairing link**. Paste the link into **Add environment** in
    the app, or scan the QR code on your phone. Each link is single-use and expires
@@ -353,8 +353,21 @@ Project-specific SDKs and browser downloads can be installed separately.
 Use T3's sidebar update button or **Settings → Environments → Update server**.
 Xur runs T3 under its native service launcher, so T3 can download, verify and
 activate the requested release, restart the server and reconnect your client.
-Finish active coding work first: a server update can interrupt agents and terminals.
+Finish active coding work first. A server update can interrupt agents and terminals.
 No new Xur release or container rebuild is needed for normal T3 updates.
+
+If T3 refuses an update because its **service launcher is too old**, finish active
+work, turn **Auto-run** off, wait for **Disabled**, then turn it on again while
+online. After reconnecting, retry **Update server**. The same launcher check
+runs when an enabled T3 service starts after reboot.
+
+On Host and DinD, Xur checks the saved server's Stable or Nightly track and
+uses a newer compatible launcher when available. This can add download time
+to startup. The launcher runs the server version you selected in T3. Updating
+the launcher alone leaves the server database and pairings in place.
+If the check times out, fails or runs offline, Xur can reuse a verified
+launcher or the one bundled with the saved server. Check the workload logs
+for the result. T3 handles pending updates and rollback itself.
 
 Older Xur containers ran `t3 start` directly. T3 deliberately disables remote
 self-updates for foreground servers, so its update dialog reported that the
@@ -368,10 +381,10 @@ Xur checks compatibility and adopts that selection into T3's native
 `runtime/service-state.json`. Afterwards that state is authoritative, including
 pending update and rollback records. Restarts and replacement containers preserve
 it even if the CLI symlink still points at an older release. All runtime and update
-state is in the persistent volume and writable by the workload user. Xur does not
-run a competing `t3 update` in the background. The native
-installer checks the downloaded archive against upstream release checksums and
-keeps its local web assets and dependency notices.
+state is in the persistent volume and writable by the workload user. The
+launcher cache lives under `/home/node/.t3/runtime/xur-launcher/`. T3's native
+installer and updater verify downloaded archives against upstream checksums
+and keep their local web assets and dependency notices.
 
 In container mode, Podman owns the container lifecycle; no nested systemd service is required. The
 outer container is privileged for rootless DinD. Full host access additionally
@@ -398,11 +411,12 @@ to a release that cannot preserve it. See the [runtime implementation notes](../
 ## Validation
 
 Automated tests cover recipe validation, single-server selection, persistent
-storage reuse, initial installation, updater selection across replacement
-launchers, offline restart, direct IPv4/hostname and IPv6 links, pairing responses
-and rollback compatibility. The optional native service contract check runs the
-actual upstream supervisor with synthetic server children to verify IPC update
-handoff, commit, database rollback, shutdown and restart persistence:
+storage reuse, initial installation, launcher refresh across Host and DinD,
+download timeouts, incompatible releases, offline restart, direct IPv4/hostname
+and IPv6 links, pairing responses and rollback compatibility. The optional
+native service contract check runs the actual upstream supervisor with
+synthetic server children to verify IPC update handoff, commit, database
+rollback, shutdown and restart persistence.
 
 ```sh
 python3 -B tests/Xur.Integration.Tests/t3-service-native.py /path/to/installed/t3

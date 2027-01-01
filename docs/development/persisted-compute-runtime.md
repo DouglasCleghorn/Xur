@@ -27,18 +27,33 @@ setting through `POST /api/t3-code/enabled`. The runtime reports actual state an
 errors separately from intent. The page has no profile lifecycle controls or
 link to a separate workload manager. Direct T3 connections still use port 3773.
 
-Every container start launches independent background update jobs for T3 Code,
-Codex, Claude Code, OpenCode, GitHub CLI (`gh`), uv and the agent utility bundle. An installed T3 server starts immediately;
-only a missing T3 executable requires its initial install before launch. The
-other CLIs install in parallel and become available as their installers finish.
-A background T3 update takes effect on the next start. Pairing and other CLI
-calls do not run updates. An agent restart that adopts a healthy container does
-not count as a container start.
+Host and DinD use the same T3 startup script. The first launch adopts the
+installed runtime after T3 checks the database and launcher protocol. On later
+starts, the script reads the selected server from `runtime/service-state.json`.
+For a settled Stable or Nightly installation that accepts launcher protocol 4,
+it runs T3's own `update` command on that track before starting the supervisor.
+The command has a 45-second timeout and a five-second kill grace period.
+Pairing, setup commands and agent restarts that adopt a running instance
+skip this check.
+
+Each attempt runs as the workload user with a fresh temporary `T3CODE_HOME`,
+`--base-dir` and install bin directory under `runtime/xur-launcher/<track>`.
+This keeps downloads and cleanup separate from the server's installed
+versions, CLI and selection. Xur moves a newer launcher into the persistent
+`verified/` directory only after the install succeeds, its completion marker
+matches and T3's preflight confirms the version and protocol against the
+real database. Xur repeats the preflight before reusing it. The launcher
+runs with the original home and starts the selected server. T3 retains
+ownership of server updates, database backups and rollback. Pending,
+failed and rolled-back records go directly to the selected runtime.
+If refreshing fails, startup falls back to a compatible cached launcher or
+the selected runtime. The workload logs report failures without updater output.
 
 The first installation uses the official scripts at `t3.codes/install.sh`,
 `chatgpt.com/codex/install.sh`, `claude.ai/install.sh` and
-`opencode.ai/v2/install`. Subsequent starts use `t3 update --yes`, the Codex
-installer, `claude update` and `opencode upgrade`. No release versions are pinned.
+`opencode.ai/v2/install`. The Codex installer, `claude update`, `opencode upgrade`,
+GitHub CLI (`gh`), uv and agent utility updates run independently in the
+background on subsequent starts. No release versions are pinned.
 Installed binaries, update selections and account state stay in the writable
 home volume. Update failures are logged without stopping an installed server.
 An unavailable first T3 installation fails startup and can be retried.
