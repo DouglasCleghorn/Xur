@@ -134,6 +134,9 @@ static partial class StreamingClientTests
             await Seats(root,catalog,check);
             var fake = new Commands();
             await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,account);
+            bool NativeLaunch(string[] arguments, params string[] clientArgs) =>
+                arguments.SkipWhile(a=>a.StartsWith("--",StringComparison.Ordinal)).SequenceEqual(
+                    ["/usr/bin/env",account.Home+MoonlightPackage.Directory+"/current/usr/bin/moonlight",..clientArgs]);
             var prepare=fake.Calls.Single(a=>a.Contains(MoonlightPackage.Prepare));
             check(prepare.Contains("--wait") && !prepare.Contains("--property=PAMName=login") &&
                 prepare[^2]==account.Home+MoonlightPackage.Directory && prepare[^1]=="""{"device":"/dev/dri/card1"}""" &&
@@ -141,6 +144,9 @@ static partial class StreamingClientTests
                 fake.Calls.Last(a=>a.Contains("stream")).Contains("Steam Big Picture"),"Preparation and playback use the same dedicated, restricted account");
             check(Direct(fake.Calls.Single(a=>a.Contains("list")),w) && Direct(fake.Calls.Single(a=>a.Contains("stream")),w) &&
                 NoDesktop(fake),"Native app listing and playback use the same card without a compositor or desktop services");
+            check(NativeLaunch(fake.Calls.Single(a=>a.Contains("list")),"list",External.Address) &&
+                NativeLaunch(fake.Calls.Single(a=>a.Contains("stream")),External.StreamArguments()),
+                "Listing and streaming start a host executable and pass the private Moonlight path and arguments intact");
             await NativeCommands(root,w,check);
             await Handoff(root,w,fake,check);
             fake = new Commands { Paired=false };
@@ -150,6 +156,8 @@ static partial class StreamingClientTests
             fake = new Commands();
             var moved=Gpu with {Cards=["/dev/dri/card0","/dev/dri/card12"], Displays=["card12-DP-1"]};
             await new StreamingClientRuntime(fake.Run).Launch(w with {Moonlight=new()},moved,account);
+            check(NativeLaunch(fake.Calls.Single(a=>a.Contains("--unit="+StreamingClientRuntime.Unit(w)))),
+                "The picker never asks systemd to execute a home directory binary directly");
             check(!fake.Calls.Any(a=>a.Contains("list")||a.Contains("stream")) && NoDesktop(fake) &&
                 fake.Calls.Single(a=>a.Contains(MoonlightPackage.Prepare))[^1]=="""{"device":"/dev/dri/card12"}""" &&
                 Direct(fake.Calls.Single(a=>a.Contains("--unit="+StreamingClientRuntime.Unit(w))),w,12),
