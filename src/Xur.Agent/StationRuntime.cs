@@ -46,15 +46,18 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
             await Run("systemd-run",SessionArguments(w,gpu,uid,home));
         }
         if(existing?.State=="running")await StationPower.Apply(user,headless);
+        var retriedShell=false;
         for(var n=0;n<90;n++)
         {
             var instance=await Inspect(w);
             if(instance?.State!="running")throw new InvalidOperationException("The workstation exited. Open its logs for details.");
             var identity=HostAccount.Require(user);
-            var processes=identity.Processes();
+            var processes=identity.SessionProcesses();
             if(headless && processes.Contains("kwin_wayland"))
             {
                 if(!await StationVirtualDisplay.TryStart(w.Id,user,identity.Uid.ToString())){await Task.Delay(1000);continue;}
+                if(!retriedShell && !processes.Contains("plasmashell"))
+                    retriedShell=await RetryFailedShell(user,identity.Uid);
             }
             if(processes.Contains("plasmashell") && processes.Contains("kwin_wayland") && !processes.Contains("ksplashqml"))
             {
@@ -65,14 +68,34 @@ public sealed class StationRuntime(DisplayConsoles? consoles=null)
         }
         throw new InvalidOperationException("The desktop did not become ready. Open its logs, then resume or stop it.");
     }
+
+    // On first login Plasma can exhaust its restart limit trying to place a
+    // panel before KWin has an output. Retry once after the virtual monitor is ready.
+    internal static async Task<bool> RetryFailedShell(string user,uint uid,Func<string,string[],int,Task<ProcessResult>>? runner=null)
+    {
+        Task<ProcessResult> Shell(string action)
+        {
+            string[] args=["-u",user,"--","env","XDG_RUNTIME_DIR=/run/user/"+uid,"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/"+uid+"/bus",
+                "systemctl","--user",action,"plasma-plasmashell.service"];
+            return runner!=null?runner("runuser",args,10):Processes.Run("runuser",args,10);
+        }
+        if((await Shell("is-failed")).ExitCode!=0)return false;
+        if((await Shell("reset-failed")).ExitCode!=0 || (await Shell("start")).ExitCode!=0)
+            throw new InvalidOperationException("Plasma could not start on the virtual display. Open the workstation logs and retry.");
+        return true;
+    }
     public async Task Stop(Workload w)
     {
         var user=User(w);StationAccounts.ValidateForStop(w);
         await StationStreaming.Stop(w.Id);
         await StationVirtualDisplay.Stop(w.Id);
         await Processes.Run("systemctl",["stop",Unit(w)],45);
-        await SeatSession.Release(w);
-        if(HostAccount.Find(user)==null)return;
+        if(!await SeatSession.Release(w))
+        {
+            // A retry may still have a verified disposable account to remove.
+            await accounts.RemoveTemporary(w);
+            return;
+        }
         const string legacy="/etc/plasmalogin.conf.d/90-xur-workstation.conf";
         if(File.Exists(legacy)&&File.ReadAllText(legacy).Contains("User="+user+"\n"))FileCleanup.DeleteIfPresent(legacy);
         await Run("runuser",["-u",user,"--","/bin/bash","-c","rm -f -- \"$HOME/.config/systemd/user/plasma-kwin_wayland.service.d/90-xur-headless.conf\" \"$HOME/.config/environment.d/90-xur-gpu.conf\""]);

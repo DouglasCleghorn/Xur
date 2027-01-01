@@ -118,10 +118,16 @@ Temporary user, and Add user.
 Add user asks for a display name and creates an ordinary local account with a
 persistent home under `/var/home`; changing profiles or deleting a saved profile
 does not remove it. Steam logins and desktop files follow the selected user.
-Accounts with an existing active session must sign out before Xur starts their
-station. User identity includes both account name and UID and is rechecked before
-applying; selecting another user restarts the station while unchanged model
-instances stay running. New temporary sessions use a separate account/home that
+Sign out of other logins for the selected account before starting a workstation.
+Xur applies device restrictions to the account's systemd user slice, so desktop
+services must finish exiting too. If they are still stopping, wait a moment and
+choose **Resume**. System services such as native T3 Code can share the numeric
+UID in a separate slice and keep running across profile changes. Xur targets
+the login on the workstation's registered seat when unloading it.
+
+Xur rechecks the account name and UID before applying a profile. Selecting
+another user restarts the station while unchanged model instances stay running.
+New temporary sessions use a separate account/home that
 is removed after unload and recreated on the next start, including after reboot.
 Pre-update workstation profiles keep their original account and runtime
 fingerprint, shown as Existing workstation user until an explicit selection.

@@ -97,6 +97,7 @@ await StationGraphicsTests.Run(Check);
 await StationScreenshotTests.Run(Check);
 await WorkstationPreviewEndpointTests.Run(Check);
 await StationUnitsTests.Run(Check);
+await SeatSessionTests.Run(Check);
 await HeadlessStationTests.Run(Check);
 await ModelLabTests.Run(Check);
 await ModelLabApiTests.Run(Check);

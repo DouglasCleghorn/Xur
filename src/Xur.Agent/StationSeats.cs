@@ -15,6 +15,21 @@ public static class StationSeats
     public static string Seat(string id)=>"seat-xur-"+Canonical.Hash(id)[..12];
     public static string Physical(string id)=>"xur/"+Seat(id);
     public static bool Registered(string id)=>File.Exists(Root+"/"+id+".json");
+    internal static HostAccount? RegisteredAccount(Workload w,string root=Root,Func<string,HostAccount?>? lookup=null)
+    {
+        Session? session;
+        try { session=JsonSerializer.Deserialize<Session>(File.ReadAllText(Path.Combine(root,w.Id+".json"))); }
+        catch(FileNotFoundException){return null;}
+        catch(DirectoryNotFoundException){return null;}
+        var user=StationAccounts.Username(w);
+        if(session?.Workload.Id!=w.Id || session.Workload.Recipe.Kind!=w.Recipe.Kind ||
+            StationAccounts.Username(session.Workload)!=user || session.Uid is <1000 or >=65534)
+            throw new InvalidOperationException("Display seat ownership changed. Stop was blocked.");
+        var account=(lookup??HostAccount.Find)(user);
+        if(account is {} identity && identity.Uid!=session.Uid)
+            throw new InvalidOperationException("Display user identity changed. Stop was blocked.");
+        return account;
+    }
     internal static Workload[] ProfileSeats()=>File.Exists(Intent)?JsonSerializer.Deserialize<Workload[]>(File.ReadAllText(Intent))!:[];
     static Session[] Sessions(string pattern="*.json")
     {

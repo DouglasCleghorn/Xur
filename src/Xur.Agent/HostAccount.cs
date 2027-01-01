@@ -22,10 +22,18 @@ internal readonly record struct HostAccount(uint Uid, uint Gid)
     public static HostAccount Require(string name) => Find(name) ??
         throw new InvalidOperationException("The workstation user is unavailable.");
 
+    // A system service or container can share the numeric UID. The display,
+    // logind scopes and Plasma's user-manager children live in the user slice.
+    // Account deletion still needs the unfiltered set of processes.
+    public HashSet<string> SessionProcesses(string proc = "/proc") =>
+        ReadProcesses(proc, $"/user.slice/user-{Uid}.slice");
+
+    public HashSet<string> Processes(string proc = "/proc") => ReadProcesses(proc, null);
+
     // Match pgrep -u (effective UID) and -x (exact process name). Read both
     // from one status file. Processes can exit during enumeration. Permission
     // failures or malformed credentials must block a release or account removal.
-    public HashSet<string> Processes(string proc = "/proc")
+    HashSet<string> ReadProcesses(string proc, string? slice)
     {
         using var span = RequestTrace.Source.StartActivity("Read account processes");
         HashSet<string> names = new(StringComparer.Ordinal);
@@ -39,10 +47,17 @@ internal readonly record struct HostAccount(uint Uid, uint Gid)
                     .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (ids is not {Length: 5} || !uint.TryParse(ids[2], out var effective))
                     throw new IOException("Could not verify process ownership.");
-                if (effective == Uid) names.Add(status.First(s => s.StartsWith("Name:", StringComparison.Ordinal))[5..].Trim());
+                if (effective != Uid) continue;
+                if (slice != null)
+                {
+                    var group = File.ReadAllLines(Path.Combine(path, "cgroup"))
+                        .FirstOrDefault(line => line.StartsWith("0::/", StringComparison.Ordinal))
+                        ?? throw new IOException("Could not verify the process's systemd slice.");
+                    var scope = group[3..];
+                    if (scope != slice && !scope.StartsWith(slice + "/", StringComparison.Ordinal)) continue;
+                }
+                names.Add(status.First(s => s.StartsWith("Name:", StringComparison.Ordinal))[5..].Trim());
             }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
             catch (IOException) when (!Directory.Exists(path)) { }
         }
         return names;

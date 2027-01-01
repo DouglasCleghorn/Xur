@@ -56,8 +56,8 @@ public static class StationStreaming
     // Sunshine also logs to stdout, which the transient service sends to journald.
     // Discard its duplicate file stream. The pinned version reports a harmless
     // rotation warning for /dev/null; it runs as the unprivileged station user.
-    public static string Configuration(Workload w,GpuDevice gpu,string path,int port=47989)=>
-        $"sunshine_name = {string.Concat(w.Name.Where(c=>!char.IsControl(c)))}\nport = {port}\naddress_family = both\norigin_web_ui_allowed = pc\nupnp = disabled\nlan_encryption_mode = 2\nwan_encryption_mode = 2\nsystem_tray = disabled\nmin_log_level = info\ncapture = kwin\nencoder = {(gpu.Vendor=="NVIDIA"?"nvenc":gpu.Vendor=="AMD"?"":gpu.Vendor=="Intel"?"vaapi":"software")}\nadapter_name = {gpu.Nodes.FirstOrDefault()??""}\n"+
+    public static string Configuration(Workload w,GpuDevice gpu,string path,int port=47989,bool useVulkan=false)=>
+        $"sunshine_name = {string.Concat(w.Name.Where(c=>!char.IsControl(c)))}\nport = {port}\naddress_family = both\norigin_web_ui_allowed = pc\nupnp = disabled\nlan_encryption_mode = 2\nwan_encryption_mode = 2\nsystem_tray = disabled\nmin_log_level = info\ncapture = kwin\nencoder = {(gpu.Vendor=="NVIDIA"?(useVulkan?"vulkan":"nvenc"):gpu.Vendor=="AMD"?"":gpu.Vendor=="Intel"?"vaapi":"software")}\nadapter_name = {gpu.Nodes.FirstOrDefault()??""}\n"+
         $"file_apps = {path}/apps.json\nfile_state = {path}/state/sunshine_state.json\ncredentials_file = {path}/state/credentials.json\npkey = {path}/key.pem\ncert = {path}/cert.pem\nlog_path = /dev/null\n";
     public static string Applications(bool headless,string helper)
     {
@@ -105,7 +105,11 @@ public static class StationStreaming
         await Run("chown",["root:"+gid,path+"/key.pem"]);
         if(!File.Exists(path+"/manager.json"))
         {await File.WriteAllTextAsync(path+"/manager.json",JsonSerializer.Serialize(new Credentials(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)))));File.SetUnixFileMode(path+"/manager.json",(UnixFileMode)384);}
-        await File.WriteAllTextAsync(path+"/sunshine.conf",Configuration(w,gpu,path,port));
+        // An agent restart can adopt an already healthy Vulkan invocation.
+        // Each new stream starts by requesting NVENC on NVIDIA.
+        var config=path+"/sunshine.conf";
+        var useVulkan=running && gpu.Vendor=="NVIDIA" && File.Exists(config) && File.ReadLines(config).Contains("encoder = vulkan");
+        await File.WriteAllTextAsync(config,Configuration(w,gpu,path,port,useVulkan));
         if(gpu.Displays is not {Length:>0})await File.WriteAllTextAsync(path+"/headless","");else FileCleanup.DeleteIfPresent(path+"/headless");
         await StationDisplay.Install();
         await File.WriteAllTextAsync(path+"/apps.json",Applications(gpu.Displays is not {Length:>0},StationDisplay.ExecutablePath));
@@ -141,7 +145,18 @@ public static class StationStreaming
         for(var attempt=0;attempt<30;attempt++)
         {
             var observed=await CaptureHealth(w.Id);
+            if(observed.RetryVulkan && !running && !useVulkan && gpu.Vendor=="NVIDIA")
+            {
+                // Keep the same GPU, device allowlist and capture permissions.
+                // A new invocation must pass the explicit Vulkan health check.
+                useVulkan=true;
+                await File.WriteAllTextAsync(config,Configuration(w,gpu,path,port,useVulkan));
+                if((await Processes.Run("systemctl",["restart",Unit(w.Id)],20)).ExitCode!=0)
+                    await FailStart("NVENC rejected the assigned GPU and Sunshine could not restart with Vulkan.");
+                continue;
+            }
             if(observed.Error!=null)await FailStart(observed.Error);
+            if(!observed.Ready){await Task.Delay(1000);continue;}
             try
             {
                 using var authenticated=Client(w.Id);var check=await authenticated.GetAsync("api/config");
@@ -157,13 +172,23 @@ public static class StationStreaming
     static async Task<string[]> StreamDeviceArguments(GpuDevice gpu)=>StationDeviceAccess.Nodes(gpu)
         .Concat(gpu.Vendor=="NVIDIA"?await NvidiaDevice.WorkstationNodes(gpu):[]).Concat(new[]{"/dev/uinput","/dev/uhid"}).Distinct()
         .Select(n=>"--property=DeviceAllow="+n+" rw").ToArray();
-    static async Task<(bool Ready,string? Error)> CaptureHealth(string id)
+    static async Task<(bool Ready,string? Error,bool RetryVulkan)> CaptureHealth(string id)
     {
         var (invocation,result)=await SystemServices.ServiceResult(Unit(id));
         var expected=File.ReadLines(Folder(id)+"/sunshine.conf").FirstOrDefault(l=>l.StartsWith("encoder = "))?[10..];
-        if(!Regex.IsMatch(invocation,@"^[0-9a-f]{32}$"))return(false,"Sunshine is not running. Open workstation logs for details.");
+        if(!Regex.IsMatch(invocation,@"^[0-9a-f]{32}$"))return(false,"Sunshine is not running. Open workstation logs for details.",false);
         var log=await Processes.Run("journalctl",["_SYSTEMD_INVOCATION_ID="+invocation,"--no-pager","--output=cat","--grep=Found H.264 encoder:|Unable to initialize capture method|Fatal: Unable to find display or encoder|Couldn't find any working encoder matching|OpenEncodeSessionEx failed|Couldn't open:.*Permission denied|Couldn't open DRM FD for CUDA device","--lines=30"],5);
-        return EncodingHealth(log,expected,result);
+        return CheckStartup(log,expected,result);
+    }
+    const string NvencFailure="NVIDIA could not open an NVENC session on the assigned GPU. Open workstation logs and download Diagnostics for the driver and device mapping.";
+    internal static (bool Ready,string? Error,bool RetryVulkan) CheckStartup(ProcessResult log,string? expected,string result)
+    {
+        var health=EncodingHealth(log,expected,result);
+        var retry=expected=="nvenc" && result=="success" && health.Error==NvencFailure &&
+            log.StandardOutput.Contains("OpenEncodeSessionEx failed: unsupported device (2)") &&
+            log.StandardOutput.Contains("Couldn't find any working encoder matching [nvenc]") &&
+            !log.StandardOutput.Contains("Fatal: Unable to find display or encoder");
+        return(health.Ready,health.Error,retry);
     }
     public static (bool Ready,string? Error) EncodingHealth(ProcessResult journal,string? expected,string result="")
     {
@@ -185,7 +210,7 @@ public static class StationStreaming
         // automatic selection must reach a successful hardware result or a fatal error.
         var selectedFailed=expected!=""&&log.Contains("Couldn't find any working encoder matching");
         var fatal=log.Contains("Fatal: Unable to find display or encoder");
-        if((selectedFailed||fatal)&&log.Contains("OpenEncodeSessionEx failed"))return(false,"NVIDIA could not open an NVENC session on the assigned GPU. Open workstation logs and download Diagnostics for the driver and device mapping.");
+        if((selectedFailed||fatal)&&log.Contains("OpenEncodeSessionEx failed"))return(false,NvencFailure);
         if(selectedFailed)return(false,"Sunshine could not initialize the selected encoder. Streaming has not become ready; open workstation logs for details.");
         if(fatal)return(false,"Sunshine could not capture this desktop or initialize its encoder. Open workstation logs for details.");
         if(result.Length>0&&result!="success")return(false,"Sunshine exited with result "+result+". Open workstation logs for details.");
