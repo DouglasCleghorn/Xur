@@ -76,16 +76,22 @@ internal sealed partial class StreamingClientRuntime(Func<string, string[], int,
         return (await SystemServices.Inspect(unit,false,runner))?.GetValueOrDefault("LoadState")=="not-found";
     }
 
-    public async Task<RuntimeInstance> Start(Workload w, GpuDevice gpu)
+    public async Task<RuntimeInstance> Start(Workload w, GpuDevice gpu, Func<Task>? handoff = null)
     {
         await StopUnits(w);
         var user = await SeatSession.PrepareAccount(w);
         try
         {
-            await SeatSession.Acquire(w,gpu,user);
             if ((await Run("restorecon",[user.Home],120)).ExitCode!=0)
                 throw new InvalidOperationException("Could not prepare the streaming client home directory.");
-            await Launch(w,gpu,user);
+            // Console launches keep the display and controls through a long
+            // first install. Only the final native process needs its seat.
+            if (handoff == null) await SeatSession.Acquire(w,gpu,user);
+            await Launch(w,gpu,user,handoff == null ? null : async () =>
+            {
+                await handoff();
+                await SeatSession.Acquire(w,gpu,user);
+            });
             return await Inspect(w) is {State:"running"} client ? client :
                 throw new InvalidOperationException("The streaming client exited during startup. Check the client logs.");
         }
@@ -102,7 +108,7 @@ internal sealed partial class StreamingClientRuntime(Func<string, string[], int,
         await SeatSession.Release(w);
     }
 
-    internal async Task Launch(Workload w, GpuDevice gpu, StationAccount user)
+    internal async Task Launch(Workload w, GpuDevice gpu, StationAccount user, Func<Task>? handoff = null)
     {
         var card = DisplayCard(gpu);
         var account = Account(w,user);
@@ -110,13 +116,15 @@ internal sealed partial class StreamingClientRuntime(Func<string, string[], int,
         var root = user.Home + (steamLink ? SteamLinkPackage.Directory : MoonlightPackage.Directory);
         var prepare = steamLink ? SteamLinkPackage.Prepare : MoonlightPackage.Prepare;
         var prepared = await Run("systemd-run", [..account, "--unit="+PrepareUnit(w),
+            ..(handoff == null ? Array.Empty<string>() : ["--property=DevicePolicy=closed"]),
             "--description=Prepare Xur "+w.Recipe.Name, "--wait", "--property=RuntimeMaxSec=1200", "/bin/bash", "-c", prepare,
             "xur", root, JsonSerializer.Serialize(new { device = card })], 1210);
         if (prepared.ExitCode != 0)
             throw new InvalidOperationException(steamLink
-                ? "Could not prepare Steam Link. Check the client logs, Flatpak, Flathub access and free space, then resume."
-                : "Could not prepare the native Moonlight client. Check the client logs, Fedora repositories and free space, then resume.");
+                ? "Could not prepare Steam Link. Check Flatpak, Flathub access and free space, then try again."
+                : "Could not prepare Moonlight. Check Fedora repository access and free space, then try again.");
 
+        if (handoff != null) await handoff();
         var session = Session(w,gpu,user,account,card,root);
         if (steamLink)
             await StartClient(w,session,SteamLinkPackage.Arguments(w.SteamLinkAutoConnect));
@@ -131,6 +139,6 @@ internal sealed partial class StreamingClientRuntime(Func<string, string[], int,
             throw new InvalidOperationException($"Could not start {w.Recipe.Name} on the assigned DRM card. Check the client logs.");
         await Task.Delay(800);
         if (!await SystemServices.Active(Unit(w),runner))
-            throw new InvalidOperationException($"{w.Recipe.Name} closed during KMSDRM startup. Check the display, GPU driver and client logs, then resume.");
+            throw new InvalidOperationException($"{w.Recipe.Name} closed during KMSDRM startup. Check the display, GPU driver and client logs, then try again.");
     }
 }

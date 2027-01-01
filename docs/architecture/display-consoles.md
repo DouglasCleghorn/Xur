@@ -46,6 +46,21 @@ closed. Unloading the profile clears the marker. In a mixed profile the
 remaining sessions keep their device boundaries, including reservations for
 disconnected or stopped peers.
 
+The installed [Thin clients menu](../usage/console-menu.md#thin-clients) uses
+the same native clients. It prepares packages under the private client account
+before releasing the console. A local launch reserves its GPU during setup,
+then uses the live seat registration in `/run/xur/seats` until the client
+exits. The profile planner sees those reservations when checking a proposed
+change and excludes them from its stop list. The agent merges them with
+profile seats during device reconciliation without writing them into the
+profile seat file or creating a profile boot marker.
+
+Control stores an opt-in startup choice per app with the last attempted
+boot ID. When starting both apps, it starts the seat with dedicated input
+first so the other session can take the remaining devices. The launcher
+checks current console permissions, connected outputs, seat ownership and
+active workload reservations again at startup.
+
 The agent manages a small kmscon child per unassigned display adapter. It uses
 DRM 2D software rendering, without an idle desktop or 3D compositor. Outputs on
 the same card clone the menu. Connected DRM cards are discovered through the

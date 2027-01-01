@@ -124,13 +124,13 @@ public static class LocalConsole
     }
     public static string[] RootOptions(bool installer=false) => installer
         ? ["Setup and installation", "Network settings", "Hardware", "Logs", "Power"]
-        : ["Status and login", "Tailscale QR", "Network settings", "Hardware", "Logs", "Updates", "Power", "Server name", "Local setup", "Switch profile"];
+        : ["Status and login", "Tailscale QR", "Network settings", "Hardware", "Logs", "Updates", "Power", "Server name", "Local setup", "Switch profile", "Thin clients"];
     static string[] Options => RootOptions(appliance?.Installer==true);
     static string[] CurrentOptions => view=="maintenance" ? maintenance!.Options.Select(o=>o.Display).ToArray() : Options;
     public static bool ViewingMaintenance { get {lock(Sync)return view=="maintenance";} }
     static bool Plain => Environment.GetEnvironmentVariable("XUR_CONSOLE") == "stdio";
     public static string Menu(bool installer=false) => "\n"+string.Join('\n',RootOptions(installer).Select((label,i)=>$"{i+1}. {label}"))+"\n0. Exit\nSelection: ";
-    public static char RootKey(int index,bool installer=false) => (installer ? "ij45w" : "12j45uwmif")[index];
+    public static char RootKey(int index,bool installer=false) => (installer ? "ij45w" : "12j45uwmifc")[index];
 
     public static async Task Start(Appliance app, Bootstrap auth)
     {

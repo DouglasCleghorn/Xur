@@ -43,6 +43,20 @@ public sealed partial class ProfileManager
             throw new InvalidOperationException(StationDevicePolicy.HubConflict);
     }
 
+    async Task ValidateLoad(Profile target,RuntimeObservation observed)
+    {
+        ProfilePolicy.Validate(target,observed);
+        if(observed.ConsoleClients is {Length:>0} clients && target.Workloads.Any(w=>w.Recipe.UsesSeat))
+        {
+            ThinClients.CheckProfile(target.Workloads,clients);
+            var current=store.Get<Profile>("active","current")?.Workloads??[];
+            var devices=inventory==null?new StationDeviceInventory([],[],[]):await inventory();
+            ThinClients.CheckHandoff([..current,..clients],[..target.Workloads,..clients],devices,protectClientsOnly:true);
+        }
+        else await ValidateSeatOverlap(target);
+        await ValidateUsers(target);
+    }
+
     public async Task<SeatDefinition> SaveSeat(string? id,long revision,string name,string gpu,string[] usb,string[] controllers)
     {
         await gate.WaitAsync();

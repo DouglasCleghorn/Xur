@@ -1,5 +1,10 @@
 # Play on a Xur Steam Link client
 
+To play without creating a profile, choose
+[Thin clients → Steam Link](console-menu.md#thin-clients) on the installed
+console. Follow the pairing steps in Steam Link. Use the profile setup below
+to include Steam Link in a saved group of workloads.
+
 Use **Steam Link client** to play games from a PC running
 [Steam Remote Play](https://store.steampowered.com/remoteplay) on a TV or
 monitor connected to Xur. Steam Link runs fullscreen directly on the selected
