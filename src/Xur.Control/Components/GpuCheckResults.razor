@@ -1,0 +1,164 @@
+@using static Xur.Domain.GpuCheckState
+<div class="gpu-test-board" aria-busy="@(Busy ? "true" : "false")">
+    <section class="peer-test" aria-labelledby="peer-title">
+        <header>
+            <h2 id="peer-title">Peer access (P2P)</h2>
+            @if (Report.Results is { Peers.Length: > 0 } result)
+            {
+                <span class="@SummaryClass(result.Peers.Select(p => p.State))">@result.Peers.Count(p => p.State == Passed) of @result.Peers.Length passed</span>
+            }
+        </header>
+        @if (Report.Devices.Length < 2)
+        {
+            <p>Peer access needs at least two NVIDIA GPUs. You can still test GPU Unlock.</p>
+        }
+        else
+        {
+            <p>Each row tests access to the GPUs across the top.</p>
+            <div class="peer-scroll">
+                <table aria-label="Direct peer reads and writes from each row GPU to each column GPU">
+                    <thead>
+                        <tr>
+                            <th scope="col">From</th>
+                            @foreach (var device in Report.Devices)
+                            {
+                                <th scope="col">@device.Label</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var from in Report.Devices)
+                        {
+                            <tr>
+                                <th scope="row">@from.Label</th>
+                                @foreach (var to in Report.Devices)
+                                {
+                                    var pair = peers.GetValueOrDefault((from.Pci, to.Pci));
+                                    <td>
+                                        @if (from.Pci == to.Pci)
+                                        {
+                                            <span class="peer-self" aria-label="Same GPU">—</span>
+                                        }
+                                        else if (pair != null)
+                                        {
+                                            <button class="peer-tile @Tone(pair.State)" aria-pressed="@(selected == pair ? "true" : "false")"
+                                                    aria-label="@($"{from.Label} accessing {to.Label}, {Status(pair.State)}")"
+                                                    title="@pair.Detail" @onclick="() => selected = pair">
+                                                @Mark(pair.State)
+                                            </button>
+                                        }
+                                        else
+                                        {
+                                            <span class="peer-tile peer-empty" aria-label="@(Busy ? "Checking" : "Not tested")">@(Busy ? "…" : "·")</span>
+                                        }
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="peer-detail" role="status">
+                @if (selected != null)
+                {
+                    <strong class="@Tone(selected.State)">@Label(selected.From) accessing @Label(selected.To) · @Status(selected.State)</strong>
+                    <span>@selected.Detail</span>
+                }
+                else
+                {
+                    <strong>@(Report.Devices.Length * (Report.Devices.Length - 1)) directions</strong>
+                    <span>Each GPU must read and write its peer’s memory correctly.</span>
+                }
+            </div>
+        }
+    </section>
+    <section class="unlock-test" aria-labelledby="unlock-title">
+        <header>
+            <h2 id="unlock-title">GPU Unlock</h2>
+            @if (Report.Results is {} data)
+            {
+                <span class="@SummaryClass(data.Unlock.Select(c => c.State))">@data.Unlock.Count(c => c.State == Passed) of @data.Unlock.Length verified</span>
+            }
+        </header>
+        <p>BF16 operations per SM cycle. The stock limit is 512.</p>
+        <ul class="unlock-list">
+            @foreach (var device in Report.Devices)
+            {
+                var check = Report.Results?.Unlock.Single(c => c.Pci == device.Pci);
+                var name = MultipleModels ? device.Name + " · " + device.Pci : device.Pci;
+                <li>
+                    <div class="check-card">
+                        <strong>@device.Label</strong>
+                        <span>@name</span>
+                    </div>
+                    <div class="check-rate">
+                        <div class="check-reading @Tone(check?.State)">
+                            <span>@(check?.State == Passed ? "Above stock" : check != null ? Status(check.State) : Busy ? "Checking…" : "Not tested")</span>
+                            @if (check?.OperationsPerCycle is double rate)
+                            {
+                                <strong>@rate.ToString("0.#")</strong>
+                            }
+                        </div>
+                        @if (check == null || check.OperationsPerCycle.HasValue)
+                        {
+                            <div class="check-track" aria-hidden="true">
+                                @if (check?.OperationsPerCycle is double value)
+                                {
+                                    <span class="@Tone(check.State)" style="width:@Width(value)"></span>
+                                }
+                            </div>
+                        }
+                    </div>
+                    @if (check is { State: not Passed } && SharedReason == null)
+                    {
+                        <span class="check-reason">@check.Detail</span>
+                    }
+                </li>
+            }
+        </ul>
+        @if (SharedReason != null)
+        {
+            <p class="check-advice">@SharedReason</p>
+        }
+        else if (Report.Results == null || Report.Results.Unlock.Any(x => x.OperationsPerCycle.HasValue))
+        {
+            <div class="check-key"><span aria-hidden="true"></span>Stock limit</div>
+        }
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GpuCheckReport Report { get; set; } = null!;
+    [Parameter] public bool Busy { get; set; }
+
+    Dictionary<(string, string), GpuPeerCheck> peers = [];
+    GpuPeerCheck? selected;
+    string? SharedReason;
+    bool MultipleModels;
+
+    protected override void OnParametersSet()
+    {
+        var measurements = Report.Results;
+        peers = measurements?.Peers.ToDictionary(p => (p.From, p.To)) ?? [];
+        selected = measurements?.Peers.FirstOrDefault(p => p.State != Passed) ?? measurements?.Peers.FirstOrDefault();
+        MultipleModels = Report.Devices.Select(d => d.Name).Distinct().Count() > 1;
+        SharedReason = measurements?.Unlock is [var first, ..] && first.State != Passed
+            && measurements.Unlock.All(x => x.Detail == first.Detail) ? first.Detail : null;
+    }
+
+    string Label(string pci) => Report.Devices.First(d => d.Pci == pci).Label;
+    static string Width(double rate) => Math.Min(100, rate / 1024 * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
+    static string SummaryClass(IEnumerable<GpuCheckState> states) => states.All(s => s == Passed)
+        ? "check-pass" : states.Contains(Failed) ? "check-fail" : "check-uncertain";
+    static string Tone(GpuCheckState? state) => state switch
+    {
+        Passed => "check-pass", Failed => "check-fail", Inconclusive => "check-uncertain", _ => ""
+    };
+    static string Status(GpuCheckState state) => state switch
+    {
+        Passed => "Passed", Failed => "Failed", Unsupported => "Unsupported", _ => "Inconclusive"
+    };
+    static RenderFragment Mark(GpuCheckState state) => @<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+        <path d="@(state switch { Passed => "M5 12l5 5L20 6", Failed => "M6 6l12 12M6 18L18 6", Unsupported => "M4 12h5m6 0h5M9 18l6-12", _ => "M7 8a5 5 0 1 1 8 4l-3 2v1m0 4v.2" })" />
+    </svg>;
+}
