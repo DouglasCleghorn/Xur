@@ -284,10 +284,10 @@ Leaving it blank preserves the recipe's configured limit; setting a value replac
 the serving flag and changes workload identity. Unload and reload the saved profile
 to apply it. Larger contexts require more memory.
 
-**Use Xur models in T3** reads the IDs served by the running workload. A single ID
-is shown directly; multiple served IDs can be selected. Discovery accepts current
-OpenAI-style and older llama.cpp model lists, and an empty response is reported as
-unavailable. The connection context defaults to the live serving limit (llama.cpp's
-per-slot `/props` value takes precedence over metadata). It never assumes the
-training context is available. An explicit override cannot exceed that serving
-limit; when the server reports no limit, enter its configured limit manually.
+[OpenCode · Xur](t3-code.md#running-models-in-opencode) automatically includes
+all running language models and those shared by directly linked servers.
+Discovery reads OpenAI-style and older llama.cpp model lists. It uses the
+live serving limit when available, with llama.cpp’s per-slot `/props` value
+taking precedence over metadata. The training context can be larger.
+For a manual Codex connection, enter the configured limit if the server
+reports none. An explicit override cannot exceed the reported serving limit.

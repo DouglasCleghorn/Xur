@@ -104,6 +104,12 @@
                             <small>The other server can open every hosted desktop here, including signed-in sessions. Leave this off to keep them private.</small>
                         </span>
                     </label>
+                    <label class="link-grant">
+                        <input type="checkbox" name="models" value="true" checked="@policy.ShareModels" />
+                        <span>Share running models from @Registry.LocalName
+                            <small>The other server can list and use all running language models here in OpenCode. Requests use this server’s compute resources.</small>
+                        </span>
+                    </label>
                     <details class="link-advanced">
                         <summary>Advanced</summary>
                         <label class="link-field">Expire after inactivity
@@ -113,7 +119,7 @@
                                     <option value="@months" selected="@(months == policy.Months)">@(months == 0 ? "Permanent" : months == 1 ? "1 month" : $"{months} months")</option>
                                 }
                             </select>
-                            <small>Starting a stream resets the timer on both servers. Each server sets its own limit. Choose Permanent on both to keep the link indefinitely.</small>
+                            <small>Starting a stream or using a shared model resets the timer on both servers. Each server sets its own limit. Choose Permanent on both to keep the link indefinitely.</small>
                         </label>
                         @if (selected != null)
                         {
@@ -169,6 +175,7 @@
                     <div>
                         <h2>@server.Name</h2>
                         <small>@server.Address</small>
+                        @if (server.ShareModels) { <small><a href="/t3-code#t3-models">Models shared with OpenCode</a></small> }
                         @if (server.State is "Online" or "Private") { <span class="link-ready">Online</span> }
                         else { <span class="link-warning">@server.State</span> }
                     </div>
@@ -196,7 +203,12 @@
                     </div>
                     <div class="link-sharing">
                         <h3>Shared by @Registry.LocalName</h3>
-                        @(link.Options.ShareMoonlight && link.Active(Registry.Now) ? "Moonlight desktops" : "Nothing")
+                        @if (!link.Active(Registry.Now) || !link.Options.ShareMoonlight && !link.Options.ShareModels) { <span>Nothing</span> }
+                        else
+                        {
+                            @if (link.Options.ShareMoonlight) { <div>Moonlight desktops</div> }
+                            @if (link.Options.ShareModels) { <div>Running models</div> }
+                        }
                     </div>
                     <a href="/links?edit=@link.Id" class="button secondary" aria-label="Edit link to @server.Name">Edit</a>
                 </section>

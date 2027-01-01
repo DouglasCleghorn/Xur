@@ -19,7 +19,8 @@ const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=re
     }
     return route.fulfill({json:{state:body.action==='status'?'Signed in':'Succeeded',message:'Fixture account',providerInstanceId:body.provider==='codex'?instance:null}});
    }
-   if(url.pathname==='/api/t3-code/models')return route.fulfill({json:{models:[{workloadId:'12',name:'Local model',engine:'llama.cpp',state:'Ready',profiles:['Coding'],modelIds:multiple?['model','second/model']:['model'],contextLimits:{model:limit,'second/model':16384}}],connections:[]}});
+   if(url.pathname==='/api/t3-code/models')return route.fulfill({json:{models:[{workloadId:'12',name:'Local model',engine:'llama.cpp',state:'Ready',profiles:['Coding'],modelIds:multiple?['model','second/model']:['model'],contextLimits:{model:limit,'second/model':16384}}],connections:[],
+    openCode:[{name:'Local model',contextTokens:32768},{name:'Local model · Studio',contextTokens:8192}],status:{state:'Succeeded'}}});
    if(url.pathname==='/api/t3-code/connect'){connections.push(request.postDataJSON());return route.fulfill({json:{id:'xur_fixture'}});}
    if(url.pathname.startsWith('/api/'))return route.fulfill({json:{}});
    const asset=/\.(js|css|ttf|svg)$/.test(url.pathname);
@@ -40,22 +41,28 @@ const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=re
   await page.reload();
   await card.getByRole('button',{name:'Sign in again',exact:true}).waitFor();
   assert.equal(new URL(await card.getByRole('link',{name:'Open Codex in T3'}).getAttribute('href')).searchParams.get('instanceId'),instance);
+  const offered=page.locator('#t3-opencode-models li');
+  await offered.last().waitFor();
+  assert.deepEqual(await offered.allTextContents(),['Local model · 32,768 tokens','Local model · Studio · 8,192 tokens']);
+  assert.equal(new URL(await page.getByRole('link',{name:'Open OpenCode in T3'}).getAttribute('href')).searchParams.get('instanceId'),'xur_opencode');
+  assert.equal(connections.length,0);
+  await page.locator('#t3-codex-models summary').click();
   const row=page.locator('.t3-model'),model=row.getByLabel('Served model'),context=row.getByLabel('Context limit',{exact:false});
   assert.equal(await model.inputValue(),'model');assert(await model.getAttribute('readonly')!==null);
   assert.equal(await context.inputValue(),'');assert.match(await context.getAttribute('placeholder'),/32,768/);
-  await row.getByRole('button',{name:'Connect to T3',exact:true}).click();
+  await row.getByRole('button',{name:'Connect to Codex',exact:true}).click();
   await row.getByRole('link',{name:'Open model in T3'}).waitFor();
-  assert.equal(connections[0].modelId,'model');assert.equal(connections[0].contextTokens,0);
+  assert.equal(connections[0].harness,'codex');assert.equal(connections[0].modelId,'model');assert.equal(connections[0].contextTokens,0);
   multiple=true;await page.getByRole('button',{name:'Refresh models',exact:true}).click();
   await row.locator('select').first().selectOption('second/model');
   assert.equal(await context.getAttribute('max'),'16384');
-  await context.fill('8192');await row.getByRole('button',{name:'Connect to T3',exact:true}).click();
+  await context.fill('8192');await row.getByRole('button',{name:'Connect to Codex',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.t3-model').textContent.includes('Connected.'));
   assert.equal(connections[1].modelId,'second/model');assert.equal(connections[1].contextTokens,8192);
   multiple=false;limit=0;await page.getByRole('button',{name:'Refresh models',exact:true}).click();
   await row.locator('input[readonly]').waitFor();
   assert(await context.getAttribute('required')!==null);
-  await context.fill('24576');await row.getByRole('button',{name:'Connect to T3',exact:true}).click();
+  await context.fill('24576');await row.getByRole('button',{name:'Connect to Codex',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.t3-model').textContent.includes('Connected.'));
   assert.equal(connections[2].contextTokens,24576);
   // One changed snapshot can arrive while the operator edits a model. Apply
@@ -67,11 +74,14 @@ const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=re
    window.xurLive.push('t3',{state:'Running',enabled:true,installed:true});
    window.xurLive.push('t3-models',await (await fetch('/api/t3-code/models')).json());
   });
+  await page.locator('#t3-codex-models summary').click();
   await context.fill('16384');
-  await page.evaluate(()=>window.xurLive.push('t3-models',{models:[],connections:[]}));
+  await page.evaluate(()=>window.xurLive.push('t3-models',{models:[],connections:[],openCode:[]}));
+  await page.getByText('No running language models.').waitFor();
+  assert.equal(await offered.count(),0);
   assert.equal(await context.inputValue(),'16384');
   await page.locator('#t3-models-refresh').focus();
-  await page.getByText(/No saved language models/).waitFor({timeout:3000});
+  await page.getByText(/No local language models/).waitFor({timeout:3000});
   assert.deepEqual(errors,[]);
   console.log('T3 provider links follow the reused instance after sign-in and page reload.');
  }finally{await browser.close();}

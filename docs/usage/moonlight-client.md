@@ -98,13 +98,15 @@ show the PIN. A third server can be offline throughout setup and play.
 
 The map at the top of **Links** shows this server's direct connections.
 Select a server to jump to its desktops and see what you share with it.
-A lock means the other server is online with sharing off. A dashed line
+A lock means the other server is online with sharing off. The separate
+[model sharing grant](t3-code.md#use-a-model-from-another-server) gives
+OpenCode access to running language models. A dashed line
 marks an unreachable or expired link. **Refresh** checks the servers again.
 The time in milliseconds measures a round trip to the other Xur manager.
 Game input, video encoding, decoding and display time are outside that measurement.
 
 Under **Advanced → Expire after inactivity**, each end defaults to **3 months**.
-A successful linked launch resets both timers. Browsing desktops and health
+A successful linked launch or model request resets both timers. Browsing desktops and health
 checks leave them alone. Set **Permanent** at both ends to disable automatic
 expiry. To change sharing or expiry, open **Links → Edit** on the server
 whose access rules you want to change.

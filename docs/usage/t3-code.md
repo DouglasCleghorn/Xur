@@ -19,8 +19,7 @@ Xur does not proxy its HTTP or WebSocket connections.
    the app, or scan the QR code on your phone. Each link is single-use and expires
    after five minutes.
 4. Use **Coding accounts and harnesses** on Xur's T3 Code page to connect a
-   subscription, or install a harness and choose a model under **Use Xur models
-   in T3**.
+   subscription. To use Xur models, choose **OpenCode · Xur** in T3.
 
 After pairing, open the saved environment in the T3 Code app to reconnect.
 Turn **Auto-run** off to stop T3 Code and keep it off, including after reboot.
@@ -133,57 +132,68 @@ For provider-specific prerequisites, see
 [Codex authentication](https://developers.openai.com/codex/auth/) and
 [Claude Code authentication](https://code.claude.com/docs/en/authentication).
 
-## Models from Xur profiles
+## Running models in OpenCode
 
-1. Wait for **OpenCode** or **Codex** setup in **Coding accounts and harnesses**.
-2. Enable T3 Code and load a profile containing the desired language-model workload.
-   Saved but unloaded models remain listed with a link to review profiles.
-3. Open Xur at its HTTPS LAN or Tailscale address. Choose the exact **Served
-   model** ID from `/v1/models`, the harness and the serving context limit.
-   For QEngine, choose **OpenCode**. The served ID can be as short as `model`
-   even when the workload shows the full checkpoint name. Leave the context
-   limit blank to use the reported limit, or enter the server's configured
-   limit if Xur cannot detect it.
-4. Choose **Connect to T3**. Xur checks a streamed tool call and its returned
-   result from inside the T3 container, using the actual TLS and inference path.
-   A failure leaves the connection disabled and explains what to check.
-5. Open the saved provider in T3, refresh provider status, and select the model.
-   When updating an existing OpenCode connection, let current work finish before
-   refreshing; T3 may retain its helper process until it has been idle briefly.
+Enable T3 Code and let OpenCode finish installing. Load a profile with a running
+llama.cpp, vLLM or QEngine language model. In T3, choose **OpenCode · Xur**.
+This provider automatically lists all the served IDs from ready Xur workloads.
+It excludes OpenCode’s bundled models. Other providers and subscription accounts
+in T3 keep their own settings.
 
-**Ready** means Xur can read the model list. OpenCode uses streaming Chat
-Completions. Codex requires streaming Responses API tool calls. If the server
-offers only Chat Completions, use OpenCode. The server's tool parser and chat
-template must also support the model. The check covers a basic tool exchange.
-It cannot predict coding quality or support for images, every tool schema,
-reasoning controls or very long conversations.
+See **T3 Code → Running models in OpenCode** for the current list. It follows
+profile changes, engine restarts and changes to the IDs reported by
+`/v1/models`, even with the page closed. When the last model stops, the
+provider is disabled until a model returns. Xur never starts a profile for a
+request or switches a thread to another server. Older individual Xur OpenCode
+entries are disabled on migration. Select the model under **OpenCode · Xur**
+for threads that used one of those entries.
 
-Each connection has its own provider entry, configuration and inference-only
-credential. Codex local-model settings use a separate home from the subscription
-account. OpenCode uses a separate configuration directory. The connection binds
-the exact workload definition and served model ID: unloading it returns a
-model-unavailable error, and another workload taking its route cannot redirect
-the request. Load the original workload again to resume. Xur does not load a
-profile automatically or switch to a paid provider when a model is unavailable.
+OpenCode uses streaming Chat Completions. Discovery reads the live context
+limit when available. It sends no test prompts. Models need a compatible
+chat template and tool parser to perform coding tasks.
 
-**Connect to T3** also checks an existing connection's files. Missing storage,
-changed settings, a changed server address/context limit, or a revoked key can
-be repaired by connecting again. A successful repair rotates the connection's
-key. Keys appear in **Settings → Manage API keys** as `coding` access; revoking
-one disables subsequent requests. They have no expiry until revoked. Existing
-in-flight requests are not cancelled by key revocation.
+### Use a model from another server
 
-T3 reaches Xur's HTTPS listener directly on an active host IP address covered
-by the manager certificate. You can open the page through Tailscale even when
-the T3 container cannot resolve the Tailscale name. If setup reports that no
-current address matches, check the host's network configuration and certificate.
+1. [Link the two servers](moonlight-client.md#connect-xur-servers-you-own).
+2. On the server running the model, open **Links → Edit** for the server
+   running T3. Enable **Share running models** and save. This grants the
+   selected peer access to all running language models on the host. The host
+   can serve models without installing T3 Code.
+3. Choose the model with that server’s name in **OpenCode · Xur**. Prompts,
+   project context and tool results go to the selected host over the
+   authenticated link. The coding key stays on the server running T3.
 
-Local-model requests pass through Xur's authenticated inference endpoint and
-the gateway's workload identity checks. T3 verifies the host address using
-Xur's public TLS certificate. The private server key stays on Xur.
-Xur stores only credential hashes and key IDs. The usable model key and
-provider configs stay in T3's private persistent home, so back up and protect that
-volume like the projects and account credentials it contains.
+Sharing starts off for new and existing links. Each direction is independent
+of the other and of Moonlight access. A linked server cannot pass another
+server’s models along. Hosts notify peers when availability changes. Periodic
+checks recover missed notices and remove offline models. Turning off sharing,
+removing a link or letting it expire blocks new requests. Active streams can
+finish. Successful inference renews both inactivity timers.
+
+### Connect a local model to Codex
+
+For a local server that supports streaming Responses API tool calls, expand
+**Connect a local model to Codex**. Choose the served model ID, set the context
+limit if Xur could not detect it and choose **Connect to Codex**. Xur checks a
+streamed tool call and its returned result from the T3 environment before
+saving the connection. In T3, refresh provider status and select the model.
+Each Codex model keeps its own configuration and inference key, separate from
+the subscription account. Reconnecting repairs missing settings and rotates
+the key if needed.
+
+### Connection and credentials
+
+T3 uses an HTTPS address on the local host that matches Xur’s manager
+certificate. If setup cannot find one, check the host network and certificate.
+The inference gateway checks the running workload and endpoint. Model
+identities include the workload definition and exact served ID. A replacement
+workload taking the same route cannot receive a previous selection’s prompts.
+
+The managed OpenCode provider uses one inference-only key for the running
+catalog. Revoking it under **Settings → Manage API keys** blocks new requests.
+Use **Reconnect OpenCode** with a model running to issue a replacement.
+Xur saves key IDs and hashes. Usable keys and provider files stay in T3’s
+private persistent home. Protect backups of that volume like account credentials.
 
 ## GPU access
 

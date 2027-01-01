@@ -32,7 +32,8 @@ directory or universal credential. Each server supports up to 32 active links.
 Link requests use the literal private address on TCP 8443 with the reserved
 TLS server name `links.xur.invalid`. This selects a dedicated mutual TLS
 handshake without a DNS lookup or a client-certificate prompt for browsers.
-The machine connection can post only to `/links/v1`. The server requires
+The machine connection can post only to `/links/v1` and the fixed
+`/links/v1/chat/completions` streaming endpoint. The server requires
 a client certificate even for enrollment. It authorizes each operation
 against the local record or invitation before granting access. Redirects,
 proxies, cookies, forwarded addresses, administrator sessions and API keys
@@ -40,14 +41,35 @@ are excluded from the protocol.
 
 ## Access and lifetime
 
-The first grant is **Share Moonlight desktops**. It is off by default on each
+**Share Moonlight desktops** is off by default on each
 server. Enabling it lets the peer see and open all loaded Sunshine desktops
 on this server, including their signed-in sessions. A peer cannot change the
 other end's grants, relay requests to other servers or administer Xur.
 Additional features will need separate local grants and operation checks.
 
+**Share running models** is a separate, one-way grant. Both new and upgraded
+links default to off. The host advertises only its own ready text workloads.
+The inventory contains opaque model IDs, display names and serving context
+limits. The receiving manager qualifies each ID with the local link identity
+and adds the host name to the label. Two workloads serving `model` stay distinct.
+
+The manager checks published routes on changes and reconciles engine lists
+every 15 seconds. A changed inventory or withdrawn grant sends an authenticated
+`models-changed` notice. The receiver fetches the sending peer's inventory
+again over its pinned connection. Notices carry no destinations or models.
+While T3 runs, a periodic inventory read also detects missed events, host
+restarts and outages. A failed read removes only that peer's models.
+
+For inference, the receiver resolves the chosen alias to a direct link and
+the host's opaque model ID. It sends the bounded JSON request over mutual TLS.
+The host checks the active grant, accepts only a local alias and binds the
+exact served ID to the current workload and gateway endpoint. Neither hop
+forwards caller headers. Replies stream back over the same path. The T3 coding
+key never leaves its local manager and T3 runtime.
+
 **Advanced → Expire after inactivity** defaults to three calendar months
 from creation or the last successful use. Both ends enforce their own limits.
+Successful model inference or starting a desktop stream renews both timers.
 Select **Permanent** on both to disable inactivity expiry. Discovery, health
 checks, PIN approval alone and failed starts do not refresh the link. Expired
 records cannot be reactivated by editing them.
@@ -114,7 +136,8 @@ transfer the running game, its files or the user's session.
 The automated suite exercises real mutual TLS between local test
 managers with substituted workstation agents and native launch commands. It
 checks invitation replay, identity and grant failures, a third server going
-offline, expiry, revocation and cleanup of legacy pairings.
+offline, expiry, revocation and cleanup of legacy pairings. A simulated model
+engine exercises change notices, one-hop discovery and streaming inference.
 Chromium exercises the map, page navigation, roster, preselected, external and unavailable
 targets, and profile submission without a workstation identity. The tests
 simulate display handoff, a closed client and boot restoration. A physical

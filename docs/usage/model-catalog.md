@@ -121,7 +121,7 @@ the server shares host IPC, allows unlimited locked memory and disables
 SELinux container labeling. Xur publishes the API through its gateway after
 the health check succeeds. The separate metrics port stays unpublished.
 
-Use **LLM endpoints**, **Model lab** or **Use Xur models in T3** to connect.
+Use **LLM endpoints**, **Model lab** or **OpenCode · Xur** in T3 to connect.
 The served model ID is `model`. This integration uses the text image and base
 checkpoints. It skips the optional Muse Glimmer assistant and Inkling accelerator
 downloads. Model licenses and access restrictions still apply.

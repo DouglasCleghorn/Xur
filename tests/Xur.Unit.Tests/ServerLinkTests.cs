@@ -21,6 +21,8 @@ static partial class StreamingClientTests
         var servers = new List<WebApplication>();
         var certificates = new List<X509Certificate2>();
         var approvals = new List<LinkApproval>();
+        var catalogs = new Dictionary<int,T3Models>();
+        var engines = new Dictionary<int,T3ModelTests.Engine>();
         Action? beforeLinkRequest = null;
         using var manager = LocalTls.Load(root);
         string SocketPath(int number) => Path.GetFullPath(".build/evidence/links-" + Environment.ProcessId + "-" + number + ".sock");
@@ -74,7 +76,19 @@ static partial class StreamingClientTests
             });
             var agent=new HttpClient(new Agent(approvals)){BaseAddress=new Uri("http://localhost")};
             app.Lifetime.ApplicationStopped.Register(agent.Dispose);
-            var endpoints = new LinkEndpoints(registry,agent);
+            var engine=engines[number]=new T3ModelTests.Engine();
+            var gateway=new HttpClient(engine){BaseAddress=new("http://localhost/")};
+            app.Lifetime.ApplicationStopped.Register(gateway.Dispose);
+            var model=new Workload("12","DeepSeek",new("model","Model","image",[],8080,"/health","CPU",0,0,"",Engine:"vLLM"),[],"chat");
+            var runtime=new RuntimeInstance(model.Id,model.Fingerprint,"instance",1,"boot","http://127.0.0.1:19000","running",[]);
+            var profile=new Profile("3","Coding",1,[model]);
+            var models=catalogs[number]=new T3Models(folder,
+                _=>Task.FromResult(new ProfileState([profile],profile,new("one",[],[runtime]),null)),
+                _=>Task.FromResult<BackendRoute[]>([new(model.Route,model.Id,runtime.Endpoint)]),gateway,new ApiKeys(folder),
+                r=>Task.FromResult(r.Catalog is {KeyId:null,Models.Length:>0}
+                    ? new T3SetupState("MissingKey","Missing") : new T3SetupState("Succeeded","Synced")),
+                ()=>new("https://192.0.2.10:8443","fixture"),registry);
+            var endpoints = new LinkEndpoints(registry,agent,models);
             endpoints.UseProtocol(app,()=>true);
             endpoints.MapLocal(app);
             endpoints.MapManagement(app);
@@ -250,6 +264,80 @@ static partial class StreamingClientTests
             await seat.Revoke(offline.Id);
             check(seat.Active(offline.Id)==null && (await other.Directory(default)) is [{State:"Removed"}] && other.Links.Length==0,
                 "Offline revocation commits locally and the other end retires its grant on authenticated reconnect");
+
+            // A model host need not run T3. No time elapses on the fake clock,
+            // so only a peer notification can invalidate a cached inventory.
+            await seat.Connect(host.Invite(Address(3),new()),new(),default);
+            var source=host.Links.Single(l=>l.Active(clock.Now));
+            var receiver=seat.Links.Single(l=>l.Active(clock.Now));
+            var consumer=catalogs[2];var publisher=catalogs[3];
+            await consumer.Reconcile(true,default);
+            check(consumer.Catalog.Length==1 && await Refused(()=>seat.Request<T3OpenCodeModel[]>(receiver,"models",default)),
+                "Model sharing defaults off independently of Moonlight permissions");
+            using var editModels=await hostManager.PostAsync("/links/manage",new FormUrlEncodedContent(
+                [new("action","edit"),new("id",source.Id),new("models","true")]));
+            await publisher.Reconcile(false,default);
+            await consumer.Reconcile(true,default);
+            var selected=consumer.Catalog.Single(m=>m.Name.Contains("Server 3"));
+            check(consumer.Catalog.DistinctBy(m=>m.Id).Count()==2 && selected.ContextTokens==32768 &&
+                (await seat.Inventory(receiver,default)) is {ShareModels:true,ShareMoonlight:false} && seat.Active(receiver.Id)!.LastUsed==null,
+                "A sharing grant publishes running models without T3 on the host, separating identical IDs without renewing links");
+
+            async Task<DefaultHttpContext> Chat(string alias)
+            {
+                var context=new DefaultHttpContext();
+                context.Request.Method="POST";context.Request.ContentType="application/json";
+                context.Request.Headers.Authorization="Bearer private";context.Request.Headers.Cookie="private";
+                context.Request.Body=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new{model=alias,stream=true,messages=new[]{new{role="user",content="hello"}}}));
+                context.Response.Body=new MemoryStream();
+                context.Items["apiKey"]=new ApiKeys(root+"/2").List().Single(k=>k.RevokedAt==null);
+                await consumer.Forward(context,T3Models.OpenCodeId,"chat/completions");
+                return context;
+            }
+            var chat=await Chat(selected.Id);
+            check(chat.Response.StatusCode==200 && chat.Response.ContentType=="text/event-stream" &&
+                System.Text.Encoding.UTF8.GetString(((MemoryStream)chat.Response.Body).ToArray()).Contains("[DONE]") &&
+                engines[2].Posts==0 && engines[3] is {Posts:1,ForwardedCredentials:false,ExpectedWorkload:"12"} &&
+                engines[3].Body!.Contains("deepseek-1017") && engines[3].Body!.Contains("hello") &&
+                host.Active(source.Id)!.LastUsed==clock.Now && seat.Active(receiver.Id)!.LastUsed==clock.Now,
+                "Pinned model inference streams through the intended gateway, renews both links and never relays client credentials");
+
+            var third=await Machine(5);
+            await third.Connect(seat.Invite(Address(2),new(ShareModels:true)),new(),default);
+            await catalogs[5].Reconcile(true,default);
+            check(catalogs[5].Catalog.Length==2 && !catalogs[5].Catalog.Any(m=>m.Name.Contains("Server 3")),
+                "A direct link advertises only locally served models");
+            var thirdLink=third.Links.Single();
+            using var attack=JsonContent.Create(new{model=selected.Id});
+            await attack.LoadIntoBufferAsync();
+            var reply=new DefaultHttpContext();reply.Response.Body=new MemoryStream();
+            await Transport(5,certificates[4]).Chat(thirdLink,reply,attack);
+            check(reply.Response.StatusCode!=200 && engines[3].Posts==1,"Incoming chat cannot select a second link");
+
+            using var stopWatch=new CancellationTokenSource();
+            var watcher=consumer.Watch(_=>Task.FromResult(true),stopWatch.Token);
+            try
+            {
+                engines[3].ModelsJson="""{"data":[{"id":"other","context_length":8192}]}""";
+                await publisher.Reconcile(false,default);
+                using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while (!consumer.Catalog.Any(m=>m.ContextTokens==8192)) await Task.Delay(10,deadline.Token);
+                check(consumer.Catalog.Length==2 && (await Chat(selected.Id)).Response.StatusCode==503,
+                    "An authenticated change wakes the background sync before polling and removes the old model alias");
+                var replacement=consumer.Catalog.Single(m=>m.ContextTokens==8192);
+                host.Edit(source.Id,new());
+                check((await Chat(replacement.Id)).Response.StatusCode==403 && engines[3].Posts==1,
+                    "Withdrawing a grant denies new inference even before the consumer refreshes");
+                await publisher.Reconcile(false,default);
+                while (consumer.Catalog.Length!=1) await Task.Delay(10,deadline.Token);
+                check(consumer.Catalog.Single().Id==consumer.Shared.Single().Id,"Unsharing removes the peer's last model while preserving local models");
+            }
+            finally { stopWatch.Cancel();await watcher; }
+            await servers[1].StopAsync();
+            clock.Now=clock.Now.AddMinutes(1);
+            await catalogs[5].Reconcile(true,default);
+            check(catalogs[5].Catalog.Length==1 && third.Active(thirdLink.Id)!=null,
+                "Periodic recovery drops offline peer models while preserving the link");
         }
         finally
         {

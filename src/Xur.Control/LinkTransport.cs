@@ -14,14 +14,16 @@ namespace Xur.Control;
 public sealed record LinkRequest(string Action, string Id, string? StationId = null, string? Pin = null,
     string? Secret = null, string? Name = null);
 public sealed record LinkOffer(string Id, string Address);
-public sealed record LinkInventory(bool ShareMoonlight, LinkDesktop[] Desktops);
+public sealed record LinkInventory(bool ShareMoonlight, LinkDesktop[] Desktops, bool ShareModels = false);
 public sealed record LinkedServer(string Id, string Name, string Address, string State, LinkDesktop[] Desktops,
-    double? RoundTripMs = null);
+    double? RoundTripMs = null, bool ShareModels = false);
 
 public class LinkTransport(X509Certificate2 identity,
     Func<SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>>? connect = null)
 {
     public const string Path = "/links/v1";
+    public const string ChatPath = Path + "/chat/completions";
+    public const string LinkHeader = "X-Xur-Link";
     public const string Host = "links.xur.invalid";
     public string Fingerprint { get; } = identity.GetCertHashString(HashAlgorithmName.SHA256);
     public sealed class MachineConnection;
@@ -61,33 +63,42 @@ public class LinkTransport(X509Certificate2 identity,
         });
     }
 
-    public virtual async Task<T> Send<T>(LinkPeer peer, LinkRequest request, CancellationToken stop,
-        Action<TimeSpan>? onRoundTrip = null)
+    HttpClient Client(LinkPeer peer, TimeSpan timeout, Action? handshake = null)
     {
         if (!peer.Valid()) throw new InvalidOperationException("Invalid linked server.");
-        int handshakes = 0;
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false, UseProxy = false, UseCookies = false, ConnectCallback = connect,
+            ConnectTimeout = TimeSpan.FromSeconds(5),
             SslOptions = new()
             {
                 EnabledSslProtocols = SslProtocols.Tls13, AllowTlsResume = false,
                 ClientCertificates = [identity],
                 RemoteCertificateValidationCallback = (_, cert, _, _) =>
                 {
-                    Interlocked.Increment(ref handshakes);
+                    handshake?.Invoke();
                     return Current(cert) && cert!.GetCertHashString(HashAlgorithmName.SHA256) == peer.Certificate;
                 }
             }
         };
-        using var client = new HttpClient(handler)
+        var client = new HttpClient(handler)
         {
             BaseAddress = new UriBuilder("https", peer.Address, 8443).Uri,
             MaxResponseContentBufferSize = 512 * 1024,
-            Timeout = TimeSpan.FromSeconds(request.Action == "pair" ? 45 : 5)
+            Timeout = timeout
         };
         // SocketsHttpHandler uses Host for TLS SNI and the URI for routing.
         client.DefaultRequestHeaders.Host = Host;
+        return client;
+    }
+
+    public virtual async Task<T> Send<T>(LinkPeer peer, LinkRequest request, CancellationToken stop,
+        Action<TimeSpan>? onRoundTrip = null)
+    {
+        int handshakes = 0;
+        using var client = Client(peer, TimeSpan.FromSeconds(request.Action == "pair" ? 45 : 5),
+            () => Interlocked.Increment(ref handshakes));
+        if (request.Action == "models") client.MaxResponseContentBufferSize = 8 * 1024 * 1024;
         var result = await Post<T>(client, request, stop);
         if (onRoundTrip == null || request.Action != "inventory") return result;
 
@@ -114,5 +125,13 @@ public class LinkTransport(X509Certificate2 identity,
         using var response = await client.PostAsync(Path, body, stop);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<T>(stop) ?? throw new JsonException();
+    }
+
+    public async Task<bool> Chat(ServerLink link,HttpContext context,HttpContent body)
+    {
+        using var client = Client(link.Peer,TimeSpan.FromMinutes(5));
+        using var request = new HttpRequestMessage(HttpMethod.Post,ChatPath) { Content=body };
+        request.Headers.Add(LinkHeader,link.RemoteId);
+        return await ModelRelay.Send(context,client,request);
     }
 }

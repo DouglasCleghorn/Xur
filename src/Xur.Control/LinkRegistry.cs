@@ -19,6 +19,7 @@ public sealed class LinkRegistry(string root, string name, LinkTransport transpo
     (ServerLink Link, DateTimeOffset Until)? pending;
     string? connecting;
     public string LocalName => name;
+    public event Action? LinksChanged;
     public DateTimeOffset Now => clock.GetUtcNow();
     public ServerLink[] Links => ServerLink.Read(root);
     public bool LegacyMembership => File.Exists(Path.Combine(root, "cluster.json"));
@@ -64,6 +65,7 @@ public sealed class LinkRegistry(string root, string name, LinkTransport transpo
     {
         CheckPeer(link.Peer);
         Save([..Links.Where(l => l.Peer.Certificate != link.Peer.Certificate), link]);
+        LinksChanged?.Invoke();
     }
 
     public string Invite(string address, LinkPolicy options)
@@ -160,11 +162,27 @@ public sealed class LinkRegistry(string root, string name, LinkTransport transpo
     {
         if (!options.Valid()) throw new InvalidOperationException("Choose a valid expiry.");
         Update(id, link => link with {Options = options});
+        LinksChanged?.Invoke();
     }
 
     public void Used(string id, bool serving) => Update(id, link =>
         serving && !link.Options.ShareMoonlight ? throw new InvalidOperationException("Moonlight access was removed.") :
         link with {LastUsed = Now});
+
+    internal async Task Chat(string id,HttpContext context,HttpContent body)
+    {
+        if (Active(id) is not {} link) { context.Response.StatusCode=503; return; }
+        if (await transport.Chat(link,context,body)) ModelUsed(id);
+    }
+
+    internal void ModelUsed(string id)
+    {
+        // A completed reply may race a revocation. Never recreate the link.
+        lock (gate)
+        {
+            if (Active(id)!=null) Update(id,link=>link with {LastUsed=Now});
+        }
+    }
 
     void Update(string id, Func<ServerLink, ServerLink> update)
     {
@@ -184,7 +202,11 @@ public sealed class LinkRegistry(string root, string name, LinkTransport transpo
         {
             var links = Links;
             var link = links.SingleOrDefault(l => l.Id == id);
-            if (link != null) Save(links.Where(l => l.Id != id).ToArray());
+            if (link != null)
+            {
+                Save(links.Where(l => l.Id != id).ToArray());
+                LinksChanged?.Invoke();
+            }
             return link;
         }
     }
@@ -228,14 +250,14 @@ public sealed class LinkRegistry(string root, string name, LinkTransport transpo
 
     public Task<LinkedServer[]> Directory(CancellationToken stop, bool measureLatency = false) => Task.WhenAll(Links.Select(async link =>
     {
-        LinkedServer Result(string state, LinkDesktop[]? desktops = null, double? roundTripMs = null) =>
-            new(link.Id, link.Peer.Name, link.Peer.Address, state, desktops ?? [], roundTripMs);
+        LinkedServer Result(string state, LinkDesktop[]? desktops = null, double? roundTripMs = null, bool shareModels = false) =>
+            new(link.Id, link.Peer.Name, link.Peer.Address, state, desktops ?? [], roundTripMs, shareModels);
         if (!link.Active(Now)) return Result("Expired");
         try
         {
             double? roundTripMs = null;
             var info = await Inventory(link, stop, measureLatency ? elapsed => roundTripMs = elapsed.TotalMilliseconds : null);
-            return Result(info.ShareMoonlight ? "Online" : "Private", info.Desktops, roundTripMs);
+            return Result(info.ShareMoonlight ? "Online" : "Private", info.Desktops, roundTripMs, info.ShareModels);
         }
         catch (Exception e) when (Unavailable(e) || e is InvalidOperationException)
         { return Result(Active(link.Id) == null ? "Removed" : "Unreachable"); }
@@ -252,7 +274,7 @@ public sealed class LinkRegistry(string root, string name, LinkTransport transpo
             {
                 try
                 {
-                    await Task.WhenAll(Links.Where(l => l.Active(Now) && l.Options.ShareMoonlight).Select(async link =>
+                    await Task.WhenAll(Links.Where(l => l.Active(Now) && (l.Options.ShareMoonlight || l.Options.ShareModels)).Select(async link =>
                     {
                         try { await Request<bool>(link, "status", stop); }
                         catch (Exception e) when (Unavailable(e) || e is InvalidOperationException) { }
