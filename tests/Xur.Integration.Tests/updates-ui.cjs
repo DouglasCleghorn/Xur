@@ -135,6 +135,7 @@ async function fixture(child) {
         await os.locator('pre').filter({hasText:'Deploying image'}).waitFor();
         await state('ready');
         await visible('Next boot');
+        await visible('Ready for the next reboot');
         await button('Reboot to finish').click();
         await button('Reboot now').waitFor();
         await button('Cancel',os).click();
@@ -148,6 +149,22 @@ async function fixture(child) {
         await state('downloaded');
         await visible('Downloaded');
         assert.equal(await button('Reboot to finish').count(),0);
+        await state('local');
+        await visible('Local changes are queued for the next boot. The OS image is unchanged.');
+        assert.equal(await os.getByText('45.20261228',{exact:true}).count(),2);
+        await button('Reboot to finish').waitFor();
+        await state('low-boot');
+        await visible('Low boot space');
+        assert.match(await os.innerText(),/104 MiB free.*Check space before restarting/);
+        assert.match(await os.innerText(),/Local changes are queued/);
+        assert.doesNotMatch(await os.innerText(),/Ready for the next reboot/);
+        await button('Reboot to finish').waitFor();
+        await os.screenshot({path:path.join(out,'updates-low-boot.png')});
+        await state('rebuilt');
+        await visible('Ready for the next reboot');
+        assert.doesNotMatch(await os.innerText(),/Low boot space/);
+        assert.equal(await os.getByText('45.20261228',{exact:true}).count(),2,'A version label can cover different images');
+        assert.doesNotMatch(await os.innerText(),/Local changes are queued/);
         await state('missing');
         await visible('44.20261012.0');
         assert(await button('Check for updates',os).isDisabled());
@@ -160,6 +177,7 @@ async function fixture(child) {
         await button('Roll back OS').click();
         await button('Queue rollback').click();
         await visible('Rollback queued');
+        assert.doesNotMatch(await os.innerText(),/Local changes are queued/);
         assert.equal(last()[1].action,'rollback');
         await page.setViewportSize({width:360,height:844});
         assert(await os.locator('.update-versions strong').evaluateAll(nodes =>

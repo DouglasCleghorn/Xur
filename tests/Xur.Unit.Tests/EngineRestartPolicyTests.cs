@@ -14,11 +14,13 @@ static class EngineRestartPolicyTests
                 updates++;if(save)current=args[1].Split('=')[1];if(replace)identity="replacement";
                 return Task.FromResult(new ProcessResult(1,error));
             }
-            return Task.FromResult(new ProcessResult(0,JsonSerializer.Serialize(new[]{new{Id=identity,HostConfig=new{RestartPolicy=new{Name=current}}}})));
+            var output=JsonSerializer.Serialize(new[]{new{Id=identity,HostConfig=new{RestartPolicy=new{Name=current}}}});
+            const string warning="time=now level=warning msg=\"Could not locate device 505:0 on host\"\n";
+            return Task.FromResult(new ProcessResult(0,output+warning){StandardOutput=output,StandardError=warning});
         }
         var policy=new EngineRestartPolicy(Run);
         await policy.Set("xur-workload-1","fixture","no");
-        check(updates==0,"Unchanged engine restart policy does not trigger a resource update");
+        check(updates==0,"An inspect warning on stderr does not invalidate the restart policy JSON or trigger an update");
         await policy.Set("xur-workload-1","fixture","unless-stopped");
         check(updates==1&&current=="unless-stopped","Known crun BPF error is accepted only after restart policy is saved");
         await policy.Set("xur-workload-1","fixture","no");

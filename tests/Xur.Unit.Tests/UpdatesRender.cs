@@ -110,6 +110,9 @@ static class UpdatesRender
                         [new("Operating system","Complete","Staged for the next boot."),new("Xur","Complete","Up to date.")],now+120));
                     break;
                 case "downloaded": os=baseline with {Pending=next with {DownloadOnly=true},Operation=null,Logs=""};break;
+                case "local": os=baseline with {Layered=true,Current=next,Pending=next,Available=null,Operation=null,Logs=""};break;
+                case "low-boot": os=os with {BootSpaceWarning="/boot has 104 MiB free. Allow 330 MiB for another boot image."};break;
+                case "rebuilt": os=baseline with {Layered=true,Current=current with {Version=next.Version},Pending=next,Available=null,Operation=null,Logs=""};break;
                 case "reject": reject=true;break;
                 case "offline": disconnected=true;break;
                 case "online": disconnected=false;break;

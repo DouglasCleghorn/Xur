@@ -7,19 +7,21 @@ static class ModelImageUpdaterTests
     {
         var latest="sha256:"+new string('a',64);var old="sha256:"+new string('b',64);
         var recipe=new Recipe("refresh","Refresh","mirror.gcr.io/vllm/vllm-omni@sha256:"+new string('c',64),[],8000,"/health","NVIDIA",1,0,"",Engine:"vLLM-Omni");
-        var workload=new Workload("refresh","Refresh",recipe,[],"workload-refresh");
+        var workload=new Workload("refresh","Refresh",recipe,["0000:01:00.0"],"workload-refresh");
         var stopped=new RuntimeInstance(workload.Id,workload.Fingerprint,"container-id",0,"boot","","exited",[]);
         var calls=new List<string[]>();string current=old,status="exited",identity=stopped.InstanceId,fingerprint=workload.Fingerprint;
         bool pullFails=false,removeFails=false,invalid=false,cached=false,timeout=false,ngramSupported=false;
+        string deviceWarning="time=now level=warning msg=\"unrelated warning\"\n";
+        static ProcessResult WithWarning(string json,string warning)=>new(0,json+warning){StandardOutput=json,StandardError=warning};
         Task<ProcessResult> Run(string exe,string[] args,int seconds)
         {
             calls.Add(args);
             if(args[0]=="pull"&&timeout)throw new OperationCanceledException();
             return Task.FromResult(args[0] switch {
                 "pull"=>new ProcessResult(pullFails?1:0,pullFails?"mirror cache miss":invalid?"not an image":latest+"\nWarning: fixture\n"),
-                "container"=>new ProcessResult(0,JsonSerializer.Serialize(new[]{new{Id=identity,Image=current,Config=new{Labels=new Dictionary<string,string>{{"io.xur.fingerprint",fingerprint}}},State=new{Status=status,Pid=status=="running"?123:0}}})),
+                "container"=>WithWarning(JsonSerializer.Serialize(new[]{new{Id=identity,Image=current,Config=new{Labels=new Dictionary<string,string>{{"io.xur.fingerprint",fingerprint}}},State=new{Status=status,Pid=status=="running"?123:0}}}),deviceWarning),
                 "image" when args[1]=="ls"=>new ProcessResult(0,cached?latest+" mirror.gcr.io/vllm/vllm-omni:latest\n":""),
-                "image"=>new ProcessResult(cached?0:1,cached?JsonSerializer.Serialize(new[]{new{Id=latest,Created="2026-10-01T00:00:00Z",Architecture="amd64",Os="linux"}}):""),
+                "image"=>cached?WithWarning(JsonSerializer.Serialize(new[]{new{Id=latest,Created="2026-10-01T00:00:00Z",Architecture="amd64",Os="linux"}}),deviceWarning):new ProcessResult(1,""),
                 "run"=>new ProcessResult(ngramSupported?0:1,"fixture Engram capability"),
                 "rm"=>new ProcessResult(removeFails?1:0,"fixture removal"),_=>throw new Exception("Unexpected updater command")});
         }
@@ -32,7 +34,12 @@ static class ModelImageUpdaterTests
         check(!calls.Any(a=>a.Contains("--force")),"Latest-image replacement never forcibly removes a concurrently started engine");
         current=latest;calls.Clear();var unchanged=await updater.Refresh(workload,stopped);
         check(unchanged?.Recreate==false&&calls.Any(a=>a[0]=="pull")&&!calls.Any(a=>a[0]=="rm"),"A stopped container already using latest is checked again and reused");
+        deviceWarning="time=now level=warning msg=\"Could not locate device 505:0 on host\"\n";
+        calls.Clear();var stale=await updater.Refresh(workload,stopped);
+        check(stale?.Recreate==true&&stale.Image==latest&&calls.Last().SequenceEqual(new[]{"rm",stopped.InstanceId}),
+            "After a driver change a verified stopped model with missing GPU device numbers gets fresh CDI mappings");
         calls.Clear();check(await updater.Refresh(workload,stopped with{State="running"})==null&&calls.Count==0,"Running model containers are kept intact without downloading or replacing their engine");
+        deviceWarning="time=now level=warning msg=\"unrelated warning\"\n";
         current=old;calls.Clear();
         async Task<bool> Rejected(){try{await updater.Refresh(workload,stopped);return false;}catch(InvalidOperationException){return true;}}
         pullFails=true;calls.Clear();

@@ -29,6 +29,8 @@ an update. Choose **Stage update** to prepare the signed Bazzite image. Wait for
 address the error before choosing **Retry staging**. Rebooting alone cannot
 apply an image that failed to stage. **Last combined update** records the
 outcome of Update all, even if the boot order has since changed.
+If **Running** and **Next boot** use the same image digest, local packages or
+boot settings can still differ. The page identifies these local changes.
 
 The Blazor Server view refreshes status and logs in place and keeps unsaved
 schedule edits. **Reboot to finish** asks for confirmation, then uses the
@@ -104,6 +106,8 @@ receipt and reads the actual boot order after each change. Systemd launches the
 native executable directly so it can enter the installer SELinux domain and
 apply new file labels while enforcement stays on. A transient service keeps
 power actions blocked during deployment writes even if the caller disconnects.
+The service sends progress to the system journal. Xur reads the units for the
+current operation and saves the end of the log for review after reboot.
 
 For ordinary images Xur enforces the signature policy with `bootc switch`,
 then runs `bootc upgrade` if the switch left the boot order unchanged. For
@@ -112,6 +116,10 @@ image. Xur matches the OSTree checksum, deployment serial, stateroot and boot
 role in `rpm-ostree status --json`. It checks the signed stable origin and
 manifest digest before using `rpm-ostree upgrade` to preserve local changes.
 A cached diff can report an available version without a target digest.
+When a layered system returns no diff, Xur checks the stable image digest
+with `skopeo inspect`. The result applies only to the running base image.
+Viewing status uses the saved result without contacting the registry. Staging
+continues to use the signed origin verified on the host.
 
 When Xur cannot verify the running image, the OS release label is displayed
 if available and deployment changes are blocked. The API reports the reason
@@ -123,6 +131,32 @@ It does not update the selected Xur application bundle or selected model
 weights. Model engines check for their latest image at container start. Graphics and compute compatibility can change with upstream driver
 updates; previous OS deployment rollback remains available. Automatic failed
 boot recovery is not claimed by Xur.
+
+### Space for boot images
+
+New installations reserve 2 GiB for `/boot`. Updates leave existing partitions
+at their original size. **Low boot space** shows the available space and an
+estimate based on the largest installed kernel and initramfs plus room for boot
+entries. A locally rebuilt driver can make an initramfs much larger. If space
+is low with an update already queued, review the boot storage before rebooting.
+
+With automatic updates enabled, the OS timer checks for a redundant rollback
+after a healthy boot. Xur also checks before manual and scheduled staging,
+including **Update all**. Viewing status and checking for updates never
+remove a deployment. If space is low, Xur requires a verified running system,
+at least one pinned rollback and exactly one unpinned rollback on the same
+signed channel. It skips cleanup if another transaction, a queued deployment,
+a rollback request or an ambiguous boot layout makes removal unsafe.
+
+Xur saves the unpinned commit under the rotating OSTree ref
+`xur/boot-cleanup` on the system drive. This keeps one recovery commit
+without copying private configuration or adding a boot menu entry. Xur
+rechecks the boot order, runs [rpm-ostree cleanup --rollback](https://github.com/coreos/rpm-ostree/blob/main/man/rpm-ostree.xml#L613-L642)
+and verifies the retained deployments, recovery ref and space gained.
+The pinned rollback stays in the boot menu. Check **Update log** for staging
+or `journalctl -u xur-os-update.service` for background cleanup. If there
+is no safe candidate, Xur leaves the existing deployments in place and the
+native updater handles space during the upgrade.
 
 ## Application packaging and GitHub
 
@@ -170,7 +204,9 @@ model-cache volumes; running models continue until their next start. Download
 failures use the newest compatible locally downloaded image and record a warning
 in workload logs. Models in the loaded profile automatically restart after an
 exit or reboot, checking for latest each time and refreshing their gateway port
-once healthy. An intentional unload keeps them stopped. Xur update buttons
+once healthy. If Podman reports missing NVIDIA device numbers after a driver
+change, Xur recreates the affected stopped model container on start to refresh
+its GPU mappings. An intentional unload keeps models stopped. Xur update buttons
 use the application bundle lifecycle and do not restart running streams.
 
 Tailscale, Podman, Plasma, Mesa, the running kernel and NVIDIA driver report host

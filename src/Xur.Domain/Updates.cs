@@ -6,7 +6,7 @@ public record OsUpdateOperation(string Id,string Action,string Stage,double Upda
 public record OsUpdateStatus(OsDeployment? Current,OsDeployment? Pending,OsDeployment? Previous,
     OsDeployment? Available,bool RollbackQueued,bool Automatic,bool Busy,OsUpdateOperation? Operation,string Logs,
     OsUpdateSchedule? Schedule=null,OsUpdateWindow? Window=null,double? NextWindow=null,string Timezone="",
-    bool Layered=false,string? Problem=null,string? ReleaseVersion=null)
+    bool Layered=false,string? Problem=null,string? ReleaseVersion=null,string? BootSpaceWarning=null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string InstalledVersion=>!string.IsNullOrWhiteSpace(Current?.Version)?Current.Version:
