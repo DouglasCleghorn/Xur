@@ -9,6 +9,11 @@
         "LICENSE.txt"
       ],
       "destination": ".build/libman/ag-grid/"
+    },
+    {
+      "provider": "filesystem",
+      "library": ".build/moonlight-web/",
+      "destination": ".build/libman/moonlight-web/"
     }
   ]
 }

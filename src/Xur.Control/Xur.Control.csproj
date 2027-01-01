@@ -18,6 +18,10 @@
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
   </ItemGroup>
+  <Target Name="StageMoonlightViewer" BeforeTargets="LibraryManagerRestore"
+          Condition="!Exists('.build/moonlight-web/SOURCE.txt')">
+    <Exec Command="&quot;$(NetCoreRoot)dotnet&quot; run --file ../../tools/MoonlightWeb/restore.cs -- &quot;$(MSBuildProjectDirectory)/.build/moonlight-web&quot;" />
+  </Target>
   <!-- LibMan restores into ignored .build/; include its output before the
        SDK discovers static web assets so clean builds and publishes ship it. -->
   <Target Name="IncludeClientLibraries" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets" DependsOnTargets="LibraryManagerRestore">
@@ -27,6 +31,10 @@
                CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
       <Content Include=".build/libman/ag-grid/LICENSE.txt"
                Link="wwwroot/vendor/ag-grid/LICENSE.txt"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <MoonlightAsset Include=".build/libman/moonlight-web/*" />
+      <Content Include="@(MoonlightAsset)"
+               Link="wwwroot/vendor/moonlight-web/%(MoonlightAsset.Filename)%(MoonlightAsset.Extension)"
                CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>

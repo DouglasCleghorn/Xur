@@ -1,5 +1,41 @@
 # Screenshot and artwork register
 
+- 2027-01-01. Private t3os integration checks on `2fc692c` with the
+  screen reader and dashboard changes. The grid and focus captures in
+  `.build/evidence/t3os-screens/live/{grid,focus}-{1440,390}.png` check
+  real frame sizes, agent labels, the cursor and responsive layout.
+  Four isolated TigerVNC displays ran synthetic windows with test labels.
+  No personal screens, credentials or appliance data appear. Regenerate
+  after capture or dashboard changes.
+
+- 2027-01-01. Workstations regression captures for the Moonlight Web
+  changes on `2fc692c` in `.build/evidence/workstation-design/`.
+  `{overview,expanded,display-dialog}-{1440,390,320}.png` verify launch
+  placement, native pairing and display details. Synthetic users, GPU
+  names and a dummy desktop image only. Keep private and regenerate
+  after Workstations layout changes.
+
+- 2027-01-01. Private t3os screen dashboard proposal on `2fc692c`.
+  `.build/evidence/t3os-screens/{grid,focus}-{1440,390}.png` and the
+  responsive checks in `.build/evidence/t3os-screens/.taste-skill/look/*.jpg`
+  cover the new page and enlarged view. The inline preview and screenshots
+  use four drawn desktops with synthetic tasks and display numbers. No
+  personal screens, pairing data, accounts or host information are present.
+  Regenerate if the preview or screen layout changes.
+
+- 2027-01-01. Private Moonlight Web design preview based on `2fc692c`.
+  The comparison in `.build/evidence/moonlight-web/review.html` uses
+  `{current,proposed}-{1440,390,320}.png` from the same Workstations fixture.
+  `viewer-{1440,390,844}.png` and `controls-{1440,390,320,844}.png` show
+  the browser session and its controls in desktop, portrait and landscape
+  layouts. The Chromium tests use the Moonlight Web 3.1.1 browser client
+  with a local WebRTC test peer. The font and capture reviews are under
+  `.build/evidence/moonlight-web/.taste-skill/look/{fonts,captures}/sources.jpg`.
+  Privacy review found only synthetic accounts, hardware, profiles and a
+  drawn desktop. No live screen, host address, credentials or personal
+  files appear. Keep local and regenerate after changes to Workstations,
+  the manager layout or the viewer.
+
 - 2027-01-01. Private t3os design preview based on `edda023` and the
   uncommitted t3os page. The captures in
   `.build/evidence/t3os-preview/{before,after}-{1440,390}.png` show a

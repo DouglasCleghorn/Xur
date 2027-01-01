@@ -69,6 +69,7 @@
             : s.operation || s.enabled ? 'You can pair a device when T3 Code is ready.'
             : 'Start t3os to open T3 Code or pair a device. Your projects and sign-ins are saved.';
         field('direct').hidden = !connected;
+        field('screens-link').hidden = !connected || !!s.operation;
         field('setup').hidden = installed;
         field('desktop').hidden = !installed;
         field('ssh-note').hidden = connected;
@@ -116,6 +117,7 @@
         } catch (e) {
             if (current !== sequence) return;
             message('error', 'Could not refresh t3os status. Retrying…');
+            field('screens-link').hidden = true;
             buttons.forEach(button => button.disabled = true);
         }
         timer = setTimeout(refresh, delay);

@@ -115,6 +115,23 @@ worker does not retain authenticated pages or API responses.
   8443 never uses this lookup.
 - **Local console:** `/local/*` is accessible only through the private local Unix
   socket. It is not exposed through LAN HTTPS or the Serve socket.
+- **t3os screen previews** use an authenticated HTTPS browser session and
+  a same-origin, antiforgery-protected POST to `/api/t3os/screens`. API keys
+  and bearer tokens cannot read screens. The agent verifies the active
+  container and runs the reader as the guest desktop user. It accepts
+  display numbers for the main desktop and registered agent screens only.
+  The reader requests the list over the guest's private control socket
+  and captures X11 pixels in memory. It accepts no input events, opens no
+  listener and requires no VNC credentials. Responses use `private, no-store`.
+- **Workstation browser access** requires an authenticated manager browser
+  over HTTPS. Bearers and API keys cannot open the viewer. A request with a
+  valid antiforgery token prepares one workstation and issues a single-use
+  ticket that expires after two minutes. The WebSocket upgrade requires an
+  explicit matching Origin and a valid ticket for that workstation. Control
+  connects only to the stream route of the agent-selected loopback bridge,
+  pins its certificate and supplies a private identity header. Browser cookies
+  and Moonlight management requests stay out of the relay. Each bridge runs
+  as a separate dynamic user and stops with its Sunshine service.
 - **Workstation profile controls:** a separate length-framed JSON Unix socket
   accepts only state, preview, unload preview and plan approval. Kernel
   `SO_PEERCRED` identifies the caller, and the root-private agent validates its

@@ -575,6 +575,20 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
     }
     public async Task<System.Text.Json.JsonElement> Pairings(string id)
     {await StreamingHost(id);return await StationStreaming.Pending(id);}
+    readonly MoonlightWeb moonlightWeb = new();
+    internal async Task<MoonlightWebSession> OpenDesktop(string id, CancellationToken stop)
+    {
+        if (!ProfilePolicy.EntityIdentifier(id)) throw new InvalidOperationException("Invalid workstation ID.");
+        await StreamingHost(id);
+        // Resolve the optional runtime without holding up a user or GPU handoff.
+        var executable = await MoonlightWeb.InstallServer(stop);
+        await using var operation = await Stops.Enter();
+        await using var allocation = await Stops.Resources(["workload:" + id]);
+        var station = await StreamingHost(id);
+        var stream = await StationStreaming.Status(station);
+        if (stream.State != "Ready") throw new InvalidOperationException("Start workstation streaming first.");
+        return await moonlightWeb.Open(station, stream.Port, executable, stop);
+    }
     public async Task Pair(string id,StationPairRequest request,bool linked=false)
     {
         if(LinkStreaming.Managed(request.Name)!=linked)throw new InvalidOperationException("Choose a client name outside the reserved Xur pairing names.");

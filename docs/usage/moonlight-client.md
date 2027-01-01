@@ -36,7 +36,7 @@ for an independent Xur server. Pairing in Moonlight grants no access to Xur serv
    without a scheme, brackets or port. Use the host's streaming port, usually
    `47989`, and the app name it publishes, such as `Desktop` or `Steam Big Picture`.
    Multiple desktops on one Xur server have different ports. Check the host's
-   **Workstations → Connect with Moonlight** instructions.
+   **Workstations → Connect with the Moonlight app** instructions.
 4. For a fixed destination, choose resolution and frame rate. Leave bitrate
    empty to use Moonlight's default. Start with 1920 × 1080 at 60 FPS.
 5. Save and load the profile. First launch needs internet access to download

@@ -46,6 +46,7 @@ node tests/Xur.Integration.Tests/control-panel-ui.cjs > .build/fast/control-pane
 "$sdk" run --project tools/Xur.Mcp -- --verify > .build/fast/t3-mcp-sdk.log 2>&1
 node tests/Xur.Integration.Tests/t3-dotnet.cjs > .build/fast/t3-dotnet.log 2>&1
 node tests/Xur.Integration.Tests/t3os-ui.cjs > .build/fast/t3os-ui.log
+node tests/Xur.Integration.Tests/t3os-screens.cjs > .build/fast/t3os-screens.log
 python3 tests/Xur.Integration.Tests/t3-mcp.py > .build/fast/t3-mcp.log 2>&1
 node tests/Xur.Integration.Tests/t3-mcp-permissions.cjs >> .build/fast/t3-mcp.log 2>&1
 node tests/Xur.Integration.Tests/t3-provider-links.cjs > .build/fast/t3-provider-links.log
@@ -55,6 +56,7 @@ node tests/Xur.Integration.Tests/station-identity-ui.cjs > .build/fast/station-i
 node tests/Xur.Integration.Tests/moonlight-ui.cjs > .build/fast/moonlight-ui.log
 node tests/Xur.Integration.Tests/seats-ui.cjs > .build/fast/seats-ui.log
 node tests/Xur.Integration.Tests/workstations-ui.cjs > .build/fast/workstations-ui.json
+node tests/Xur.Integration.Tests/moonlight-web-ui.cjs > .build/fast/moonlight-web-ui.log
 node tests/Xur.Integration.Tests/station-add-user.cjs > .build/fast/station-add-user.log
 node tests/Xur.Integration.Tests/settings-storage-ui.cjs > .build/fast/settings-storage-ui.json
 node tests/Xur.Integration.Tests/model-storage-controls.cjs > .build/fast/model-storage-controls.log

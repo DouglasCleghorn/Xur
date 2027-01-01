@@ -14,4 +14,5 @@
   <ItemGroup><EmbeddedResource Include="../../os/bootc/systemd/xur-metrics.service" LogicalName="Xur.MetricsService" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="t3-setup.py" LogicalName="Xur.T3Setup" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="../../containers/t3os/install.sh" LogicalName="Xur.T3OsInstall" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="../../containers/t3os/screens.py" LogicalName="Xur.T3OsScreens" /></ItemGroup>
 </Project>

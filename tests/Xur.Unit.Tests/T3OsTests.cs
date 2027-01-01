@@ -31,6 +31,7 @@ static class T3OsTests
         public string? Live, Bad;
         public bool Unavailable;
         public TaskCompletionSource? Hold;
+        public TaskCompletionSource? Capturing;
         public Task<T3OsIdentity> Identity(T3OsIdentity? saved) => Task.FromResult(saved ?? TestIdentity);
         public Task Stop(T3OsIdentity identity)
         {
@@ -57,6 +58,12 @@ static class T3OsTests
             Task.FromResult(slot != Live ? T3OsHealth.Stopped : Unavailable ? T3OsHealth.Unavailable : T3OsHealth.Ready);
         public Task<T3CodePairing> Pair(T3OsIdentity identity, string slot) =>
             Task.FromResult(new T3CodePairing("fixture-token", DateTimeOffset.UtcNow.AddMinutes(5)));
+        public async Task<T3OsScreen[]> Screens(T3OsIdentity identity, string slot, T3OsScreenRequest request, CancellationToken cancellation)
+        {
+            if (slot != Live || identity != TestIdentity) throw new Exception("Unverified t3os screen source");
+            if (Capturing != null) await Capturing.Task.WaitAsync(cancellation);
+            return [new(99, "Main desktop", null, null)];
+        }
     }
 
     static byte[] Archive(string extra = "docs/README.md")
@@ -96,6 +103,7 @@ static class T3OsTests
 
     public static async Task Run(Action<bool, string> check)
     {
+        await T3OsScreenTests.Run(check);
         void Refuses(Action call, string name)
         {
             try { call(); } catch (T3OsException) { check(true, name); return; }
@@ -124,7 +132,8 @@ static class T3OsTests
             && !runtime.BootArguments(Machine.TestIdentity, "b", false).Any(a => a.StartsWith("--publish")),
             "t3os boots its own systemd and keeps VNC and staging ports private");
         foreach (var scope in new[] { "automation", "t3", "coding", "diagnostics", "testing" })
-            check(!ApiKeys.Allows(scope, "POST", "/api/T3OS/PAIR/") && !ApiKeys.Allows(scope, "POST", "/api/t3os/update"),
+            check(!ApiKeys.Allows(scope, "POST", "/api/T3OS/PAIR/") && !ApiKeys.Allows(scope, "POST", "/api/t3os/update")
+                && !ApiKeys.Allows(scope, "POST", "/api/t3os/screens"),
                 "t3os administrator actions reject " + scope + " keys");
 
         var directory = Directory.CreateTempSubdirectory().FullName;
@@ -136,17 +145,30 @@ static class T3OsTests
             bool paused = true;
             T3OsService Create() => new(directory, machine, upstream, () => paused, default);
             var service = Create();
+            Task<T3OsScreen[]> Preview() => service.Screens(new(new() { [99] = null }, null), default);
+            async Task Denied(Task<T3OsScreen[]> preview, string reason)
+            {
+                try { await preview; }
+                catch (T3OsException) { check(true, reason); return; }
+                throw new Exception(reason);
+            }
             Refuses(() => service.Begin("install"), "t3os respects maintenance and storage moves");
             paused = false;
             await service.Reconcile();
             check(upstream.Requests == 0 && machine.Events.Count == 0, "t3os is opt-in");
+            await Denied(Preview(), "Opening the dashboard cannot start an uninstalled guest");
             machine.Hold = new();
             var pending = service.Begin("install");
+            await Denied(Preview(), "A staging system never supplies previews");
             Refuses(() => service.Begin("check"), "t3os operations are serialized");
             machine.Hold.SetResult();
             await pending;
             check(service.Status() is { Installed: "1.2.3", Running: true, Enabled: true } && machine.Live == "a",
                 "t3os first install starts an independently enabled service");
+            check(await Preview() is [{ Display: 99 }], "Previews use the active system and registered identity");
+            paused = true;
+            await Denied(Preview(), "Maintenance suspends previews");
+            paused = false;
             Refuses(() => service.Begin("install"), "a stale installation page cannot overwrite an existing guest");
             Refuses(() => service.Begin("start"), "a stale start request cannot close live sessions");
             var pair = await service.Pair();
@@ -191,7 +213,12 @@ static class T3OsTests
             await service.Reconcile();
             check(machine.Live == "b" && service.Status().Installed == "1.4.0", "interrupted staging recovers the last committed system");
 
-            await service.Begin("stop");
+            machine.Capturing = new();
+            var stale = Preview();
+            await service.Begin("stop").WaitAsync(TimeSpan.FromSeconds(5));
+            machine.Capturing.SetResult();
+            await Denied(stale, "An in-flight preview cannot publish frames after stop");
+            await Denied(Preview(), "Previews stay disabled on a stopped guest");
             upstream.Version = "1.5.0";
             await service.Begin("check");
             machine.Events.Clear();

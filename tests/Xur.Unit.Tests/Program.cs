@@ -24,6 +24,7 @@ if(args is ["--console-overlay-render",var overlayOutput]) { ConsoleKeyboardOver
 var results = new List<string>();
 void Check(bool value,string name) { if(!value) throw new Exception(name); results.Add(name); }
 if(args is ["--thin-clients"]){await StreamingClientTests.ThinClientTests(Check);Console.WriteLine(string.Join("\n",results));return;}
+if(args is ["--moonlight-web"]){await MoonlightWebTests.Run(Check);Console.WriteLine(string.Join("\n",results));return;}
 if(args is ["--moonlight" or "--streaming-clients"]){await StreamingClientTests.Run(Check);Console.WriteLine(string.Join("\n",results));return;}
 if(args is ["--nvml",var fixture]){await NvmlTests.Driver(fixture,Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="NVML",passed=results}));return;}
 if(args is ["--cuda",var driver]){GpuChecksTests.Driver(driver,Check);Console.WriteLine(string.Join("\n",results));return;}
@@ -88,6 +89,7 @@ WorkstationUpdateTests.Run(Check);
 await NvidiaDeviceTests.Run(Check);
 await NvLinkTopologyTests.Run(Check);
 StationStreamingTests.Run(Check);
+await MoonlightWebTests.Run(Check);
 await StreamingClientTests.Run(Check);
 await StreamingClientTests.ThinClientTests(Check);
 Check(Xur.Agent.ServerPower.Configuration.Contains("--what=sleep ")&&!Xur.Agent.ServerPower.Configuration.Contains("--what=shutdown"),"Server sleep protection leaves reboot and shutdown available");
