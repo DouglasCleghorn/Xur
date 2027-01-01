@@ -278,11 +278,24 @@ release open device handles; Preview lists those stops before loading.
 
 ## Serving context and T3 model discovery
 
-The profile editor exposes **Serving context (tokens)** for llama.cpp, vLLM and
-[QEngine](model-catalog.md#qengine-on-nvidia-gpus).
-Leaving it blank preserves the recipe's configured limit; setting a value replaces
-the serving flag and changes workload identity. Unload and reload the saved profile
-to apply it. Larger contexts require more memory.
+The profile editor exposes **Serving context (tokens)** for text models on
+llama.cpp, vLLM and [QEngine](model-catalog.md#qengine-on-nvidia-gpus).
+Leave it blank for **Automatic**. The engine chooses the context at startup based
+on the model and available resources. The resulting limit can change if you
+change GPUs or memory availability. Enter a token count to override automatic
+sizing, or clear it to restore automatic sizing. Save and reload the profile to
+apply the change. Larger contexts require more memory. For llama.cpp, an
+explicit value is shared across parallel slots.
+
+On the next profile load, Xur replaces the old fixed defaults in saved llama.cpp
+and vLLM recipes. It keeps explicit text-model overrides, model revisions and
+GPU assignments. Review the planned restarts before applying the changes.
+
+For [Cohere Transcribe 2](model-catalog.md#cohere-transcribe-2-on-vllm), the
+editor shows that vLLM sets the context automatically. Loading an older profile
+or resuming a failed load removes the old context flag and any saved text
+override for the two published vLLM checkpoints. Xur saves the correction as
+a new profile revision.
 
 [OpenCode · Xur](t3-code.md#running-models-in-opencode) automatically includes
 all running language models and those shared by directly linked servers.

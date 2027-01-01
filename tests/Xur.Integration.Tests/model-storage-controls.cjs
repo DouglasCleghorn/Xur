@@ -8,11 +8,13 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
   const share='smb-'+'b'.repeat(32),revision='c'.repeat(40),resolutions=[],queries=[];
   const qengine='bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine',future='new-publisher/next-checkpoint';
   const h3='MiniMaxAI/MiniMax-H3';
+  const speech='CohereLabs/cohere-transcribe-2.0-nano-vllm';
   let destination='system',job=null,failCopy=false;
   await page.route('https://models.test/**',route=>{
    const url=new URL(route.request().url());
    if(url.pathname==='/api/catalog/search'){
     if(url.searchParams.get('engine')==='vLLM-Omni')return route.fulfill({json:[{id:h3,name:h3}]});
+    if(url.searchParams.get('q')===speech)return route.fulfill({json:[{id:speech,name:speech}]});
     if(url.searchParams.get('engine')==='QEngine')return route.fulfill({json:[{id:qengine,name:qengine},{id:future,name:'Future Family · '+future}]});
     return route.fulfill({json:[{id:'example/ngram',name:'example/ngram'}]});
    }
@@ -21,6 +23,7 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
      queries.push(url.searchParams.get('revision'));
      return route.fulfill({json:{revision,h3GpuCounts:[1,2,4],variants:['fl2va','fl2va-disk','ref2va'].map(id=>({id,name:id,bytes:134*1024**3}))}});
     }
+    if(url.searchParams.get('model').startsWith('CohereLabs/'))return route.fulfill({json:{revision,variants:[{id:'upstream',name:'Transcription checkpoint',bytes:1024**3}]}});
     if(url.searchParams.get('model')===future)return route.fulfill({json:{revision,variants:[{id:'upstream',name:'QEngine checkpoint',bytes:24*1024**3}],qEngine:{minGpus:1,maxGpus:3,memoryByCount:[15360,0,7680]}}});
     if(url.searchParams.get('model')===qengine)return route.fulfill({json:{revision,variants:[{id:'upstream',name:'QEngine checkpoint',bytes:43*1024**3}],qEngine:{minGpus:1,maxGpus:3,memoryByCount:[7629,7629,7629]}}});
     queries.push(url.searchParams.get('revision'));
@@ -32,6 +35,7 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
      const disk=selection.variant==='fl2va-disk',gpuCount=selection.gpuCount??(disk?1:4);
      return route.fulfill({json:{id:'model-'+selection.variant+'-'+gpuCount,name:'H3 '+selection.variant,kind:'Model',gpuCount,vendor:'NVIDIA',memoryMiB:disk?16128:24320}});
     }
+    if(selection.model===speech)return route.fulfill({json:{id:'transcribe',name:'Transcribe Nano',kind:'Model',isTranscription:true,gpuCount:1,vendor:'NVIDIA',memoryMiB:1024}});
     if(selection.model===future)return route.fulfill({json:{id:'new-family',name:'Future fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:15360}});
     if(selection.engine==='QEngine')return route.fulfill({json:{id:'model-qengine',name:'Qwen4 fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:7629}});
     return route.fulfill({json:{id:'model-'+selection.ngramPlacement,name:'N-gram fixture',kind:'Model',gpuCount:1,vendor:'NVIDIA',memoryMiB:1024}});
@@ -67,6 +71,7 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
    if(name==='profile-edit'){
     const row=page.locator('.workload-editor').first();
     await row.locator('.catalog-engine').selectOption('llama.cpp',{force:true});
+    assert.equal(await row.locator('[name=contextTokens]').getAttribute('placeholder'),'Automatic');
     await row.locator('[name=contextTokens]').fill('32768');
     const review=page.locator('#data-storage').getByRole('button',{name:'Review change'});
     const confirm=page.getByRole('button',{name:'Change location'});
@@ -129,6 +134,22 @@ const fixtures=process.env.XUR_RENDER_OUTPUT||'.build/fast/control-panel';
   await apply.click();
   await page.waitForFunction(()=>document.querySelector('[name=recipe]').value==='model-ram');
   assert.equal(await apply.count(),0);assert.equal(resolutions.at(-1).revision,revision);
+  const context=page.locator('[name=contextTokens]'),automatic=page.locator('.transcription-context');
+  await context.fill('32768');
+  await page.getByRole('combobox',{name:'Model',exact:true}).fill(speech);
+  await page.getByRole('option',{name:speech,exact:true}).click();
+  await automatic.waitFor();
+  assert.equal(await page.locator('[name=recipe]').inputValue(),'transcribe');
+  assert(await context.isHidden());
+  assert.deepEqual(await page.locator('#profile-form').evaluate(f=>new FormData(f).getAll('contextTokens')),['']);
+  await page.locator('[name=recipe]').selectOption('ngram-fixture',{force:true});
+  assert(await context.isVisible()&&await automatic.isHidden());
+  assert.equal(await context.getAttribute('placeholder'),'Automatic');
+  assert.equal(await context.inputValue(),'');
+  await context.fill('8192');
+  await page.locator('[name=recipe]').selectOption('legacy-transcribe',{force:true});
+  assert(await context.isHidden()&&await automatic.isVisible());
+  assert.equal(await context.inputValue(),'');
   const previous=resolutions.length;
   await page.goto('https://models.test/profile-edit-qengine');
   assert.equal(await page.locator('.catalog-engine').inputValue(),'QEngine');

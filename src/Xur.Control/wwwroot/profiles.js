@@ -385,15 +385,21 @@
  }
  rows.addEventListener('click',e=>{if(e.target.matches('.moonlight-refresh'))refreshServers(e.target.closest('fieldset'));});
  rows.addEventListener('change',e=>{if(e.target.matches('.moonlight-target'))destination(e.target.closest('fieldset'));});
+ function servingContext(row){
+  const engine=row.querySelector('.catalog-engine').value;
+  const transcription=row.querySelector('[name=recipe]').selectedOptions[0]?.dataset.transcription==='true';
+  const field=row.querySelector('.model-context');
+  field.hidden=transcription||!['llama.cpp','vLLM','QEngine'].includes(engine);
+  if(field.hidden)field.querySelector('input').value='';
+  row.querySelector('.transcription-context').hidden=!transcription;
+ }
  function filterRecipes(row){
   const engine=row.querySelector('.catalog-engine').value,select=row.querySelector('[name=recipe]'),station=engine==='Workstation',seat=usesSeat(engine);
   const folders=row.querySelector('.network-folder-choices');if(folders){folders.hidden=seat||engine==='XLeRobot';folders.querySelectorAll('input').forEach(input=>input.disabled=folders.hidden||input.dataset.readonly==='true');}
   row.querySelector('.recipe-label').textContent=station?'Workstation':engine==='Unsloth'?'Unsloth server':engine==='Podman'?'Container':engine==='XLeRobot'?'Robot':'Model';
   row.querySelector('.container-library-link').hidden=engine!=='Podman';
   row.querySelector('.unsloth-link').hidden=engine!=='Unsloth';
-  row.querySelector('.model-context').hidden=!['llama.cpp','vLLM','QEngine'].includes(engine);
   row.querySelector('.qengine-help').hidden=engine!=='QEngine';
-  if(row.querySelector('.model-context').hidden)row.querySelector('[name=contextTokens]').value='';
   row.querySelector('.audio-link').hidden=engine!=='audio.cpp';
   row.querySelector('.recipe-choice').hidden=seat;row.querySelector('.station-devices').hidden=!seat;
   const devices=row.querySelector('.station-devices');
@@ -410,6 +416,7 @@
   }
   if(select.selectedOptions[0]?.hidden)select.value='';
   if((seat||engine==='Unsloth') && !select.value)select.value=[...select.options].find(o=>o.value&&!o.hidden)?.value??'';
+  servingContext(row);
   moonlight(row,engine==='Moonlight');
   const steam=row.querySelector('.steam-link-settings');
   steam.hidden=steam.disabled=engine!=='SteamLink';
@@ -504,11 +511,11 @@
      const count=engine==='llama.cpp'?row.querySelectorAll('.gpu-choices select').length:recipe.gpuCount;
      Object.assign(option.dataset,{engine,kind:recipe.kind,gpus:count,vendor:recipe.vendor,memory:recipe.memoryMiB});select.value=recipe.id;
      if(engine==='QEngine')Object.assign(option.dataset,{minGpus:options.qEngine.minGpus,maxGpus:options.qEngine.maxGpus,memoryByCount:options.qEngine.memoryByCount});
-     if(engine==='vLLM')Object.assign(option.dataset,{repository:model,revision:options.revision,ngram:placement?.value||''});
+     if(engine==='vLLM')Object.assign(option.dataset,{repository:model,revision:options.revision,ngram:placement?.value||'',transcription:recipe.isTranscription===true});
      if(h3)Object.assign(option.dataset,{repository:model,revision:options.revision,videoTask:variant.value});
      applyPlacement?.remove();
      // Restore the displayed selection without triggering another metadata fetch.
-     select.dispatchEvent(new CustomEvent('catalog-resolved'));gpus(row);refreshGpus();error(row,'');
+     select.dispatchEvent(new CustomEvent('catalog-resolved'));servingContext(row);gpus(row);refreshGpus();error(row,'');
     }catch(e){if(revision===resolveVersion&&row.dataset.request===version)error(row,e.message);}
     finally{if(revision===resolveVersion&&row.dataset.request===version)delete row.dataset.resolving;}
    }
@@ -542,6 +549,7 @@
    if(usesSeat(event.target.value))defaultPrimary(row);
   }
   if(event.target.name==='recipe'){
+   servingContext(row);
    if(event.target.value.startsWith('hub:'))modelOptions(row,event.target.value.slice(4));
    else{row.dataset.request=String(++counter);delete row.dataset.resolving;row.querySelector('.model-options').replaceChildren();error(row,'');gpus(row);refreshGpus();savedModelOptions(row);}
   }

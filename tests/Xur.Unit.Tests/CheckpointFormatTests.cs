@@ -27,16 +27,39 @@ static class CheckpointFormatTests
                 "Native Mistral sizing excludes alternate HF and PyTorch serializations");
             check(Arg(recipe,"--config-format")=="mistral"&&Arg(recipe,"--tokenizer-mode")=="mistral"&&Arg(recipe,"--load-format")=="mistral",
                 "Mistral recipes select the native config, tokenizer and consolidated weight loader");
+            check(Arg(recipe,"--max-model-len")=="auto","Native Mistral recipes use automatic vLLM context sizing");
             await Catalog("mistral-startup").ValidateEngineCheckpoint(recipe);
             check(!handler.Requests.Any(path=>path.EndsWith("/config.json")),"Native Mistral selection and saved startup work without root config.json");
             new RecipeCatalog(Path.Combine(root,"empty"),Path.Combine(root,"mistral","catalog-selected")).Verify(recipe);
+
+            files.Clear();File("model.safetensors",4096);
+            File("config.json",100,"""{"model_type":"cohere_asr_v2","is_encoder_decoder":true,"decoder_config":{"max_position_embeddings":4096}}""");
+            File("generation_config.json",100,"""{"max_length":512}""");
+            catalog=Catalog("transcribe");recipe=await catalog.Resolve(selection);
+            var speech=new Workload("speech","Speech",recipe,["0000:01:00.0"],"speech");
+            check(recipe.IsTranscription&&!ModelContext.Supports(recipe)&&!ModelLaunchSettings.IsTextModel(recipe)&&
+                !ModelContext.Command(speech).Any(a=>a.StartsWith("--max-model-len"))&&Arg(recipe,"--served-model-name")=="model"&&Arg(recipe,"--tensor-parallel-size")=="1",
+                "Cohere ASR v2 uses the decoder length derived by vLLM even under another repository name");
+            check((await Error(()=>Task.FromResult(ModelContext.Command(speech with{ContextTokens=32768})))).Contains("automatically"),
+                "A text context override cannot replace the transcription model's automatic limit");
+            new RecipeCatalog(Path.Combine(root,"empty"),Path.Combine(root,"transcribe","catalog-selected")).Verify(recipe);
+            await catalog.ValidateEngineCheckpoint(recipe);
+            File("config.json",100,"""{"architectures":["CohereAsrV2ForConditionalGeneration"]}""");
+            recipe=await Catalog("transcribe-architecture").Resolve(selection);
+            check(recipe.IsTranscription&&!recipe.Command.Contains("--max-model-len"),"The Cohere transcription architecture also identifies checkpoints without model_type");
+            File("config.json",100,"""{"model_type":"cohere","text_config":{"max_position_embeddings":32768}}""");
+            recipe=await Catalog("text-generation").Resolve(selection);
+            var manual=ModelContext.Command(speech with{Recipe=recipe,ContextTokens=8192});
+            check(ModelContext.Supports(recipe)&&Arg(recipe,"--max-model-len")=="auto"&&
+                manual.Count(arg=>arg=="--max-model-len")==1&&manual.TakeLast(2).SequenceEqual(["--max-model-len","8192"]),
+                "vLLM fits long text contexts automatically and an explicit limit replaces auto exactly once");
 
             files.Clear();File("config.json",100,"""{"max_position_embeddings":2048}""");File("pytorch_model.bin",2*1024*1024);
             File("optimizer.bin",1024*1024*1024);File("training_args.bin",1024*1024*1024);
             catalog=Catalog("pytorch");options=await catalog.Options(model,"vLLM");recipe=await catalog.Resolve(selection);
             check(options.Variants.Single().Bytes==2*1024*1024&&Arg(recipe,"--load-format")=="hf",
                 "PyTorch-only checkpoints resolve using the upstream bin loader without counting training state");
-            check(Arg(recipe,"--max-model-len")=="2048","Generated context limits respect the checkpoint's smaller supported context");
+            check(Arg(recipe,"--max-model-len")=="auto","vLLM derives the context even for checkpoints with short positional limits");
             check((await catalog.Search(model,"vLLM")).Single().Id==model,"Exact model lookup discovers PyTorch-only repositories");
             await Catalog("pytorch-startup").ValidateEngineCheckpoint(recipe);
             check(true,"Saved PyTorch recipes pass the shared checkpoint validation before startup");

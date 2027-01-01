@@ -6,8 +6,9 @@ public sealed partial class ProfileManager
     Profile RepairRecipes(Profile profile)=>profile with {Workloads=profile.Workloads.Where(w=>!T3CodeWorkload.Is(w.Recipe)).Select(w=>
     {
         var repaired=ModelLaunchSettings.RepairSaved(w.Recipe);
-        if(repaired!=w.Recipe){catalog?.Verify(w.Recipe);catalog?.Verify(repaired);}
-        return w with {Recipe=repaired};
+        if(repaired==w.Recipe)return w;
+        catalog?.Verify(w.Recipe);catalog?.Verify(repaired);
+        return w with {Recipe=repaired,ContextTokens=repaired.IsTranscription?null:w.ContextTokens};
     }).ToArray()};
     Profile SaveRepairs(Profile profile)
     {
