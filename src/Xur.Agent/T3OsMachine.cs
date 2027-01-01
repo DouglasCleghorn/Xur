@@ -18,6 +18,7 @@ internal interface IT3OsMachine
     Task<string[]> Boot(T3OsIdentity identity, string slot, bool first, bool publish);
     Task<T3OsHealth> Health(T3OsIdentity identity, string slot);
     Task<T3CodePairing> Pair(T3OsIdentity identity, string slot);
+    Task<T3OsScreen[]> Screens(T3OsIdentity identity, string slot, T3OsScreenRequest request, CancellationToken cancellation);
 }
 
 internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMachine
@@ -27,6 +28,7 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
     const string Label = "io.xur.t3os";
     const string User = "ubuntu";
     const string Home = "/home/" + User;
+    readonly T3OsScreens screens = new();
     const string Ready = """
         for service in t3code t3os-display t3os-wm t3os-panel t3os-spaced; do
           systemctl --user is-active --quiet "$service" || exit 1
@@ -37,9 +39,10 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
     string SystemRoot(string slot) => Path.Combine(root, "system-" + slot);
 
     // Command output can include credentials or arbitrary guest data. Expose only our own messages.
-    async Task<string> Require(string exe, string[] args, string error, int timeout = 90, byte[]? input = null)
+    async Task<string> Require(string exe, string[] args, string error, int timeout = 90, byte[]? input = null,
+        CancellationToken? cancellation = null)
     {
-        var result = await CommandRunner.Run(exe, args, timeout, stop, input);
+        var result = await CommandRunner.Run(exe, args, timeout, cancellation ?? stop, input);
         if (result.ExitCode != 0) throw new T3OsException(error);
         return Encoding.UTF8.GetString(result.Output).Trim();
     }
@@ -82,14 +85,15 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
     ];
 
     sealed record Instance(string Id, bool Running, string Root);
-    async Task<Instance?> Inspect(T3OsIdentity identity)
+    async Task<Instance?> Inspect(T3OsIdentity identity, CancellationToken? cancellation = null)
     {
-        var exists = await Processes.Run("podman", ["container", "exists", Name], cancellation: stop);
+        var exists = await Processes.Run("podman", ["container", "exists", Name], cancellation: cancellation ?? stop);
         if (exists.ExitCode == 1) return null;
         const string error = "Cannot verify the t3os container identity. Check Podman and the xur-t3os name.";
         if (exists.ExitCode != 0) throw new T3OsException(error);
         var fields = (await Require("podman", ["container", "inspect", "--format",
-            "{{.Id}}|{{index .Config.Labels \"" + Label + "\"}}|{{.State.Running}}|{{.Rootfs}}", Name], error)).Split('|');
+            "{{.Id}}|{{index .Config.Labels \"" + Label + "\"}}|{{.State.Running}}|{{.Rootfs}}", Name],
+            error, cancellation: cancellation)).Split('|');
         if (fields.Length != 4 || !Regex.IsMatch(fields[0], "^[a-f0-9]{64}$") || fields[1] != identity.Owner
             || !bool.TryParse(fields[2], out var running)) throw new T3OsException(error);
         return new(fields[0], running, fields[3]);
@@ -97,6 +101,7 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
 
     public async Task Stop(T3OsIdentity identity)
     {
+        await screens.Close();
         if (await Inspect(identity) is not { } box) return;
         if (box.Running) await Require("podman", ["stop", "--time=45", box.Id], "Could not shut down t3os.");
         // Also removes an abandoned, mounted seed container after an interrupted initial copy.
@@ -143,12 +148,13 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
         finally { await Stop(identity); }
     }
 
-    static string[] AsUser(string id, params string[] command) =>
+    static string[] UserArguments(string id) =>
     [
-        "exec", "--user=1000:1000", "--workdir=" + Home, "--env=HOME=" + Home, "--env=USER=" + User,
+        "--user=1000:1000", "--workdir=" + Home, "--env=HOME=" + Home, "--env=USER=" + User,
         "--env=XDG_RUNTIME_DIR=/run/user/1000", "--env=PATH=" + Home + "/.local/bin:/usr/local/bin:/usr/bin:/bin",
-        id, ..command
+        id
     ];
+    static string[] AsUser(string id, params string[] command) => ["exec", ..UserArguments(id), ..command];
 
     internal string[] BootArguments(T3OsIdentity identity, string slot, bool publish) =>
     [
@@ -176,8 +182,21 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
         return missing.Split('\n').Where(item => item is "Codex" or "Claude" or "Vite" or "uv" or "tools" or "Playwright").ToArray();
     }
 
-    async Task<string?> Running(T3OsIdentity identity, string slot) =>
-        await Inspect(identity) is { Running: true } box && box.Root == SystemRoot(slot) ? box.Id : null;
+    async Task<string?> Running(T3OsIdentity identity, string slot, CancellationToken? cancellation = null) =>
+        await Inspect(identity, cancellation) is { Running: true } box && box.Root == SystemRoot(slot) ? box.Id : null;
+
+    internal static string[] ScreenArguments(string id) =>
+        ["exec", "-i", ..UserArguments(id), "/usr/bin/python3", "-I", "-u", "-c", T3OsScreens.Reader];
+
+    public async Task<T3OsScreen[]> Screens(T3OsIdentity identity, string slot, T3OsScreenRequest request, CancellationToken cancellation)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation, stop);
+        return await screens.Read(slot, request, async token =>
+        {
+            var id = await Running(identity, slot, token) ?? throw new T3OsException("Start t3os to see its screens.");
+            return new System.Diagnostics.ProcessStartInfo("podman", ScreenArguments(id));
+        }, lifetime.Token);
+    }
 
     public async Task<T3OsHealth> Health(T3OsIdentity identity, string slot)
     {

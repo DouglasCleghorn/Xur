@@ -77,6 +77,7 @@ const context = {
     assert(!element('install').hidden && element('pair').hidden);
     assert(!field('setup').hidden && field('desktop').hidden && field('direct').hidden);
     assert.equal(field('state').textContent, 'Not installed');
+    assert(field('screens-link').hidden);
     assert(field('versions').hidden);
     await element('install').click();
     assert(element('install').disabled && !field('operation').hidden);
@@ -86,6 +87,7 @@ const context = {
     assert(field('setup').hidden && !field('desktop').hidden && !field('direct').hidden);
     assert(!field('match').hidden && field('next').hidden && field('operation').hidden);
     assert.equal(field('state').textContent, 'Running');
+    assert(!field('screens-link').hidden);
     assert(element('install').hidden && !element('pair').hidden);
     await element('pair').click();
     assert.equal(field('url').value, 'http://host.test:3774/pair#token=test%2B%23');
@@ -150,6 +152,7 @@ const context = {
     await timer();
     assert(!element('start').hidden && element('pair').hidden && field('direct').hidden);
     assert.equal(field('state').textContent, 'Stopped');
+    assert(field('screens-link').hidden);
     pending = element('update').click();
     assert.match(field('confirm-body').textContent, /stay stopped/);
     assert(!field('accept').classList.danger);

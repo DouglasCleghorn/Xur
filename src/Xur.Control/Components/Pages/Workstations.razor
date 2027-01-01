@@ -40,6 +40,13 @@ else
                 <div class="station-actions">
                     @if(station!=null && w!=null)
                     {
+                        @if(running && station.Stream?.State=="Ready" && w.Moonlight==null)
+                        {
+                            <a class="button open-desktop" rel="noopener noreferrer" target="_blank" href="@($"/workstations/{w.Id}/desktop")" title="Open this desktop in a new browser tab with Moonlight Web">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M9 21h6m-3-3.5V21M9 12l6-5m-5 0h5v5"/></svg>
+                                Open desktop<span class="sr-only"> in a new tab with Moonlight Web</span>
+                            </a>
+                        }
                         @if(running && station.Stream?.State!="Ready") { <form method="post" action="/workstations/stream"><AntiforgeryToken /><input type="hidden" name="id" value="@w.Id" /><button disabled="@busy">Start streaming</button></form> }
                         <a class="button quiet" href="@("/files?user="+Uri.EscapeDataString(w.User is {Temporary:false}?w.User.Username:(w.User?.Temporary==true?"xurtmp":"xurws")+Canonical.Hash(w.Id)[..12]))">Browse files</a>
                     }
@@ -76,7 +83,7 @@ else
             <div class="station-tools">
                 @if(station!=null && w!=null && running)
                 {
-            <details class="station-connect station-disclosure"><summary>Connect with Moonlight</summary>
+            <details class="station-connect station-disclosure"><summary>Connect with the Moonlight app</summary>
                 <ol><li><a href="https://moonlight-stream.org/" target="_blank" rel="noopener noreferrer">Install Moonlight</a> on your client.</li><li>In Moonlight, add <code class="station-address">@StationLauncher.Address(host,station.Stream?.Port??47989)</code> <button type="button" class="quiet copy-station-address">Copy address</button>.</li><li>Select this computer in Moonlight. Enter its PIN below to pair, then choose <strong>Desktop</strong>.</li></ol>
                 <p>Streaming encryption is required on every connection. For access outside your LAN, connect both devices through <a href="/tailscale">Tailscale</a> and use Xur's tailnet address.</p>
                 @if(secure)

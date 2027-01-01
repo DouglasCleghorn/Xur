@@ -99,4 +99,12 @@
     #station-display-dialog { padding: 18px; }
     .station-client-picker { gap: 8px; }
     .station-client-picker button { padding-inline: 8px; font-size: 14px; }
+    .station-running .station-actions { gap: 6px; }
+    .station-running .station-actions .quiet { padding-inline: 8px; }
+    .station-running .station-actions .open-desktop { padding-inline: 11px; }
+}
+@media (max-width: 360px) {
+    .station-running .station-actions .open-desktop svg { display: none; }
+    .station-running .station-actions .open-desktop,
+    .station-running .station-actions .quiet { padding-inline: 6px; }
 }

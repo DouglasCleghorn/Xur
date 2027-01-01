@@ -189,6 +189,14 @@ public sealed class UnslothProxy(UnslothSession session,Func<string?,bool> autho
         foreach(var protocol in context.WebSockets.WebSocketRequestedProtocols)upstream.Options.AddSubProtocol(protocol);
         await upstream.ConnectAsync(Target(context,token,true),lifetime.Token);
         using var downstream=await context.WebSockets.AcceptWebSocketAsync(upstream.SubProtocol);
+        await WebSocketRelay.Run(downstream,upstream,lifetime);
+    }
+}
+
+internal static class WebSocketRelay
+{
+    public static async Task Run(WebSocket downstream,WebSocket upstream,CancellationTokenSource lifetime)
+    {
         var incoming=Copy(downstream,upstream,lifetime.Token);var outgoing=Copy(upstream,downstream,lifetime.Token);
         await Task.WhenAny(incoming,outgoing);await lifetime.CancelAsync();
         try{await Task.WhenAll(incoming,outgoing);}catch(OperationCanceledException){}

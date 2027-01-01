@@ -391,6 +391,12 @@ var t3Os=new T3OsService(()=>installer||workloads.StorageMoveBusy||dataStorage.B
 dataStorage.ContainerJobsBusy=()=>containers.Busy||t3Os.UsesStorage;
 if(!installer)_=Task.Run(t3Os.Watch);
 app.MapGet("/t3os/status",()=>installer?Results.Conflict():Results.Json(t3Os.Status()));
+app.MapPost("/t3os/screens", async Task<IResult> (T3OsScreenRequest request, CancellationToken stop) =>
+{
+    if (installer || !request.Valid()) return Results.BadRequest();
+    try { return Results.Json(await t3Os.Screens(request, stop)); }
+    catch (T3OsException e) { return Results.Conflict(new { error = e.Message }); }
+});
 app.MapPost("/t3os/{action}",async Task<IResult>(string action)=>{
     if(installer)return Results.Conflict();
     try
@@ -526,6 +532,19 @@ app.MapGet("/workstations/{id}/screenshot",async Task<IResult>(HttpContext conte
 app.MapGet("/workstations/{id}/display",async Task<IResult>(string id)=>{try{return Results.Json(await workloads.Display(id,null));}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});
 app.MapPost("/workstations/{id}/display",async Task<IResult>(string id,StationDisplayRequest request)=>{if(installer)return Results.Conflict();try{return Results.Json(await workloads.Display(id,request));}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}});
 app.MapGet("/workstations",async Task<IResult>()=>installer?Results.Conflict():Results.Json(await workloads.StreamingStatus()));
+app.MapPost("/workstations/{id}/desktop", async Task<IResult> (string id, CancellationToken stop) =>
+{
+    if (installer) return Results.Conflict();
+    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+    timeout.CancelAfter(TimeSpan.FromSeconds(165));
+    try { return Results.Json(await workloads.OpenDesktop(id, timeout.Token)); }
+    catch (Exception e) when (e is IOException or HttpRequestException or InvalidOperationException or
+        JsonException or KeyNotFoundException or OperationCanceledException)
+    {
+        return Results.Conflict(new { error = e is InvalidOperationException ? e.Message :
+            "Could not connect to Moonlight Web. Check that streaming is ready and try again." });
+    }
+});
 app.MapGet("/workstations/{id}/pairings",async Task<IResult>(string id)=>{try{return Results.Json(await workloads.Pairings(id));}catch(Exception e) when(e is InvalidOperationException or HttpRequestException or IOException or JsonException or TaskCanceledException){return Results.Conflict(new{error="Load the workstation and start streaming before pairing."});}});
 app.MapPost("/workstations/{id}/pair",async Task<IResult>(string id,StationPairRequest request)=>{if(installer)return Results.Conflict();try{await workloads.Pair(id,request);return Results.Ok();}catch(Exception e) when(e is InvalidOperationException or HttpRequestException or IOException or JsonException or TaskCanceledException){return Results.Conflict(new{error=e is InvalidOperationException?e.Message:"Pairing service is unavailable."});}});
 app.MapPost("/workstations/{id}/stream",async Task<IResult>(string id)=>{if(installer)return Results.Conflict();try{await workloads.StartStreaming(id);return Results.Ok();}catch(Exception e) when(e is InvalidOperationException or IOException){return Results.Conflict(new{error=e.Message});}});

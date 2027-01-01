@@ -109,6 +109,12 @@ App bundles carry Xur's `LICENSE` and this notice in `licensing.md`. Installer
 images also carry them under `/usr/share/licenses/xur/`. Existing bundled
 third-party notices remain in their component directories.
 
+- The [Moonlight Web](https://github.com/MrCreativ3001/moonlight-web-stream)
+  viewer and separately installed web server retain their upstream
+  GPL-3.0-or-later license. Control includes the viewer's `LICENSE.txt` and
+  `SOURCE.txt` under `wwwroot/vendor/moonlight-web/`. The latter identifies
+  the exact source tag and archive digest. Retain the corresponding source
+  for each distributed build and make it available alongside the binaries.
 - Files grid: AG Grid Community (MIT), selected in `src/Xur.Control/libman.json`.
   LibMan restores its JavaScript and copyright notice during the build; both
   ship under `wwwroot/vendor/ag-grid/`. No Enterprise modules are used.

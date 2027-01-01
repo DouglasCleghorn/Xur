@@ -19,9 +19,22 @@ for Steam Remote Play or a [Moonlight client](moonlight-client.md) for
 Sunshine. Both run independently of the local workstation list. Moonlight
 supports external servers and automatic pairing between Xur servers you own.
 
-To **host** a stream, load a Workstation profile, install Moonlight on the client,
-and add this machine's address.
-Select the computer in Moonlight, then open Connect with Moonlight on the
+To **host** a stream, load a Workstation profile. When Sunshine is ready,
+select **Open desktop** in Workstations to open Moonlight Web in a new tab.
+The first connection needs internet access to download and verify the bridge.
+Xur pairs the bridge with that workstation automatically. The browser uses
+the existing HTTPS manager connection. It needs WebCodecs and WebSocket
+support. Try a current Chromium browser if the stream cannot decode.
+
+Open the handle at the left edge or press **Ctrl+Alt+M** to toggle the
+viewer controls. **Esc** closes the panel. Use the controls for fullscreen,
+sound, the on-screen keyboard, mouse and touch modes, and stream statistics.
+Changing bitrate requires **Reconnect to apply bitrate**. **Disconnect**
+leaves the workstation running. The browser can control a running desktop
+only. It cannot show firmware, boot or recovery screens.
+
+For a native client, install Moonlight on the client and add this machine's
+address. Select the computer in Moonlight, then open **Connect with the Moonlight app** on the
 Workstations page and approve its pending request using the four-digit PIN.
 Pairing requires the HTTPS manager (port 8443 by default) or Tailscale HTTPS.
 The LAN HTTPS certificate is generated locally and persisted; browser trust

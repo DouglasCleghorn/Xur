@@ -32,7 +32,28 @@ rendering. Installation leaves host networking, firmware, boot, kernel,
 storage, sleep and hardware management with Xur. A system container does
 not provide the isolation of a virtual machine.
 
-## View the desktop
+## Watch the screens
+
+When t3os is running, choose **View screens** in the Xur manager. The grid
+shows the main desktop (`:99`) and each agent screen registered with t3os
+(`:101` through `:140`). Each agent has a separate display with its own
+windows. The grid follows screens as they open and close.
+
+Select a preview to enlarge it. Use **←** and **→** to switch screens and
+**Esc** to return to the grid. On a phone, tap a thumbnail to switch or
+tap the enlarged preview to return. The dashboard is view-only. Your
+clicks and keystrokes stay in the manager.
+
+Visible previews refresh up to four times per second. **Pause previews**
+freezes the view while agents keep working. Hiding the tab stops capture
+for that viewer and clears its images. Xur keeps no screenshot history.
+Anyone with administrator access to the manager can see the contents of
+these desktops, including any secrets visible on screen.
+
+If one tile shows **Preview unavailable**, check `t3os-space list` in a
+paired terminal. Other screens continue to update while Xur retries.
+
+## Control the desktop over VNC
 
 The main screen is a 1440 × 900 TigerVNC desktop on guest display `:99`.
 VNC listens on guest loopback. Expand **Remote desktop** on the t3os page
@@ -102,5 +123,8 @@ the log is in the inactive system. Avoid sharing raw logs or pairing links.
 To validate on a disposable Fedora host, install and pair, create a file in
 the home directory and install an APT package with sudo. Stop and start the
 guest. Check the file and package, SSH host key, pairing and an agent screen
-with `t3os-space hold`. Repeat after applying a newer release. Verify that
+with `t3os-space hold`. Open **View screens**, change a window on the new
+display and check that its tile updates. Verify focus, pause and resume.
+Check that the tile disappears when the screen leaves `t3os-space list`.
+Repeat after applying a newer release. Verify that
 the previous version remains selected if the new desktop fails to start.

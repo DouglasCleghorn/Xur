@@ -97,6 +97,19 @@ internal sealed class T3OsService
         finally { gate.Release(); }
     }
 
+    public async Task<T3OsScreen[]> Screens(T3OsScreenRequest request, CancellationToken cancellation)
+    {
+        // Polling must never hold the lifecycle gate or delay a stop. Check
+        // again after capture so an update cannot publish a staging screen.
+        var saved = state;
+        bool Ready() => !invalid && !Busy && !paused() && running && saved.Enabled && !saved.Pending
+            && saved.Active != null && saved.Identity != null && ReferenceEquals(state, saved);
+        if (!Ready()) throw new T3OsException("Screens are available when t3os is running.");
+        var result = await machine.Screens(saved.Identity!, saved.Active!, request, cancellation);
+        if (!Ready()) throw new T3OsException("t3os changed during capture. Reconnecting…");
+        return result;
+    }
+
     // Reject invalid requests synchronously. Long downloads and system boots continue
     // independently of the manager connection, with progress available via Status.
     public Task Begin(string action)

@@ -324,6 +324,22 @@ static class ControlPanelRender
             await File.WriteAllTextAsync(Path.Combine(output,"workstations-populated.html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/workstations.css'></head><body><main>"+workstations+"</main></body></html>");
             if(!documentation)
             {
+                await File.WriteAllTextAsync(Path.Combine(output,"moonlight-web.html"), DesktopViewer.Page("fixture-only", true));
+                foreach (var (style, component) in new[] {
+                    ("t3os", typeof(Xur.Control.Components.Pages.T3Os)),
+                    ("t3os-screens", typeof(Xur.Control.Components.Pages.T3OsScreens)) })
+                {
+                    navigation.Page = style.Replace('-', '/');
+                    RenderFragment screen = b => { b.OpenComponent(0, component); b.CloseComponent(); };
+                    var html = await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<Xur.Control.Components.Layout.MainLayout>(
+                        ParameterView.FromDictionary(new Dictionary<string,object?> { { "Body", screen } }))).ToHtmlString());
+                    html = System.Text.RegularExpressions.Regex.Replace(html, "(<div id=\"" + style + "\"[^>]*>)",
+                        "$1<input type=hidden name=__RequestVerificationToken value=fixture-only>");
+                    await File.WriteAllTextAsync(Path.Combine(output, style + ".html"),
+                        "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>" +
+                        "<link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/profile-switcher.css'>" +
+                        "<link rel=stylesheet href='/" + style + ".css'></head><body>" + html + "</body></html>");
+                }
                 var tv=new SeatDefinition("tv","Living room",3,gpu.Pci,["usb:"+new string('a',64)],["controller:"+new string('a',64)]);
                 var office=new SeatDefinition("desk","Office",1,"0000:02:00.0",["usb:"+new string('b',64)],[]);
                 observer.Snapshot=new("fixture",[

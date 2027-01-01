@@ -75,9 +75,9 @@ and display audio follow their workstation assignments. See the
 before relying on isolation between multiple people.
 
 A connected screen is optional. Disconnected GPUs show **No display detected.**
-The workstation can create a virtual monitor for streaming. Open **Workstations**
-for its current status and **Connect with Moonlight** instructions.
-Install Moonlight on the client, pair it, and start the desktop. Streaming requires
+The workstation can create a virtual monitor for streaming. In **Workstations**,
+select **Open desktop** to connect from your browser when streaming is ready.
+For a native client, follow **Connect with the Moonlight app**. Streaming requires
 encryption. Use the graphics report and workstation logs for capture, encoding or
 input failures.
 

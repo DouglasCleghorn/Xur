@@ -1,0 +1,278 @@
+@font-face {
+    font-family: 'IBM Plex Sans';
+    src: url('/fonts/IBMPlexSans.ttf') format('truetype');
+    font-weight: 100 700;
+}
+html.stream,
+body.stream {
+    background: #101319 !important;
+    color-scheme: dark;
+}
+html.stream #sidebar-root {
+    font:
+        15px/1.45 'IBM Plex Sans',
+        sans-serif;
+    --ink: #edf1f7;
+    --line: #404956;
+    --muted: #b0bac8;
+    --accent: #99c5ff;
+    z-index: 4;
+}
+#sidebar-root .sidebar-background {
+    gap: 0;
+    transition: transform 0.16s ease-out;
+}
+#sidebar-root.sidebar-edge-left:not(.sidebar-show) .sidebar-background {
+    transform: translate(calc(-100% + 44px), -50%);
+}
+#sidebar-root button,
+#sidebar-root select {
+    background: #2b323d !important;
+    color: var(--ink) !important;
+    font:
+        550 14px/1.35 'IBM Plex Sans',
+        sans-serif;
+    text-shadow: none !important;
+    box-shadow: none !important;
+    border-radius: 6px;
+    border: 1px solid var(--line) !important;
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 7px;
+    height: 38px;
+    padding: 0 6px;
+    cursor: pointer;
+    text-transform: none;
+    letter-spacing: normal;
+}
+#sidebar-root button svg {
+    flex: none;
+    width: 17px;
+    height: 17px;
+}
+#sidebar-root button:hover,
+#sidebar-root select:hover {
+    background: #394453 !important;
+    filter: none;
+    transform: none;
+}
+#sidebar-root :focus-visible {
+    outline: 2px solid var(--accent) !important;
+    outline-offset: 2px;
+}
+#sidebar-root #sidebar-button {
+    width: 44px;
+    height: 48px;
+    min-width: 44px;
+    border-left: 0 !important;
+    border-radius: 0 7px 7px 0;
+    background: #1b212bee !important;
+    margin: 0;
+    position: relative;
+}
+#sidebar-root #sidebar-button:focus-visible {
+    outline-offset: -4px;
+}
+#sidebar-root #sidebar-button .sidebar-button-image {
+    background: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+#sidebar-root #sidebar-button .sidebar-button-image:after {
+    content: '';
+    border: solid var(--accent);
+    border-width: 2px 2px 0 0;
+    transform: rotate(45deg);
+    width: 9px;
+    height: 9px;
+    margin-right: 3px;
+}
+#sidebar-root #sidebar-parent {
+    background: #20252d;
+    border: 1px solid var(--line);
+    border-left: none;
+    box-shadow: 0 6px 25px rgba(0, 0, 0, 0.26);
+    padding: 18px 16px 16px;
+    border-radius: 0 9px 9px 0;
+    backdrop-filter: none;
+    width: min(334px, calc(100vw - 50px));
+    max-width: none;
+    max-height: calc(100dvh - 20px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: block;
+    box-sizing: border-box;
+}
+#sidebar-root .sidebar-stream {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+    width: 100%;
+    min-width: 0;
+    align-items: stretch;
+}
+#sidebar-root .sidebar-stream header {
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: 14px;
+}
+#sidebar-root .sidebar-stream header h1 {
+    color: var(--ink);
+    margin: 0 0 4px;
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.16;
+    letter-spacing: -0.25px;
+    overflow-wrap: anywhere;
+}
+#sidebar-root .sidebar-stream-buttons {
+    display: grid;
+    gap: 7px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0;
+    margin: 0 0 5px;
+}
+#sidebar-root .sidebar-stream > div:not(.sidebar-stream-buttons) {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.38fr);
+    gap: 7px;
+}
+#sidebar-root .sidebar-stream select {
+    display: block;
+    background: #181d24 !important;
+    font-weight: 400;
+    padding: 0 7px;
+    width: 100%;
+    text-overflow: ellipsis;
+}
+#sidebar-root .sidebar-stream label {
+    margin: 0;
+    color: var(--muted);
+    font:
+        400 14px/1.4 'IBM Plex Sans',
+        sans-serif;
+}
+#sidebar-root button.disconnect {
+    width: 100%;
+    background: #99c5ff !important;
+    color: #12253f !important;
+    border: 1px solid #99c5ff !important;
+    margin-top: 7px;
+}
+#sidebar-root button.disconnect:hover {
+    background: #b2d4ff !important;
+}
+#sidebar-root .sidebar-stream small {
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--muted);
+    text-align: center;
+}
+#sidebar-root [hidden] {
+    display: none !important;
+}
+@media (max-width: 700px), (pointer: coarse) {
+    #sidebar-root .sidebar-stream button,
+    #sidebar-root .sidebar-stream select {
+        height: 44px;
+    }
+}
+@media (max-width: 355px) {
+    #sidebar-root #sidebar-parent {
+        padding: 13px 10px;
+    }
+    #sidebar-root button svg {
+        display: none;
+    }
+}
+@media (max-height: 510px) and (min-width: 585px) {
+    #sidebar-root #sidebar-parent {
+        width: min(600px, calc(100vw - 52px));
+        padding: 16px 20px;
+    }
+    #sidebar-root .sidebar-stream {
+        grid-template-columns: 1fr 1fr;
+        gap: 9px 18px;
+    }
+    #sidebar-root .sidebar-stream-buttons {
+        grid-area: 2/1/5/2;
+        align-content: stretch;
+        margin: 0;
+    }
+    #sidebar-root .sidebar-stream header,
+    #sidebar-root .sidebar-stream .reconnect,
+    #sidebar-root .sidebar-stream button.disconnect,
+    #sidebar-root .sidebar-stream small {
+        grid-column: 1/-1;
+    }
+    #sidebar-root .sidebar-stream header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+    }
+    #sidebar-root .sidebar-stream header h1 {
+        margin: 0;
+    }
+    #sidebar-root button svg {
+        display: none;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    #sidebar-root * {
+        transition: none !important;
+    }
+}
+html.stream,
+html.stream body.stream {
+    margin: 0 !important;
+    background: #101319 !important;
+}
+#sidebar-root #sidebar-parent select {
+    max-height: none;
+    white-space: normal;
+}
+#sidebar-root #sidebar-button .sidebar-button-image {
+    rotate: 0deg !important;
+    transform: none !important;
+}
+#sidebar-root.sidebar-show #sidebar-button .sidebar-button-image {
+    transform: rotate(180deg) !important;
+}
+#sidebar-root #sidebar-parent .sidebar-stream > div:not(.sidebar-stream-buttons) {
+    min-height: auto;
+}
+#launch {
+    margin: 10% auto;
+    padding: 22px;
+    max-width: 32rem;
+    color: #edf1f7;
+    font:
+        16px/1.5 'IBM Plex Sans',
+        sans-serif;
+}
+#launch h1 {
+    font-size: 24px;
+}
+#launch a {
+    color: #99c5ff;
+}
+#launch button {
+    background: #99c5ff;
+    color: #15181d;
+    font: inherit;
+    border: 0;
+    border-radius: 6px;
+    padding: 10px 16px;
+    margin-right: 16px;
+}
+#launch:not([hidden]) ~ div {
+    display: none !important;
+}

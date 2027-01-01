@@ -1,0 +1,52 @@
+@page "/t3os/screens"
+@inject Appliance Device
+<PageTitle>t3os screens · Xur</PageTitle>
+@if (Device.Installer)
+{
+    <h1>t3os</h1>
+    <p>t3os is available after Xur is installed.</p>
+}
+else
+{
+    <HeadContent><link rel="stylesheet" href="/@Assets["t3os-screens.css"]" /></HeadContent>
+    <div id="t3os-screens" data-limit="@T3OsScreenRequest.MaxVisible">
+        <AntiforgeryToken />
+        <header>
+            <div>
+                <h1><a href="/t3os">t3os</a> <span>/</span> Screens</h1>
+                <div class="info" role="status">Connecting to t3os…</div>
+            </div>
+            <div class="tools">
+                <button type="button" class="control" id="screens-pause">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>
+                    <span>Pause previews</span>
+                </button>
+                <div class="modes" role="group" aria-label="Screen layout">
+                    <button type="button" id="screens-grid" aria-label="Grid view" title="Grid view" aria-pressed="true">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                    </button>
+                    <button type="button" id="screens-focus" aria-label="Focus view" title="Focus view" aria-pressed="false" disabled>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="13" height="16" rx="1"/><path d="M19 4h3v6h-3zM19 14h3v6h-3z"/></svg>
+                    </button>
+                </div>
+            </div>
+        </header>
+        <p class="notice" role="alert" hidden></p>
+        <section class="wall" aria-label="Desktop previews"></section>
+        <template>
+            <button type="button" class="tile">
+                <span class="picture"><canvas width="1" height="1" aria-hidden="true"></canvas><span class="placeholder">Connecting…</span></span>
+                <span class="caption">
+                    <span class="identity"><bdi class="who"></bdi><span class="id"></span></span>
+                    <svg class="grow" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+                </span>
+            </button>
+        </template>
+        <footer>
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>View only</span>
+            <span class="hint"></span>
+            <span class="clock"></span>
+        </footer>
+    </div>
+    <script src="/@Assets["t3os-screens.js"]" defer></script>
+}

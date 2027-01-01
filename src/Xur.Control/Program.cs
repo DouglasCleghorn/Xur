@@ -167,6 +167,7 @@ async Task StartHost()
     T3CodeEndpoints.MapEndpoints(app,appliance);
     app.MapGet("/api/t3os/status",async Task<IResult>()=>appliance.Installer?Results.Conflict():
         Results.Json(await appliance.Agent.GetFromJsonAsync<T3OsStatus>("/t3os/status")));
+    if (!appliance.Installer) T3OsScreenEndpoint.Map(app, appliance.Agent);
     app.MapPost("/api/t3os/{action}",async Task<IResult>(string action,HttpContext context)=>{
         if(appliance.Installer)return Results.Conflict();
         if(action is not ("check" or "install" or "update" or "start" or "stop" or "restart" or "pair"))return Results.BadRequest();
@@ -215,6 +216,13 @@ async Task StartHost()
         ctx.Response.Headers.XContentTypeOptions = "nosniff";
         ctx.Response.Headers["Referrer-Policy"] = "same-origin";
         ctx.Response.Headers.ContentSecurityPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'";
+        if (ctx.GetEndpoint()?.Metadata.GetMetadata<PublicStaticAsset>() != null &&
+            ctx.Request.Path.StartsWithSegments("/vendor/moonlight-web"))
+        {
+            // The decoder worker must have the same isolation policy as its creator.
+            ctx.Response.Headers["Cross-Origin-Embedder-Policy"] = "require-corp";
+            ctx.Response.Headers.ContentSecurityPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'";
+        }
         bool local = ctx.Features.Get<EndpointIdentity>()?.Kind == "local";
         if (ctx.Request.Path.StartsWithSegments("/local"))
         { if (!local) { ctx.Response.StatusCode = 404; return; } await next(); return; }
@@ -260,7 +268,8 @@ async Task StartHost()
         // for this transport cleanup. Negotiation and other POSTs still require CSRF.
         var disconnect = path=="/_blazor/disconnect" && HttpMethods.IsPost(ctx.Request.Method)
             && ctx.Request.HasFormContentType && !string.IsNullOrWhiteSpace(ctx.Request.Headers.Origin);
-        var webSocket = ctx.Request.Path=="/_blazor" && ctx.WebSockets.IsWebSocketRequest;
+        var webSocket = (ctx.Request.Path=="/_blazor" || ctx.GetEndpoint()?.Metadata.GetMetadata<DesktopSocket>()!=null)
+            && ctx.WebSockets.IsWebSocketRequest;
         if (!disconnect && !webSocket && ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && path is not ("/api/bootstrap" or "/api/auth/login") && !((bearer || setupBearer && path=="/api/auth/setup") && (path.StartsWith("/api/") || path.StartsWith("/robot/api/") || path.StartsWith("/inference/"))))
         {
             try { await ctx.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(ctx); }
@@ -282,7 +291,7 @@ async Task StartHost()
     app.Use(async(ctx,next)=> {
         var path=ctx.Request.Path.Value ?? "";
         var tracked=!appliance.Installer && !ctx.Request.Path.StartsWithSegments("/_blazor") && (path.StartsWith("/inference/") || ctx.Request.Method!="GET" && !path.Contains("application-updates") && path!="/auth/login");
-        if(!tracked){await next();return;}
+        if(!tracked || ctx.GetEndpoint()?.Metadata.GetMetadata<DesktopSocket>()!=null){await next();return;}
         if(!maintenance.Enter()){ctx.Response.StatusCode=503;ctx.Response.Headers.RetryAfter="5";await ctx.Response.WriteAsync("Application update in progress. Retry shortly.");return;}
         try{await next();}finally{maintenance.Exit();}
     });
@@ -297,6 +306,7 @@ async Task StartHost()
     app.UseProtectedCompression(Path.Combine(identityDirectory,"response-spool"));
     app.MapStaticAssets().WithMetadata(new PublicStaticAsset());
     app.UseAntiforgery();
+    if (!appliance.Installer) DesktopViewer.Map(app, appliance.Agent);
     app.MapGet("/api/page-state/tailscale",async()=>{await appliance.RefreshTailscale();return new {version=PagePolling.Tailscale(appliance)};});
     app.MapGet("/api/page-state/models",async()=>new{version=PagePolling.Models(await appliance.Agent.GetFromJsonAsync<ModelScanStatus>("/models"))});
     app.MapApiKeys(apiKeys);
