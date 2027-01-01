@@ -6,8 +6,8 @@ namespace Xur.Agent;
 public record ModelChoice(string Id,string Name,string Engine);
 public record ModelVariant(string Id,string Name,long Bytes);
 public record ModelNgramOptions(long Bytes,string[] DiskDevices);
-public record ModelOptions(string Model,string Revision,string License,string Engine,ModelVariant[] Variants,ModelNgramOptions? Ngram=null,QEngineModel? QEngine=null);
-public record ModelSelection(string Model,string Revision,string Variant,string Engine="llama.cpp",string Device="Auto",string? NgramPlacement=null);
+public record ModelOptions(string Model,string Revision,string License,string Engine,ModelVariant[] Variants,ModelNgramOptions? Ngram=null,QEngineModel? QEngine=null,int[]? H3GpuCounts=null);
+public record ModelSelection(string Model,string Revision,string Variant,string Engine="llama.cpp",string Device="Auto",string? NgramPlacement=null,int? GpuCount=null);
 
 // Discovery may change upstream. A saved choice is a separate immutable recipe;
 // catalog refresh never edits a profile or changes a running instance.
@@ -90,7 +90,10 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         if(engine=="vLLM-Omni")
         {
             var doc=await Cached(OmniModels,TimeSpan.FromDays(1));
-            return Regex.Matches(doc,@"`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`").Select(m=>m.Groups[1].Value).Distinct().Where(id=>id.Contains(query,StringComparison.OrdinalIgnoreCase)).Take(100).Select(id=>new ModelChoice(id,id,engine)).ToArray();
+            var h3=Regex.IsMatch(query,@"^mini?max[ -]?h3$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            return Regex.Matches(doc,@"`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`").Select(m=>m.Groups[1].Value).Distinct()
+                .Where(id=>id.Contains(query,StringComparison.OrdinalIgnoreCase)||h3&&id==MiniMaxH3.Repository)
+                .Take(100).Select(id=>new ModelChoice(id,id,engine)).ToArray();
         }
         // Exact repositories bypass the hub's search tags, which differ between
         // publishers and omit valid multimodal/vLLM checkpoints.
@@ -111,7 +114,19 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         {var parts=url.AbsolutePath.Trim('/').Split('/');if(parts.Length>=2)return string.Join('/',parts.Take(2));}
         return query;
     }
-    static string License(JsonElement data)=>data.TryGetProperty("cardData",out var card) && card.ValueKind==JsonValueKind.Object && card.TryGetProperty("license",out var l)?l.ToString():"See upstream model license";
+    static string License(JsonElement data)
+    {
+        if(!data.TryGetProperty("cardData",out var card)||card.ValueKind!=JsonValueKind.Object||!card.TryGetProperty("license",out var license))
+            return "See upstream model license";
+        if(data.TryGetProperty("id",out var id)&&id.ToString()==MiniMaxH3.Repository&&license.ToString()=="other"&&
+            card.TryGetProperty("license_name",out var name)&&name.ValueKind==JsonValueKind.String)return name.GetString()!;
+        return license.ToString();
+    }
+    void CheckAccess(JsonElement root)
+    {
+        if(root.TryGetProperty("gated",out var g)&&g.ValueKind is not (JsonValueKind.False or JsonValueKind.Null)&&!new HuggingFaceCredentials(state).Configured)
+            throw new InvalidOperationException("This model requires upstream access approval. Add an authorized Hugging Face token in Settings first.");
+    }
     static JsonElement[] Ggufs(JsonElement data)=>data.GetProperty("siblings").EnumerateArray().Where(f=>f.GetProperty("rfilename").GetString()!.EndsWith(".gguf",StringComparison.OrdinalIgnoreCase) && f.TryGetProperty("lfs",out _)).ToArray();
     static string FileName(JsonElement file)=>file.GetProperty("rfilename").GetString()!;
     static JsonElement[] Group(JsonElement[] files,string first)
@@ -131,10 +146,12 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         var qengine=engine=="QEngine"?await QEngineEntry(model,revision):null;
         revision??=qengine?.Revision;
         using var data=await Metadata(model,revision);var root=data.RootElement;
-        if(root.TryGetProperty("gated",out var g) && g.ValueKind is not (JsonValueKind.False or JsonValueKind.Null) && !new HuggingFaceCredentials(state).Configured)throw new InvalidOperationException("This model requires upstream access approval. Add an authorized Hugging Face token in Settings first.");
+        CheckAccess(root);
         revision??=root.TryGetProperty("sha",out var sha)?sha.GetString():null;
         if(revision==null)throw new InvalidOperationException("The model did not publish a revision.");
         Validate(model,revision);var license=License(root);
+        if(MiniMaxH3.Is(engine,model))return new(model,revision,license,engine,MiniMaxH3.Variants(root,revision),
+            H3GpuCounts:MiniMaxH3.NvidiaGpuCounts(await (discovery?.Devices()??Hardware())));
         if(qengine!=null)
         {
             var bytes=QEngineCheckpoint.Files(qengine.Model,model,revision,root).Values.Sum();
@@ -196,19 +213,33 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         if(path!=null)ReadYaml(await Cached("https://raw.githubusercontent.com/unslothai/unsloth/"+revision+"/"+path,TimeSpan.FromDays(365)));
         return(values,"https://github.com/unslothai/unsloth/tree/"+revision+"/studio/backend/assets/configs");
     }
-    public async Task ValidateEngineCheckpoint(Recipe recipe)
+    public Task ValidateEngineCheckpoint(Recipe recipe)=>PrepareEngineCheckpoint(recipe);
+    internal async Task<MiniMaxH3?> PrepareEngineCheckpoint(Recipe recipe)
     {
         if(recipe.Hub is {} hub && recipe.Engine is "vLLM" or "vLLM-Omni")
         {
             using var metadata=await Metadata(hub.Repository,hub.Revision);
+            if(MiniMaxH3.Is(recipe.Engine,hub.Repository))
+            {
+                var variant=ModelLaunchSettings.VideoVariant(recipe)??throw new InvalidOperationException("Select MiniMax H3 again to choose a video task.");
+                return await ValidateH3(hub,variant,metadata.RootElement);
+            }
             await ValidateCheckpoint(hub.Repository,hub.Revision,recipe.Engine,metadata.RootElement);
         }
+        return null;
     }
-    async Task<CheckpointWeights> ValidateCheckpoint(string model,string revision,string engine,JsonElement metadata,bool measureNgrams=false)
+    async Task<MiniMaxH3> ValidateH3(HubModel hub,string variant,JsonElement metadata)
+    {
+        var h3=MiniMaxH3.Read(metadata,hub.Revision,variant);
+        h3.ValidateLayout();
+        await ValidateCheckpoint(hub.Repository,hub.Revision,"vLLM-Omni",metadata,h3:h3);
+        return h3;
+    }
+    async Task<CheckpointWeights> ValidateCheckpoint(string model,string revision,string engine,JsonElement metadata,bool measureNgrams=false,MiniMaxH3? h3=null)
     {
         var files=metadata.GetProperty("siblings").EnumerateArray().Select(FileName).ToHashSet(StringComparer.Ordinal);
         Task<string> Read(string file)=>CheckpointFile(model,revision,file);
-        var weights=await Weights(model,revision,metadata,measureNgrams);
+        var weights=h3==null?await Weights(model,revision,metadata,measureNgrams):await CheckpointWeights.Read(metadata,Read,h3.WeightFolders);
         var maxModelLength=4096;
         async Task ValidateConfig(string file,bool indexes=false)
         {
@@ -238,21 +269,29 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
             foreach(var folder in weights.Folders.Where(folder=>folder!=""))await ValidateFolder(folder);
         }
         if(weights.Format=="mistral"){await ValidateConfig("params.json",true);await ValidateComponents();return weights with{MaxModelLength=maxModelLength};}
-        if(files.Contains("config.json")){await ValidateConfig("config.json",true);await ValidateComponents();return weights with{MaxModelLength=maxModelLength};}
-        if(engine!="vLLM-Omni" || !files.Contains("model_index.json"))throw new InvalidOperationException(engine=="vLLM-Omni"
+        if(h3==null&&files.Contains("config.json")){await ValidateConfig("config.json",true);await ValidateComponents();return weights with{MaxModelLength=maxModelLength};}
+        var prefix=h3?.Prefix??"";
+        if(engine!="vLLM-Omni" || !files.Contains(prefix+"model_index.json"))throw new InvalidOperationException(engine=="vLLM-Omni"
             ?"This checkpoint does not publish config.json or a Diffusers model_index.json."
             :"This checkpoint does not publish the config.json required by vLLM.");
         // Diffusers pipelines keep their model configuration in component folders,
         // rather than the root config.json used by Transformers checkpoints.
-        using var pipeline=JsonDocument.Parse(await Read("model_index.json"));
+        using var pipeline=JsonDocument.Parse(await Read(prefix+"model_index.json"));
         var root=pipeline.RootElement;
+        h3?.ValidateIndex(root);
         if(root.ValueKind!=JsonValueKind.Object || !root.TryGetProperty("_class_name",out var name) || name.ValueKind!=JsonValueKind.String || string.IsNullOrWhiteSpace(name.GetString()))
             throw new InvalidOperationException("The Diffusers model_index.json does not identify a pipeline class.");
         EngineStartup.ValidateCheckpoint(engine,model,root);
         foreach(var index in weights.Indexes)EngineStartup.ValidateCheckpoint(engine,model,root,index);
-        if(files.Contains("hf_quant_config.json"))
+        if(files.Contains(prefix+"hf_quant_config.json"))
         {
-            using var quant=JsonDocument.Parse(await Read("hf_quant_config.json"));EngineStartup.ValidateCheckpoint(engine,model,root,quantization:quant.RootElement);
+            using var quant=JsonDocument.Parse(await Read(prefix+"hf_quant_config.json"));EngineStartup.ValidateCheckpoint(engine,model,root,quantization:quant.RootElement);
+        }
+        if(h3!=null)
+        {
+            await ValidateComponents();
+            await ValidateFolder(prefix+"video_vae/");
+            return weights;
         }
         foreach(var component in root.EnumerateObject())
             if(Regex.IsMatch(component.Name,@"^[A-Za-z0-9_-]+$") && component.Value.ValueKind==JsonValueKind.Array && component.Value.GetArrayLength()==2
@@ -263,6 +302,8 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
     public async Task<Recipe> Resolve(ModelSelection selection)
     {
         Engine(selection.Engine);Validate(selection.Model,selection.Revision);
+        if(selection.GpuCount!=null&&!MiniMaxH3.Is(selection.Engine,selection.Model))
+            throw new InvalidOperationException("This model does not support a GPU count override during selection.");
         if(selection.Engine=="vLLM-Omni" && !(await Search(selection.Model,selection.Engine)).Any(m=>m.Id==selection.Model))throw new InvalidOperationException("Select a model from the upstream vLLM-Omni supported-model list.");
         await gate.WaitAsync();try
         {
@@ -282,6 +323,14 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
                     options.License+" · "+selection.Model,Engine:selection.Engine,Hub:source));
             }
             using var metadata=await Metadata(selection.Model,selection.Revision);var data=metadata.RootElement;var license=License(data);
+            if(MiniMaxH3.Is(selection.Engine,selection.Model))
+            {
+                CheckAccess(data);
+                if(selection.NgramPlacement!=null)throw new InvalidOperationException("MiniMax H3 does not use an n-gram table.");
+                var source=new HubModel(selection.Model,selection.Revision,license);
+                var h3=await ValidateH3(source,selection.Variant,data);
+                return await Save(h3.CreateRecipe(source,selection.Device,await Hardware(),selection.GpuCount));
+            }
             ModelFile[]? files=null;CheckpointWeights? checkpoint=null;long bytes;string variant=selection.Variant;
             if(selection.Engine=="llama.cpp")
             {

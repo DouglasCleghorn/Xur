@@ -3,6 +3,15 @@ namespace Xur.Domain;
 public static class ModelLaunchSettings
 {
     public static bool IsTextModel(Recipe recipe)=>recipe.Kind=="Model"&&recipe.Engine is "llama.cpp" or "vLLM" or "QEngine";
+    public const string MiniMaxH3="MiniMaxAI/MiniMax-H3";
+    public const string H3DiskConfig="""{"minimax_h3_file_backed_offload":true}""";
+    public static string? VideoVariant(Recipe recipe)
+    {
+        if(recipe.Engine!="vLLM-Omni"||recipe.Hub?.Repository!=MiniMaxH3)return null;
+        var index=Array.IndexOf(recipe.Command,"--task-type");
+        var task=index<0?null:recipe.Command.ElementAtOrDefault(index+1);
+        return task=="fl2va"&&recipe.Command.Contains(H3DiskConfig)?"fl2va-disk":task;
+    }
     public const string QwenMtp="lued/Qwen3.8-27B-INT8-W8A16-MTP";
     public const string NgramRamConfig="{\"cpu_offload\":true}";
     public const string NgramDiskConfig="{\"disk_offload\":true}";

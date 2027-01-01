@@ -1,5 +1,13 @@
 # Screenshot and artwork register
 
+- 2027-01-01. Refreshed private Chromium captures at `4783f9f` to check GPU
+  assignment, workstation editing and seat selection after the MiniMax H3
+  changes. Files in `.build/evidence/profile-editor/{existing,new,devices}-{1440,900,390,320}.png`
+  and `.build/evidence/seats/{new,list,edit,conflict,attached,dialog}-{1440,900,390,320}.png`
+  use synthetic accounts, hardware and profiles. Privacy review found no
+  credentials, personal data or live model requests. Keep local and regenerate
+  after changes to these controls.
+
 - 2026-12-30. Private Updates captures from the working tree based on
   `dc19e6d`, with browser regression captures refreshed on `227cd6d`.
   Screenshots from the local Blazor Server fixture in

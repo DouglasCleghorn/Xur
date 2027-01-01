@@ -293,7 +293,10 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             {
                 await new EngineRestartPolicy().Set(Name(w.Id),instance.InstanceId,"no");
             }
-            if(instance?.State!="running" && w.Recipe.Engine is "vLLM" or "vLLM-Omni")await new ModelCatalog(Path.GetDirectoryName(directory)!).ValidateEngineCheckpoint(w.Recipe);
+            MiniMaxH3? h3=null;
+            if(instance?.State!="running" && w.Recipe.Engine is "vLLM" or "vLLM-Omni")
+                h3=await new ModelCatalog(Path.GetDirectoryName(directory)!).PrepareEngineCheckpoint(w.Recipe);
+            h3?.CheckHostMemory(w.Recipe,SystemMonitor.MemoryBytes()["MemAvailable"]);
             if(w.Recipe.Kind=="Robotics")
                 return await robotWeb.Start(w);
             ModelImageSelection? engineImage=null;
@@ -315,15 +318,20 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
             }
             var qengine=w.Recipe.Engine=="QEngine";
             string[] sharedBlobs=[];
-            if(qengine&&engineImage!=null)
+            if((qengine||h3!=null)&&engineImage!=null)
             {
                 var state=Path.GetDirectoryName(directory)!;
                 await using var download=await Stops.Resources(["model:"+w.Recipe.Hub!.Repository]);
-                sharedBlobs=await QEngineRuntime.EnsureCheckpoint(w.Recipe,storage,state,async()=>{
-                    var args=QEngineRuntime.DownloadArguments(w.Recipe,engineImage.Image,storage,new HuggingFaceCredentials(state));
+                async Task Download()
+                {
+                    var credentials=new HuggingFaceCredentials(state);
+                    var args=h3!=null?h3.DownloadArguments(w.Recipe,engineImage.Image,storage,credentials)
+                        :QEngineRuntime.DownloadArguments(w.Recipe,engineImage.Image,storage,credentials);
                     var fetched=await Processes.Run("podman",args,21600,cancellationToken);
-                    if(fetched.ExitCode!=0)throw Failure("QEngine checkpoint download failed",fetched);
-                });
+                    if(fetched.ExitCode!=0)throw Failure(w.Recipe.Engine+" checkpoint download failed",fetched);
+                }
+                sharedBlobs=h3!=null?await h3.EnsureCheckpoint(w.Recipe,storage,Download)
+                    :await QEngineRuntime.EnsureCheckpoint(w.Recipe,storage,state,Download);
             }
             if(instance==null)
             {
@@ -358,7 +366,8 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                 else if(!qengine)args.AddRange(["--volume","xur-cache-"+w.Id+":/root/.cache:Z"]);
                 if(UnslothWorkload.Is(w.Recipe))args.AddRange(UnslothRuntime.ModelArguments(Path.GetDirectoryName(directory)!,part=>storage.PathFor("models",part),storage.Config().Locations.GetValueOrDefault("models")?.ConnectionId!=null));
                 if(UnslothWorkload.Is(w.Recipe))args.AddRange(storage.ItemArguments(w.Recipe,"/shared-models/huggingface"));
-                if(w.Recipe.Kind=="Model"&&w.Recipe.Hub!=null&&!qengine)
+                if(h3!=null)args.AddRange(MiniMaxH3.ServerArguments(w.Recipe,storage,sharedBlobs));
+                else if(w.Recipe.Kind=="Model"&&w.Recipe.Hub!=null&&!qengine)
                 {
                     args.AddRange(SharedModelCache.Arguments(storage));
                     args.AddRange(storage.ItemArguments(w.Recipe,"/root/.cache/huggingface"));
