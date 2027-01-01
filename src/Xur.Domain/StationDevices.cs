@@ -60,7 +60,9 @@ public static class StationDevicePolicy
         var stations=workloads.Where(w=>w.Recipe.UsesSeat).OrderBy(w=>w.Id,StringComparer.Ordinal).ToArray();
         // A lone legacy station keeps its existing default role. For multiple
         // stations a primary is explicit; no list-order-dependent inheritance.
-        var primary=stations.SingleOrDefault(w=>w.Devices?.Primary==true)?.Id??(stations.Length==1?stations[0].Id:null);
+        var profileSeats=stations.Where(w=>!ThinClients.Reserved(w.Id)).ToArray();
+        var primary=stations.SingleOrDefault(w=>w.Devices?.Primary==true)?.Id??
+            (profileSeats.Length==1?profileSeats[0].Id:null);
         var claims=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
         var blockedPaths=new HashSet<string>(StringComparer.Ordinal);
         var problems=stations.ToDictionary(w=>w.Id,_=>new List<string>());

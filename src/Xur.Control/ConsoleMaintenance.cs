@@ -18,6 +18,13 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
     readonly ConsoleComputerName computerName=new(client,local);
     readonly ConsoleSetup setup=new(setupClient??client,installer);
     readonly ConsoleProfiles profiles=new(setupClient??client);
+    readonly ConsoleThinClients thinClients=new(setupClient??client);
+    public bool StartingClient=>view=="thin-clients" && thinClients.Starting;
+    public static string? RootView(char key)=>key switch
+    {
+        'f'=>"profiles",'c'=>"thin-clients",'u'=>"updates",'j'=>"network",
+        'm'=>"computer-name",'i'=>"setup",'w'=>"power",_=>null
+    };
     readonly ConsoleDisplays displays=new(client,local);
     readonly ConsoleUpdateSchedule schedule=new(client,local);
     public string ProfileTrigger {get=>profiles.Trigger;set=>profiles.Trigger=value;}
@@ -38,6 +45,7 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
             if(view=="setup")return setup.Screen;
             if(view=="network")return network.Screen;
             if(view=="profiles")return profiles.Screen;
+            if(view=="thin-clients")return thinClients.Screen;
             if(view=="displays")return displays.Screen;
             if(view=="schedule")return schedule.Screen;
             var options=new List<ConsoleOption>();string title,body;
@@ -120,6 +128,7 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
             if(view=="setup"){await setup.Open();return;}
             if(view=="network"){await network.Open();return;}
             if(view=="profiles"){await profiles.Open();return;}
+            if(view=="thin-clients"){if(installer){Closed=true;return;}await thinClients.Open();return;}
             if(view=="displays"){await displays.Open();return;}
             await ReadStatus();
             if(view=="schedule")schedule.Open(os);
@@ -127,7 +136,22 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
     }
     public async Task Refresh()
     {
-        await gate.WaitAsync();try{if(view=="computer-name")return;if(view=="setup")await setup.Refresh();else if(view=="network")await network.Refresh();else if(view=="profiles")await profiles.Refresh();else if(view=="displays")await displays.Refresh();else await ReadStatus();}finally{gate.Release();}
+        await gate.WaitAsync();
+        try
+        {
+            if(Closed)return;
+            await (view switch
+            {
+                "computer-name"=>Task.CompletedTask,
+                "setup"=>setup.Refresh(),
+                "network"=>network.Refresh(),
+                "profiles"=>profiles.Refresh(),
+                "thin-clients"=>thinClients.Refresh(),
+                "displays"=>displays.Refresh(),
+                _=>ReadStatus()
+            });
+        }
+        finally{gate.Release();}
     }
     public async Task Submit(string text){await gate.WaitAsync();try{if(view=="schedule")schedule.Submit(text);else if(view=="setup")await setup.Submit(text);else if(view=="computer-name")await computerName.Submit(text);else if(view=="network")await network.Submit(text);}finally{gate.Release();}}
     async Task ReadStatus()
@@ -155,6 +179,7 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
             if(view=="computer-name"){computerName.Select(key);Closed=computerName.Closed;return;}
             if(view=="network"){await network.Select(key);Closed=network.Closed;return;}
             if(view=="profiles"){await profiles.Select(key);Closed=profiles.Closed;return;}
+            if(view=="thin-clients"){await thinClients.Select(key);Closed=thinClients.Closed;return;}
             if(view=="displays"){await displays.Select(key);if(displays.Closed)view="power";return;}
             if(view=="schedule"){await schedule.Select(key);if(schedule.Closed){view="os";await ReadStatus();}return;}
             var option=Screen.Options.FirstOrDefault(o=>o.Key==key);

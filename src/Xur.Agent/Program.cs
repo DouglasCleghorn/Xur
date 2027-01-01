@@ -548,6 +548,14 @@ app.MapPost("/station-users",async Task<IResult>(StationUserCreate request)=>{
     try{return Results.Json(await stationAccounts.Create(request.Name));}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
 });
 if(!installer){_=Task.Run(workloads.RestoreStations);_=Task.Run(()=>workloads.WatchClients(app.Lifetime.ApplicationStopping));_=Task.Run(()=>StationSeats.Watch(app.Lifetime.ApplicationStopping));}
+if(!installer)
+{
+    app.MapGet("/thin-clients",async()=>Results.Json(await workloads.ThinClientStatus()));
+    app.MapPost("/thin-clients/start",async Task<IResult>(ThinClientLaunch request)=>{
+        try{await workloads.LaunchThinClient(request);return Results.Accepted();}
+        catch(InvalidOperationException e){return Results.Conflict(new{error=Redaction.Logs(e.Message)});}
+    });
+}
 async Task<IResult> CatalogCall(Func<Task<object>> action)
 {
     if(installer)return Results.Conflict();

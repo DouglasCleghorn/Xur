@@ -30,8 +30,20 @@ public static class StationSeats
             throw new InvalidOperationException("Display user identity changed. Stop was blocked.");
         return account;
     }
-    static Workload[] Intentions()=>File.Exists(Intent)?JsonSerializer.Deserialize<Workload[]>(File.ReadAllText(Intent))!:[];
-    static Session[] Sessions()=>Directory.Exists(Root)?Directory.GetFiles(Root,"*.json").Select(p=>JsonSerializer.Deserialize<Session>(File.ReadAllText(p))!).ToArray():[];
+    internal static Workload[] ProfileSeats()=>File.Exists(Intent)?JsonSerializer.Deserialize<Workload[]>(File.ReadAllText(Intent))!:[];
+    static Session[] Sessions(string pattern="*.json")
+    {
+        var result=new List<Session>();
+        if(Directory.Exists(Root))foreach(var path in Directory.GetFiles(Root,pattern))
+            try{result.Add(JsonSerializer.Deserialize<Session>(File.ReadAllText(path))!);}
+            catch(FileNotFoundException){ /* A session finished during observation. */ }
+        return result.ToArray();
+    }
+    // A console session's registration in /run is its only receipt. Never add
+    // it to the persistent profile intent, even when the agent restarts.
+    internal static Workload[] ConsoleClients()=>Sessions("thin-client-*.json").Select(s=>s.Workload)
+        .Where(w=>ThinClients.Reserved(w.Id)).ToArray();
+    static Workload[] Intentions()=>[..ProfileSeats(),..ConsoleClients()];
     public static ProfileSwitcherSession? SwitcherSession(int uid)
     {
         var own=Sessions().Where(s=>s.Uid==uid).ToArray();
@@ -58,17 +70,57 @@ public static class StationSeats
     public static async Task SetIntent(Workload[] workloads)
     {
         StationDevicePolicy.Validate(workloads);
-        await gate.WaitAsync();try{if(workloads.Length==0&&!File.Exists(Intent)&&Sessions().Length==0)return;MarkControllers(workloads);Save(Intent,workloads);await ReconcileLocked();}finally{gate.Release();}
+        await gate.WaitAsync();try
+        {
+            if(workloads.Length==0&&!File.Exists(Intent)&&Sessions().Length==0)return;
+            var clients=ConsoleClients();
+            ThinClients.CheckProfile(workloads,clients);
+            if(clients.Length>0 && workloads.Length>0)
+                ThinClients.CheckHandoff([..ProfileSeats(),..clients],[..workloads,..clients],
+                    StationDeviceInventoryReader.Read(await GpuInventory.Observe(probeRuntime:false)),protectClientsOnly:true);
+            MarkControllers(workloads);Save(Intent,workloads);await ReconcileLocked();
+        }finally{gate.Release();}
     }
     public static async Task Register(Workload w,GpuDevice gpu,int uid)
     {
         await gate.WaitAsync();try
         {
-            var desired=Intentions();if(!desired.Any(s=>s.Id==w.Id)){desired=[..desired,w];StationDevicePolicy.Validate(desired);MarkControllers(desired);Save(Intent,desired);}
+            var desired=ProfileSeats();
+            if(ThinClients.Reserved(w.Id))
+            {
+                var existing=Intentions();
+                var inventory=StationDeviceInventoryReader.Read(await GpuInventory.Observe(probeRuntime:false));
+                CheckClientDevices(existing,w,inventory);
+            }
+            else if(!desired.Any(s=>s.Id==w.Id))
+            {
+                desired=[..desired,w];StationDevicePolicy.Validate(desired);ThinClients.CheckProfile(desired,ConsoleClients());
+                MarkControllers(desired);Save(Intent,desired);
+            }
             var graphics=StationDeviceAccess.Nodes(gpu).Concat(gpu.Vendor=="NVIDIA"?await NvidiaDevice.WorkstationNodes(gpu):[]).Distinct().ToArray();
             Save(Root+"/"+w.Id+".json",new Session(w,uid,graphics));
             await ReconcileLocked();
         }finally{gate.Release();}
+    }
+    internal static Workload AssignClientDevices(Workload[] existing,Workload client,StationDeviceInventory inventory,bool seatOnly)
+    {
+        // A named secondary can boot first with just its explicit devices.
+        // The primary can then claim the remaining input without a handoff.
+        if(!seatOnly && existing.All(w=>ThinClients.Reserved(w.Id) && w.Devices?.Primary!=true))
+            client=client with {Devices=(client.Devices??new()) with {Primary=true}};
+        CheckClientDevices(existing,client,inventory);
+        return client;
+    }
+    internal static void CheckClientDevices(Workload[] existing,Workload client,StationDeviceInventory inventory)
+    {
+        if(existing.Any(w=>w.Id==client.Id||w.Gpus.Intersect(client.Gpus).Any()))
+            throw new InvalidOperationException("The selected display is already in use.");
+        var after=ThinClients.CheckHandoff(existing,[..existing,client],inventory,protectClientsOnly:false);
+        var allocation=after.Single(a=>a.WorkloadId==client.Id);
+        if(allocation.Problems.FirstOrDefault(p=>!p.Contains("disconnected")) is {} problem)
+            throw new InvalidOperationException(problem);
+        if(!allocation.Primary && !inventory.Devices.Any(d=>d.Kind=="Input" && allocation.Nodes.Contains(d.Node)))
+            throw new InvalidOperationException("Connect a controller or keyboard assigned to this seat. Another session needs unassigned input.");
     }
     public static async Task Remove(string id)
     {

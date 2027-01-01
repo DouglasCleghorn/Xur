@@ -177,7 +177,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
         {
             Idle(storage);var target=store.Get<Profile>("profile",id) ?? throw new InvalidOperationException("Profile not found.");
             target=StationNames(storage?target:SaveRepairs(target));
-            var observed=await runtime.Observe();ProfilePolicy.Validate(target,observed);await ValidateSeatOverlap(target);await ValidateUsers(target);
+            var observed=await runtime.Observe();await ValidateLoad(target,observed);
             return SavePreview(target,observed,includeReview,unload:false);
         } finally {gate.Release();}
     }
@@ -238,7 +238,7 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
                 throw new InvalidOperationException("The preview changed or expired. Review the profile again.");
             var now=await runtime.Observe();
             if(now.Generation!=plan.ObservationGeneration)throw new InvalidOperationException("Workloads or GPU inventory changed. Review again.");
-            ProfilePolicy.Validate(plan.Target,now);await ValidateSeatOverlap(plan.Target);await ValidateUsers(plan.Target);
+            await ValidateLoad(plan.Target,now);
             var journal=new Journal(plan,now,0,"Applying",null,DateTimeOffset.UtcNow,Origin:origin);store.Put("journal","current",journal);
             Audit(journal,"accepted");
             worker=Task.Run(Run);return View(journal)!;

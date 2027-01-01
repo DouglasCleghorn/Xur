@@ -19,6 +19,7 @@ public sealed class RoboticsWebContainer(string runDirectory,
     public const string Unit="xur-robot-container";
     string SocketDirectory=>Path.Combine(runDirectory,"robot-web");
     string Ownership=>Path.Combine(runDirectory,"robot-ownership","active");
+    internal bool OwnsControllers=>File.Exists(Ownership);
     string StateDirectory=>stateDirectory??"/var/lib/xur/robotics";
     string BootId=>File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
     async Task<ProcessResult> Command(string executable,IEnumerable<string> args,int seconds=30)

@@ -150,6 +150,8 @@ public sealed class DisplayPower(string stateDirectory,string runDirectory,strin
         }
         return null;
     }
+    internal static string MonitorName(string connector) =>
+        DisplayName(Edid(Path.Combine("/sys/class/drm",connector,"edid")));
     static string DisplayName(byte[] edid)
     {
         if(edid.Length<128)return "";
