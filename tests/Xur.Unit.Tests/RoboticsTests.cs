@@ -183,7 +183,10 @@ static class RoboticsTests
                 "Only persistent robot state and the private app socket are writable host mounts");
             check(File.Exists(Path.Combine(root,"robot-ownership","active"))&&started.Id==workload.Id,
                 "Loading the container reserves controller ownership at the host profile boundary");
-            File.Delete(Path.Combine(root,"robot-ownership","active"));await container.RestoreOwnership(workload);
+            File.Delete(Path.Combine(root,"robot-ownership","active"));
+            check((await container.ControllerReservation([workload]))?.WorkloadName==workload.Name,
+                "A live robot still blocks thin clients if its controller marker is missing");
+            await container.RestoreOwnership(workload);
             check(File.Exists(Path.Combine(root,"robot-ownership","active")),"Host restart restores controller ownership from the observed running container without robot settings");
             var observed=await container.Inspect(workload);
             check(observed?.InstanceId==started.InstanceId&&observed.Pid==started.Pid,"Host observations identify the actual robot container process");
@@ -194,13 +197,21 @@ static class RoboticsTests
                 rejected=false;try{await container.Stop(stale);}catch(InvalidOperationException){rejected=true;}
                 check(rejected&&running,"A stale process or boot identity cannot stop the current robot container");
             }
+            Directory.Delete(Path.Combine(root,"robot-web"));
             await container.Stop(new(workload.Id,started.InstanceId,started.Pid,started.BootId));
             check(calls.Any(a=>a[0]=="stop")&&!File.Exists(Path.Combine(root,"robot-ownership","active"))
-                &&await container.Inspect(workload)==null,"Profile unload stops the independent app and releases host controller ownership");
+                &&await container.Inspect(workload)==null,"Profile unload stops the robot and releases gamepads even if its socket directory is gone");
+            await container.Stop(new(workload.Id,"pending:"+workload.Fingerprint,0,started.BootId));
+            check(await container.ControllerReservation([workload])==null && calls.Count(a=>a[0]=="stop")==1,
+                "Retrying a pending stop after container removal leaves controllers free without stopping another process");
             container.ReserveForRecovery();check(File.Exists(Path.Combine(root,"robot-ownership","active")),"Uncertain setup conservatively reserves gamepad ownership for recovery");
+            check(await container.ControllerReservation([])!=null && await container.ControllerReservation([workload])!=null,
+                "Reading thin client status cannot release recovery ownership even with an absent container");
             await container.ReconcileOwnership();check(!File.Exists(Path.Combine(root,"robot-ownership","active")),"Recovery releases reserved gamepads only after verifying the robotics container is absent");
             var failure=new RoboticsWebContainer(root,(_,_,_,_)=>Task.FromResult(new ProcessResult(125,"inspection error")),stateDirectory:state,
                 hardware:()=>new([],[],[]),healthy:()=>Task.FromResult(true),deviceExists:_=>true);
+            check(await failure.ControllerReservation([workload]) is {WorkloadName:null},
+                "An unsuccessful Podman inspection keeps gamepads unavailable without naming an unverified owner");
             rejected=false;try{await failure.Start(workload);}catch(InvalidOperationException){rejected=true;}
             check(rejected,"Robot image observation failures do not attempt silent registry fallbacks");
         }

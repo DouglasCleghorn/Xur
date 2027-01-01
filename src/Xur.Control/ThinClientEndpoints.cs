@@ -8,7 +8,8 @@ public sealed record ClientTarget(string Gpu, string Label, string? Owner, strin
 {
     public ThinClientChoice Select(string kind) => new(kind, Gpu, SeatId, SeatRevision);
 }
-public sealed record ThinClientMenu(ClientTarget[] Targets, ThinClientChoice[] Boot, string? Progress, string? Error);
+public sealed record ThinClientMenu(ClientTarget[] Targets, ThinClientChoice[] Boot, string? Progress, string? Error,
+    RoboticsReservation? Robotics);
 
 public static class ThinClientEndpoints
 {
@@ -68,7 +69,7 @@ public sealed partial class ProfileManager
         foreach (var display in state.Displays)
         {
             // A committed workload may still be waiting for restoration.
-            var owner = display.Owner ?? active.FirstOrDefault(w => w.Recipe.Kind == "Robotics" || w.Gpus.Contains(display.Gpu))?.Name;
+            var owner = display.Owner ?? active.FirstOrDefault(w => w.Gpus.Contains(display.Gpu))?.Name;
             foreach (var seat in seats.Where(s => s.Gpu == display.Gpu).DefaultIfEmpty())
             {
                 var label = seat == null ? display.Name : $"{seat.Name} · {display.Name}";
@@ -76,7 +77,7 @@ public sealed partial class ProfileManager
             }
         }
         return new(targets.ToArray(), store.List<BootClient>(ClientBoot).Select(b => b.Choice).ToArray(),
-            state.Progress, bootError ?? state.Error);
+            state.Progress, bootError ?? state.Error, state.Robotics);
     }
 
     public async Task<ThinClientMenu> ClientMenu(HttpClient agent)
@@ -117,7 +118,7 @@ public sealed partial class ProfileManager
             var menu = await ReadClientMenu(agent);
             var target = menu.Targets.SingleOrDefault(t => t.Select(choice.Kind) == choice)
                 ?? throw new InvalidOperationException("The display or seat changed. Refresh and choose it again.");
-            if (target.Owner != null) throw new InvalidOperationException("Hardware in use by " + target.Owner + ".");
+            ThinClients.CheckAvailable(menu.Robotics, target.Owner);
             if (boot)
             {
                 var other = menu.Boot.FirstOrDefault(c => c.Kind != choice.Kind);
@@ -169,7 +170,7 @@ public sealed partial class ProfileManager
                             // Retry delayed hardware discovery, never an occupied
                             // display or an ambiguous result from a start request.
                             dispatching = true;
-                            if (target.Owner != null) throw new InvalidOperationException("Hardware in use by " + target.Owner + ".");
+                            ThinClients.CheckAvailable(menu.Robotics, target.Owner, atBoot: true);
                             await StartClient(agent, access, target.Select(choice.Kind), seatOnly: i + 1 < pending.Length);
                             break;
                         }

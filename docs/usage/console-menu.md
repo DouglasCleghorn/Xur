@@ -91,6 +91,18 @@ running. If a display is busy, the menu names its owner. A second session
 needs another GPU and its own available input devices. No profile is created
 or changed. Quit the client before loading a profile that needs its hardware.
 
+[XLeRobot](robotics.md) reserves all gamepads while running, even when the
+TV's GPU is free. An interrupted unload can leave a **pending** entry.
+If Xur confirms the container is gone and the gamepads are free, that
+entry does not prevent a launch.
+
+Thin clients cannot start while robotics has the gamepads reserved. Use a
+keyboard to open **Switch profile** and choose a profile without robotics,
+or choose **Unload all** to run without a profile. Review which workloads
+will stop before confirming. Once the change finishes, select **Back to
+Thin clients** and choose the app. If the gamepads remain reserved after
+unloading, check the robotics service and select **Refresh**.
+
 **Thin clients → Start on boot** lets you enable or disable each client.
 Startup is off by default. Choose the display if prompted. The client opens
 its computer picker on the next boot. Quitting it or restarting Xur leaves
