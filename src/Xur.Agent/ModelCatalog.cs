@@ -6,8 +6,8 @@ namespace Xur.Agent;
 public record ModelChoice(string Id,string Name,string Engine);
 public record ModelVariant(string Id,string Name,long Bytes);
 public record ModelNgramOptions(long Bytes,string[] DiskDevices);
-public record ModelOptions(string Model,string Revision,string License,string Engine,ModelVariant[] Variants,ModelNgramOptions? Ngram=null,QEngineModel? QEngine=null);
-public record ModelSelection(string Model,string Revision,string Variant,string Engine="llama.cpp",string Device="Auto",string? NgramPlacement=null);
+public record ModelOptions(string Model,string Revision,string License,string Engine,ModelVariant[] Variants,ModelNgramOptions? Ngram=null,QEngineModel? QEngine=null,int[]? H3GpuCounts=null);
+public record ModelSelection(string Model,string Revision,string Variant,string Engine="llama.cpp",string Device="Auto",string? NgramPlacement=null,int? GpuCount=null);
 
 // Discovery may change upstream. A saved choice is a separate immutable recipe;
 // catalog refresh never edits a profile or changes a running instance.
@@ -150,7 +150,8 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
         revision??=root.TryGetProperty("sha",out var sha)?sha.GetString():null;
         if(revision==null)throw new InvalidOperationException("The model did not publish a revision.");
         Validate(model,revision);var license=License(root);
-        if(MiniMaxH3.Is(engine,model))return new(model,revision,license,engine,MiniMaxH3.Variants(root,revision));
+        if(MiniMaxH3.Is(engine,model))return new(model,revision,license,engine,MiniMaxH3.Variants(root,revision),
+            H3GpuCounts:MiniMaxH3.NvidiaGpuCounts(await (discovery?.Devices()??Hardware())));
         if(qengine!=null)
         {
             var bytes=QEngineCheckpoint.Files(qengine.Model,model,revision,root).Values.Sum();
@@ -301,6 +302,8 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
     public async Task<Recipe> Resolve(ModelSelection selection)
     {
         Engine(selection.Engine);Validate(selection.Model,selection.Revision);
+        if(selection.GpuCount!=null&&!MiniMaxH3.Is(selection.Engine,selection.Model))
+            throw new InvalidOperationException("This model does not support a GPU count override during selection.");
         if(selection.Engine=="vLLM-Omni" && !(await Search(selection.Model,selection.Engine)).Any(m=>m.Id==selection.Model))throw new InvalidOperationException("Select a model from the upstream vLLM-Omni supported-model list.");
         await gate.WaitAsync();try
         {
@@ -326,7 +329,7 @@ public sealed class ModelCatalog(string state,Func<Task<GpuDevice[]>>? observe=n
                 if(selection.NgramPlacement!=null)throw new InvalidOperationException("MiniMax H3 does not use an n-gram table.");
                 var source=new HubModel(selection.Model,selection.Revision,license);
                 var h3=await ValidateH3(source,selection.Variant,data);
-                return await Save(h3.CreateRecipe(source,selection.Device,await Hardware()));
+                return await Save(h3.CreateRecipe(source,selection.Device,await Hardware(),selection.GpuCount));
             }
             ModelFile[]? files=null;CheckpointWeights? checkpoint=null;long bytes;string variant=selection.Variant;
             if(selection.Engine=="llama.cpp")

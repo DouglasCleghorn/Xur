@@ -44,7 +44,7 @@ internal static class HubSnapshot
     }
 
     public static async Task<string[]> Ensure(Recipe recipe,DataStorage storage,IReadOnlyDictionary<string,long>? files,
-        Func<Task> download,Func<string,IEnumerable<string>>? discover=null)
+        Func<Task> download,Func<string,IEnumerable<string>>? discover=null,Action<string,FileInfo>? validateFile=null)
     {
         var repository=Repository(recipe,storage);
         var directory=Path.Combine(repository,"snapshots",recipe.Hub!.Revision);
@@ -68,6 +68,7 @@ internal static class HubSnapshot
                 if(folders.Add(entry.DirectoryName!))DataStorage.NoLinks(entry.DirectoryName!);
                 var file=ResolveFile(entry,blobs,sharedRoot,volumes);
                 if(file==null||!file.Exists||files!=null&&file.Length!=files[name])return false;
+                validateFile?.Invoke(name,file);
                 found=true;
             }
             return found;

@@ -93,7 +93,8 @@ Select a **Video task** before saving the profile.
 
 Each task directory is about **135 GiB**. Both FL2VA modes reuse the same
 files. Xur downloads only the selected directory at the saved revision and
-checks its components, shard indexes and file sizes. Switching to Ref2VA
+checks its components, shard indexes and file sizes. Before startup it verifies
+the cached Python files against that revision's Git or LFS hashes. Switching to Ref2VA
 requires saving and reloading the profile. Review the
 [MiniMax license](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE)
 and the linked revision before loading. H3 requires `--trust-remote-code` to
@@ -105,20 +106,33 @@ the optional Hugging Face token. The server mounts the repository read-only.
 - **FL2VA from disk** uses [file-backed offload](https://github.com/vllm-project/vllm-omni/pull/10512).
   Xur allows one 16 GiB or larger NVIDIA GPU. Use a local SSD, small frames and
   `quality=lossless`. Reading weights repeatedly can make generation slow.
-- **FL2VA and Ref2VA** can run with one or two NVIDIA GPUs in the 24 GiB
-  class or larger. When the full checkpoint does not fit on one card, Xur
-  prefers two cards and checks for **200 GiB available system RAM** at startup.
-  Two 32 GiB cards keep 20 transformer blocks on the GPUs. The 24 GiB
-  configuration keeps 12. With one card, layer offload requires space in
-  system RAM for the whole checkpoint plus transfer buffers.
+- **FL2VA and Ref2VA** support one, two or four NVIDIA GPUs with at least
+  24 GiB each. If the checkpoint needs offload, **Automatic** chooses four
+  eligible cards when available, then two, then one. To reserve a pair for
+  other workloads, choose **2 NVIDIA GPUs** under **Run on**. With one card,
+  layer offload needs room in system RAM for the checkpoint and transfer buffers.
 - If the entire checkpoint fits with headroom, Xur uses one NVIDIA or AMD
-  GPU without offload. Upstream's AMD targets are Instinct gfx942 and gfx950.
-  CPU and Intel execution are unavailable for H3 video.
+  GPU without offload in automatic mode. Upstream's AMD targets are Instinct
+  gfx942 and gfx950. CPU and Intel execution are unavailable for H3 video.
 
-These are starting configurations. Actual capacity depends on the request,
-driver and GPU architecture. The [upstream H3 recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/MiniMaxAI/MiniMax-H3.md)
-reports a two-RTX-5090 run. The 24 GiB settings are estimates, including on
-RTX 3090 cards. Xur has not been tested end to end on H3 hardware.
+### Four RTX 3090s
+
+Choose **4 NVIDIA GPUs** under **Run on**, then select four dedicated cards
+in the desired order. Xur preserves the order and count when reopening the
+profile. If a card becomes unavailable, an explicit four-GPU selection fails.
+
+Xur uses the [upstream four-card 24 GiB recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/MiniMaxAI/MiniMax-H3-4090.md).
+Two tensor-parallel pairs split the sequence of a single video (TP2 × USP2).
+All four GPUs share text encoding and tiled video decoding. During denoising,
+each pair keeps the first 12 of 50 transformer blocks in VRAM and streams
+the other 38 from pinned system RAM over PCIe at each step. Two 24 GiB cards
+also keep 12 blocks. The [two-card 32 GiB recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/MiniMaxAI/MiniMax-H3-5090.md)
+keeps 20.
+
+Both multi-GPU modes check for **200 GiB available system RAM** before
+downloading. Upstream recommends 384 GiB installed. Start with one request
+at a time. The four-card recipe was measured on RTX 4090s. Performance and
+peak memory on RTX 3090s remain unverified.
 
 ### Request a video
 

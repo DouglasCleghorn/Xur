@@ -86,7 +86,7 @@
      select.querySelectorAll('[data-remote]').forEach(o=>{if(!o.selected)o.remove();});
      const known=new Set([...select.options].map(o=>o.value));
      for(const model of models){const value='hub:'+model.id;if(known.has(value))continue;known.add(value);const o=new Option(model.name,value);o.dataset.remote='true';o.dataset.engine=engine;select.add(o);}
-     render(filter,new Set(models.map(model=>'hub:'+model.id)));error(row,'');
+     render(filter,engine==='vLLM-Omni'?new Set(models.map(model=>'hub:'+model.id)):undefined);error(row,'');
     }catch(e){if(version===request)error(row,e.message);}
    },200);
   }
@@ -428,16 +428,27 @@
   try{
    const query=new URLSearchParams({model,engine});if(saved)query.set('revision',saved.dataset.revision);
    const options=await api('options?'+query);if(row.dataset.request!==version)return;
-   const h3=engine==='vLLM-Omni'&&model==='MiniMaxAI/MiniMax-H3';
+   const h3=Array.isArray(options.h3GpuCounts);
    if(saved&&!options.ngram&&!h3)return;
    const variantLabel=document.createElement('label');variantLabel.append(h3?'Video task':'Model format');const variant=document.createElement('select');variant.dataset.placeholder=h3?'Search tasks…':'Search formats…';
    const size=bytes=>(bytes/1024**3).toFixed(1)+' GiB';
    for(const v of options.variants)variant.add(new Option(v.name+' · '+size(v.bytes)+(options.ngram||h3?' download':''),v.id));variantLabel.append(variant);
    if(h3&&saved)variant.value=saved.dataset.videoTask;
    const deviceLabel=document.createElement('label');deviceLabel.append('Run on');const device=document.createElement('select');device.dataset.placeholder='Search devices…';
-   for(const [value,label] of [['Auto','Automatic'],['CPU','CPU'],['NVIDIA','NVIDIA GPUs'],['AMD','AMD GPUs'],['Intel','Intel GPUs']])
-    if(!h3||!['CPU','Intel'].includes(value))device.add(new Option(label,value));
-   if(saved)device.value=saved.dataset.vendor;
+   if(h3){
+    device.add(new Option('Automatic','Auto'));
+    // A saved allocation stays visible if hardware has since been removed.
+    const savedCount=saved?.dataset.vendor==='NVIDIA'?Number(saved.dataset.gpus):null;
+    for(const count of new Set([1,...options.h3GpuCounts,...(savedCount?[savedCount]:[])])){
+     const option=new Option(count+' NVIDIA GPU'+(count===1?'':'s'),'NVIDIA-'+count);
+     option.dataset.gpuCount=count;device.add(option);
+    }
+    device.add(new Option('AMD GPUs','AMD'));
+    if(saved)device.value=savedCount?'NVIDIA-'+savedCount:saved.dataset.vendor;
+   }else{
+    for(const [value,label] of [['Auto','Automatic'],['CPU','CPU'],['NVIDIA','NVIDIA GPUs'],['AMD','AMD GPUs'],['Intel','Intel GPUs']])device.add(new Option(label,value));
+    if(saved)device.value=saved.dataset.vendor;
+   }
    deviceLabel.append(device);group.append(variantLabel);enhance(variant);
    if(engine==='QEngine')device.value='NVIDIA';
    else if(engine!=='llama.cpp'){group.append(deviceLabel);enhance(device);}
@@ -445,11 +456,15 @@
     const note=document.createElement('small');
     function updateVideoTask(){
      const disk=variant.value==='fl2va-disk';
-     device.querySelector('option[value=AMD]').disabled=disk;
-     if(disk&&device.value==='AMD'){device.value='Auto';device.dispatchEvent(new CustomEvent('catalog-resolved'));}
+     for(const option of device.options){
+      const count=Number(option.dataset.gpuCount);
+      option.disabled=disk?option.value!=='Auto'&&count!==1:
+       !!count&&!options.h3GpuCounts.includes(count)&&!option.selected;
+     }
+     if(device.selectedOptions[0].disabled){device.value='Auto';device.dispatchEvent(new CustomEvent('catalog-resolved'));}
      note.textContent='H3 runs code from the selected MiniMax checkpoint. '+(disk?
       'One NVIDIA GPU reads weights on demand. Use a local SSD and lossless quality.':
-      'NVIDIA offload needs system RAM for the checkpoint and buffers. Allow 200 GiB free for two GPUs. For less RAM, choose FL2VA from disk. AMD Instinct needs room for the full model in VRAM.');
+      'Allow 200 GiB free system RAM for two or four NVIDIA GPUs. Four GPUs process one video in two pairs. For less RAM, choose FL2VA from disk. AMD Instinct needs room for the full model in VRAM.');
     }
     variantLabel.append(note);variant.addEventListener('change',updateVideoTask);updateVideoTask();
    }
@@ -482,7 +497,9 @@
     }
     select.value='hub:'+model;
     try{
-     const recipe=await api('resolve',{model,revision:options.revision,variant:variant.value,engine,device:engine==='llama.cpp'?'CPU':device.value,ngramPlacement:placement?.value});if(revision!==resolveVersion||row.dataset.request!==version)return;
+     const gpuCount=Number(device.selectedOptions[0]?.dataset.gpuCount)||undefined;
+     const vendor=gpuCount?'NVIDIA':engine==='llama.cpp'?'CPU':device.value;
+     const recipe=await api('resolve',{model,revision:options.revision,variant:variant.value,engine,device:vendor,ngramPlacement:placement?.value,gpuCount});if(revision!==resolveVersion||row.dataset.request!==version)return;
      let option=[...select.options].find(o=>o.value===recipe.id);if(!option){option=new Option(recipe.name,recipe.id);select.add(option);}
      const count=engine==='llama.cpp'?row.querySelectorAll('.gpu-choices select').length:recipe.gpuCount;
      Object.assign(option.dataset,{engine,kind:recipe.kind,gpus:count,vendor:recipe.vendor,memory:recipe.memoryMiB});select.value=recipe.id;

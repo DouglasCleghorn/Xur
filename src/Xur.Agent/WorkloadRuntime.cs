@@ -330,7 +330,7 @@ public sealed partial class WorkloadRuntime(string directory,RecipeCatalog catal
                     var fetched=await Processes.Run("podman",args,21600,cancellationToken);
                     if(fetched.ExitCode!=0)throw Failure(w.Recipe.Engine+" checkpoint download failed",fetched);
                 }
-                sharedBlobs=h3!=null?await HubSnapshot.Ensure(w.Recipe,storage,h3.Files,Download)
+                sharedBlobs=h3!=null?await h3.EnsureCheckpoint(w.Recipe,storage,Download)
                     :await QEngineRuntime.EnsureCheckpoint(w.Recipe,storage,state,Download);
             }
             if(instance==null)

@@ -10,6 +10,9 @@ static class MiniMaxH3Tests
 
     sealed class Source:HttpMessageHandler
     {
+        // Git blob ID and LFS digest of the fixture's 100 zero bytes.
+        public string BlobId="eeb576070df6ab6d3f9dfdf278414e6c3f3ca6b7";
+        static readonly string LfsId=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(new byte[100]));
         public string Supported="`MiniMaxAI/MiniMax-H3-Image` `MiniMaxAI/MiniMax-H3`";
         public string Sha=Revision;
         public bool Gated;
@@ -43,7 +46,8 @@ static class MiniMaxH3Tests
             if(uri.Host=="raw.githubusercontent.com")body=Supported;
             else if(uri.AbsolutePath=="/api/models/"+Model||uri.AbsolutePath=="/api/models/"+Model+"/revision/"+Revision)
                 body=JsonSerializer.Serialize(new{id=Model,sha=Sha,gated=Gated,cardData=new{license="other",license_name="h3-license"},
-                    siblings=Files.Select(f=>new{rfilename=f.Key,size=f.Value.Bytes})});
+                    siblings=Files.Select(f=>new{rfilename=f.Key,size=f.Value.Bytes,blobId=BlobId,
+                        lfs=f.Key.EndsWith("minimax_h3_audio_vae.py")?new{sha256=LfsId}:null})});
             else
             {
                 var prefix="/"+Model+"/raw/"+Revision+"/";
@@ -97,6 +101,48 @@ static class MiniMaxH3Tests
             check(await Reject(()=>{validated.CheckHostMemory(pair,128*GiB);return Task.CompletedTask;},"200 GiB"),
                 "H3 checks the upstream dual-GPU host RAM requirement before download");
             validated.CheckHostMemory(pair,200*GiB);
+            devices=Enumerable.Range(1,4).Select(i=>Card(i) with{Name="NVIDIA GeForce RTX 3090"}).ToArray();
+            var four=await catalog.Resolve(select);
+            var fourRef=await catalog.Resolve(select with{Variant="ref2va",Device="NVIDIA",GpuCount=4});
+            check((await catalog.Options(Model,Engine)).H3GpuCounts!.SequenceEqual([1,2,4])&&
+                four.Id==(await catalog.Resolve(select with{Device="NVIDIA",GpuCount=4})).Id&&four.Id!=pair.Id&&
+                (await catalog.Resolve(select with{GpuCount=2})).Id==pair.Id&&
+                (await catalog.Resolve(select with{GpuCount=1})).GpuCount==1,
+                "Four RTX 3090s default to four GPUs with explicit one and two GPU choices");
+            foreach(var recipe in new[]{four,fourRef})
+            {
+                var task=recipe==four?"fl2va":"ref2va";
+                check(recipe.GpuCount==4&&recipe.Vendor=="NVIDIA"&&recipe.MemoryMiB==pair.MemoryMiB&&
+                    Arg(recipe,"--task-type")==task&&Arg(recipe,"--num-gpus")=="4"&&
+                    Arg(recipe,"--tensor-parallel-size")=="2"&&Arg(recipe,"--usp")=="2"&&Arg(recipe,"--ring")=="1"&&
+                    Arg(recipe,"--text-encoder-tp-size")=="4"&&Arg(recipe,"--vae-patch-parallel-size")=="4"&&
+                    Arg(recipe,"--vae-parallel-mode")=="tile"&&recipe.Command.Contains("--vae-use-tiling")&&
+                    recipe.Command.Contains("--enable-distributed-layerwise-offload")&&recipe.Command.Contains("--dlo-no-use-allgather")&&
+                    Arg(recipe,"--dlo-resident-layers")=="12"&&Arg(recipe,"--diffusion-attention-backend")=="CUDNN_ATTN"&&
+                    recipe.Command.Contains("--enforce-eager")&&(await catalog.PrepareEngineCheckpoint(recipe))?.TaskType==task,
+                    "H3 "+task+" splits one video across two tensor-parallel pairs and tiles decoding across all four GPUs");
+            }
+            var workload=new Workload("h3","H3",four,[devices[2].Pci,devices[0].Pci,devices[3].Pci,devices[1].Pci],"video");
+            var profile=new Profile("video","Video",1,[workload]);
+            ProfilePolicy.Validate(profile,new("observed",devices,[]));
+            check(ModelGpuArguments.For(workload,devices).Contains("CUDA_VISIBLE_DEVICES=card-3,card-1,card-4,card-2"),
+                "H3 passes the four GPUs to CUDA in profile order");
+            validated.CheckHostMemory(four,200*GiB);
+            check(await Reject(()=>{validated.CheckHostMemory(four,200*GiB-1);return Task.CompletedTask;},"200 GiB"),
+                "Four-GPU H3 enforces the available host RAM requirement before download");
+            check(await Reject(()=>catalog.Resolve(select with{GpuCount=3}),"one, two or four")&&
+                await Reject(()=>catalog.Resolve(select with{GpuCount=4,Device="AMD"}),"NVIDIA")&&
+                await Reject(()=>catalog.Resolve(select with{GpuCount=4,Variant="fl2va-disk"}),"one NVIDIA")&&
+                await Reject(()=>catalog.Resolve(select with{GpuCount=4,Engine="vLLM"}),"GPU count"),
+                "GPU count overrides are limited to supported H3 tasks, layouts and devices");
+            devices[3]=devices[3] with{Problems=["unavailable"]};
+            check((await catalog.Options(Model,Engine)).H3GpuCounts!.SequenceEqual([1,2])&&
+                (await catalog.Resolve(select)).Id==pair.Id&&await Reject(()=>catalog.Resolve(select with{GpuCount=4}),"4 healthy"),
+                "Automatic H3 falls back to two GPUs while an explicit four-GPU selection fails if a GPU is unhealthy");
+            devices[3]=Card(4,16384);
+            check(await Reject(()=>catalog.Resolve(select with{GpuCount=4}),"24 GiB")&&
+                await Reject(()=>{ProfilePolicy.Validate(profile,new("changed",devices,[]));return Task.CompletedTask;},"cannot run"),
+                "Four-GPU H3 requires enough VRAM on each GPU during resolution and profile validation");
             devices=[Card(1,32607),Card(2,32607)];
             var reference=await catalog.Resolve(select with{Variant="ref2va"});
             check(Arg(reference,"--dlo-resident-layers")=="20"&&reference.MemoryMiB>24576&&Arg(reference,"--task-type")=="ref2va"&&
@@ -113,7 +159,7 @@ static class MiniMaxH3Tests
                 "File-backed H3 uses a single GPU and reopens with the same storage mode");
             (await catalog.PrepareEngineCheckpoint(disk))!.CheckHostMemory(disk,32*GiB);
             var saved=new RecipeCatalog(root+"/empty",root+"/valid/catalog-selected");
-            foreach(var recipe in new[]{single,pair,disk,reference})saved.Verify(recipe);
+            foreach(var recipe in new[]{single,pair,four,fourRef,disk,reference})saved.Verify(recipe);
             check(await Reject(()=>catalog.Resolve(select),"24 GiB")&&await Reject(()=>catalog.Resolve(select with{Device="Intel"}),"NVIDIA")&&
                 await Reject(()=>catalog.Resolve(select with{Variant="ref2va-disk"}),"Select")&&await Reject(()=>catalog.Resolve(select with{NgramPlacement="disk"}),"n-gram"),
                 "H3 refuses unsupported devices, undersized GPUs, unknown task modes and text-only overrides");
@@ -132,6 +178,34 @@ static class MiniMaxH3Tests
                 download.Contains("HF_TOKEN_PATH=/run/secrets/huggingface-token")&&server.Any(a=>a.EndsWith(":/app/models:ro,z"))&&
                 server.Contains("HF_HUB_OFFLINE=1")&&!server.Any(a=>a.Contains("HF_TOKEN")||a.Contains("secrets")||a.Contains(":rw")),
                 "H3 downloads one pinned partition and keeps the Hub credential and writable library out of the server");
+            var small=validated with{Files=validated.Files.ToDictionary(p=>p.Key,_=>100L)};
+            var snapshot=Path.Combine(HubSnapshot.Repository(four,storage),"snapshots",Revision);
+            int downloads=0;
+            Task Download()
+            {
+                downloads++;
+                foreach(var name in small.Files.Keys)
+                {
+                    var path=Path.Combine(snapshot,name);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllBytes(path,new byte[100]);
+                }
+                return Task.CompletedTask;
+            }
+            await small.EnsureCheckpoint(pair,storage,Download);
+            await small.EnsureCheckpoint(four,storage,Download);
+            check(downloads==1,"Two and four GPUs reuse one verified MiniMax H3 partition offline");
+            foreach(var name in small.Files.Keys.Where(f=>f.EndsWith(".py")))
+            {
+                var path=Path.Combine(snapshot,name);
+                File.WriteAllBytes(path,Enumerable.Repeat((byte)1,100).ToArray());
+                check(await Reject(()=>small.EnsureCheckpoint(four,storage,Download),"differs from the selected revision"),
+                    "H3 rejects a same-size change to cached "+name);
+                File.WriteAllBytes(path,new byte[100]);
+            }
+            var blobId=source.BlobId;source.BlobId="";
+            check(await Reject(()=>Catalog("code-id").Resolve(select),"code identity"),"H3 requires upstream identities for its executable code");
+            source.BlobId=blobId;
             source.Supported="`MiniMaxAI/MiniMax-H3-Image`";
             check(await Reject(()=>Catalog("unlisted").Resolve(select),"supported-model list"),"H3 aliases cannot bypass the Omni catalog");
             source.Supported="`"+Model+"`";source.Gated=true;
