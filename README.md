@@ -46,6 +46,8 @@ and [multiseat validation](docs/architecture/multiple-workstations.md).
 - **Run T3 Code.** Keep coding projects and sessions in a persistent workload,
   then connect a phone or desktop with a pairing link or QR code from Xur.
   See [T3 Code](docs/usage/t3-code.md).
+- **Run t3os.** Give agents a separate Ubuntu system with persistent tools,
+  a graphical desktop and its own [t3os updates](docs/usage/t3os.md).
 - **Manage the host.** Monitor GPUs, NVLink, storage and network usage; browse files;
   configure time, HF credentials, API keys, and backups; apply app and OS updates.
 - **Prepare an XLeRobot.** A Robotics workload provides local calibration,

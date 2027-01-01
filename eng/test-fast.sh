@@ -45,6 +45,7 @@ node tests/Xur.Integration.Tests/updates-ui.cjs > .build/fast/updates-ui.json
 node tests/Xur.Integration.Tests/control-panel-ui.cjs > .build/fast/control-panel-ui.json
 "$sdk" run --project tools/Xur.Mcp -- --verify > .build/fast/t3-mcp-sdk.log 2>&1
 node tests/Xur.Integration.Tests/t3-dotnet.cjs > .build/fast/t3-dotnet.log 2>&1
+node tests/Xur.Integration.Tests/t3os-ui.cjs > .build/fast/t3os-ui.log
 python3 tests/Xur.Integration.Tests/t3-mcp.py > .build/fast/t3-mcp.log 2>&1
 node tests/Xur.Integration.Tests/t3-mcp-permissions.cjs >> .build/fast/t3-mcp.log 2>&1
 node tests/Xur.Integration.Tests/t3-provider-links.cjs > .build/fast/t3-provider-links.log

@@ -1,5 +1,8 @@
 # T3 Code
 
+For a separate Ubuntu system with its own T3 server and agent desktops,
+see [t3os](t3os.md).
+
 T3 Code runs through Persisted Compute as a DinD container or native host service,
 with shared access to all host GPUs.
 It starts automatically after installation and reboot, independently of profiles.

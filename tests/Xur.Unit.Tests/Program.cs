@@ -51,6 +51,7 @@ if(args is ["--model-avatars"]){await ModelAvatarTests.Run(Check);Console.WriteL
 if(args is ["--unsloth"]){await UnslothTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Unsloth",passed=results}));return;}
 if(args is ["--t3-mcp"]){await T3McpTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="T3Mcp",passed=results}));return;}
 if(args is ["--t3-code"]){await T3CodeTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="T3Code",passed=results}));return;}
+if(args is ["--t3os"]){await T3OsTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="t3os",passed=results}));return;}
 await AudioCppTests.Run(Check);
 await DataStorageTests.Run(Check);
 await NetworkSharesTests.Run(Check);
@@ -62,6 +63,7 @@ await RecipeGpuSelectionTests.Run(Check);
 await TelemetryTests.Run(Check);
 await T3McpTests.Run(Check);
 await T3CodeTests.Run(Check);
+await T3OsTests.Run(Check);
 await DiagnosticAccessTests.Run(Check);
 await RoboticsTests.Run(Check);
 StationControllerTests.Run(Check);

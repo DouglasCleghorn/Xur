@@ -116,6 +116,12 @@ third-party notices remain in their component directories.
   in `containers/robot/libman.json`. LibMan restores its browser bundle, the
   matching ASP.NET Core MIT license and package third-party notices into ignored
   build paths; all three ship under `wwwroot/vendor/signalr/`.
+- The optional [t3os](https://github.com/pingdotgg/t3os) environment downloads
+  the upstream release at installation. Inside the guest,
+  `/usr/local/share/t3os/guide/LICENSE` retains its MIT notice (copyright
+  2026 T3 Tools Inc.). The desktop fonts retain their OFL notices in
+  `/usr/local/share/fonts/t3os/`. Ubuntu packages, Chrome and the agents and
+  development tools installed in the guest retain their own terms and notices.
 - T3 Code workload: T3 Code is MIT licensed, copyright T3 Tools Inc.
   The prepared image retains the upstream license at `/opt/t3/LICENSE`. The
   native installer keeps the complete distribution, including dependency notices,
