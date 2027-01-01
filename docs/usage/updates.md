@@ -29,6 +29,8 @@ an update. Choose **Stage update** to prepare the signed Bazzite image. Wait for
 address the error before choosing **Retry staging**. Rebooting alone cannot
 apply an image that failed to stage. **Last combined update** records the
 outcome of Update all, even if the boot order has since changed.
+If **Running** and **Next boot** use the same image digest, local packages or
+boot settings can still differ. The page identifies these local changes.
 
 The Blazor Server view refreshes status and logs in place and keeps unsaved
 schedule edits. **Reboot to finish** asks for confirmation, then uses the
@@ -104,6 +106,8 @@ receipt and reads the actual boot order after each change. Systemd launches the
 native executable directly so it can enter the installer SELinux domain and
 apply new file labels while enforcement stays on. A transient service keeps
 power actions blocked during deployment writes even if the caller disconnects.
+The service sends progress to the system journal. Xur reads the units for the
+current operation and saves the end of the log for review after reboot.
 
 For ordinary images Xur enforces the signature policy with `bootc switch`,
 then runs `bootc upgrade` if the switch left the boot order unchanged. For
@@ -112,6 +116,10 @@ image. Xur matches the OSTree checksum, deployment serial, stateroot and boot
 role in `rpm-ostree status --json`. It checks the signed stable origin and
 manifest digest before using `rpm-ostree upgrade` to preserve local changes.
 A cached diff can report an available version without a target digest.
+When a layered system returns no diff, Xur checks the stable image digest
+with `skopeo inspect`. The result applies only to the running base image.
+Viewing status uses the saved result without contacting the registry. Staging
+continues to use the signed origin verified on the host.
 
 When Xur cannot verify the running image, the OS release label is displayed
 if available and deployment changes are blocked. The API reports the reason

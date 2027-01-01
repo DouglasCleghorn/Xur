@@ -113,7 +113,17 @@ static class RuntimeTests
         var deployments = new JsonArray(Row("older",false,false),running);
         var rpm = new JsonObject { ["deployments"]=deployments };
         var writes = new List<string>();
-        runtime.OnRun=(command,_)=>Task.FromResult(Encoding.UTF8.GetBytes((command[0]=="bootc" ? raw : rpm).ToJsonString()));
+        var registry = new JsonObject
+        {
+            ["Digest"]="sha256:"+new string('a',64), ["Architecture"]="amd64", ["Os"]="linux",
+            ["Labels"]=new JsonObject { ["org.opencontainers.image.version"]="45.20261228" }
+        };
+        runtime.OnRun=(command,_)=>Task.FromResult(Encoding.UTF8.GetBytes((command[0] switch
+        {
+            "bootc" => raw, "rpm-ostree" => rpm,
+            "skopeo" when command.SequenceEqual(new[]{"skopeo","inspect","--no-tags","docker://"+OsUpdate.Channel}) => registry,
+            _ => throw new Exception("Unexpected status command")
+        }).ToJsonString()));
         runtime.Logged=(command,_,_,_)=>{writes.Add(string.Join(' ',command));return Task.CompletedTask;};
         var status=await updater.Observe();
         Verify.That(JsonValues.Boolean(status["layered"]) && JsonValues.Text(status["current"]?["version"])=="44.20261012.1" &&
@@ -133,7 +143,26 @@ static class RuntimeTests
         Verify.That(writes.Count==0,"No command was authorized by a release label");
         runtime.Exit=77;
         await updater.Execute("check",user:0);
-        Verify.That(writes.Single()=="rpm-ostree upgrade --check","Exit 77 means no rpm-ostree update");
+        Verify.That(writes.Single()=="rpm-ostree upgrade --check" && (await updater.Observe())["available"]==null,
+            "A matching registry digest confirms an unchanged base");
+        registry["Digest"]="sha256:"+new string('b',64);
+        await updater.Execute("check",user:0);
+        var checkedState=await updater.Observe();
+        Verify.That(JsonValues.Text(checkedState["available"]?["version"])=="45.20261228" &&
+            JsonValues.Text(checkedState["available"]?["digest"])==JsonValues.Text(registry["Digest"]) &&
+            JsonValues.Text(checkedState["logs"])!.Contains("new base image"),
+            "A layered check can miss a new base and return 77 despite a changed registry digest");
+        var installed=running["container-image-reference-digest"];
+        running["container-image-reference-digest"]="sha256:"+new string('c',64);
+        Verify.That((await updater.Observe())["available"]==null && runtime.Commands.Count(c=>c[0]=="skopeo")==2,
+            "The registry result is scoped to the installed base and status never probes the network");
+        running["container-image-reference-digest"]=installed;
+        registry["Digest"]="broken";
+        await Verify.Reject(()=>updater.Execute("check",user:0),"Bad registry metadata cannot result in an up-to-date receipt","metadata");
+        Verify.That((await updater.Observe())["available"]==null,"A failed refresh clears the previous registry result");
+        registry["Digest"]=JsonValues.Text(installed);
+        await updater.Execute("check",user:0);
+        Verify.That((await updater.Observe())["available"]==null,"A new check clears superseded registry metadata");
         await Verify.Reject(()=>updater.Execute("stage",user:0),"Exit 77 is not success for writes","failed");
         runtime.Exit=0;
         var cached=new JsonObject { ["version"]="45.20261228", ["update-sha256"]="older", ["manifest-diff"]=new JsonObject() };
@@ -144,15 +173,19 @@ static class RuntimeTests
         Verify.That(JsonValues.Text(candidate?["version"])=="45.20261228" && candidate?["digest"]==null,"Show the matching candidate without reusing the installed digest");
         await Verify.Reject(()=>updater.Execute("stage",user:0),"A successful exit cannot substitute for a queued deployment","no deployment");
         writes.Clear();
-        runtime.Logged=(command,_,_,_)=>
+        runtime.Logged=async (command,_,_,_)=>
         {
             writes.Add(string.Join(' ',command));
+            var working=await updater.Observe();
+            Verify.That(JsonValues.Boolean(working["busy"]) && JsonValues.Text(working["logs"])!.Contains("Deploying test image"),
+                "The native journal is visible before the operation finishes");
             slots["staged"]=Slot("next");deployments.Insert(0,Row("next",false,true));
-            return Task.CompletedTask;
         };
         await updater.Execute("stage",user:0);
         Verify.That(writes.Single()=="rpm-ostree upgrade" && JsonValues.Text((await updater.Observe())["pending"]?["version"])=="45.20261228",
             "Stage via the signed layered origin without switching, resetting or rebooting");
+        Verify.That(File.ReadAllText(fixture.PathOf("updates/operation.log")).Contains("Deploying test image"),
+            "Persist the native journal for the next boot");
         await Verify.Reject(()=>updater.Execute("stage",user:0),"Layered queue is protected","queued");
         deployments.RemoveAt(0);
         await Verify.Reject(()=>updater.Execute("stage",user:0),"Missing staged metadata cannot allow overwrites","verify");
@@ -194,15 +227,28 @@ static class RuntimeTests
     {
         public Func<string[],Stream,int,CancellationToken,Task>? Logged;
         public int Exit { get; set; }
+        string? unit;
+        public override Task<byte[]> Run(string[] command, int seconds=60, CancellationToken cancellationToken=default, byte[]? input=null)
+        {
+            if (command[0]!="journalctl") return base.Run(command,seconds,cancellationToken,input);
+            Verify.That(unit!=null && command.Contains(unit) && command.Contains("--boot") && command.Contains("--lines=256") &&
+                !command.Any(s=>s.Contains('*')),"Only read bounded logs for the current operation's exact service units");
+            return Task.FromResult(Encoding.UTF8.GetBytes("Deploying test image\n"));
+        }
         public override async Task<int> RunLogged(string[] command,Stream log,int seconds,CancellationToken token=default)
         {
             var split=Array.IndexOf(command,"--");
-            Verify.That(split>0 && command[0]=="systemd-run" && command.Contains("--pipe") && command.Contains("--wait")
+            unit=command.Single(s=>s.StartsWith("--unit=xur-os-native-"));
+            Verify.That(split>0 && command[0]=="systemd-run" && !command.Contains("--pipe") && command.Contains("--wait")
+                && command.Contains("--property=StandardOutput=journal") && command.Contains("--property=StandardError=journal")
                 && command.Contains("--collect") && command.Contains("--service-type=exec") &&
                 command.Contains("--property=RuntimeMaxSec="+(seconds-60)) &&
                 command.Contains("--property=RuntimeDirectory=xur-os-deploy")==!command.Contains("--check"),
                 "Wait on a bounded system service and retain a power guard only for writes");
             var native=command[(split+1)..];
+            Verify.That(command.Contains("--property=SuccessExitStatus=77")==
+                (native[0]=="/usr/bin/rpm-ostree" && native.Contains("--check")),
+                "Only rpm-ostree checks treat an unchanged exit as success");
             Verify.That(native[0] is "/usr/bin/bootc" or "/usr/bin/rpm-ostree",
                 "systemd executes the install_exec_t binary directly, with no wrapper or shell");
             native[0]=Path.GetFileName(native[0]);

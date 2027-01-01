@@ -19,7 +19,7 @@ public sealed class CachedEngineImages(Func<string,string[],int,Task<ProcessResu
         }
         var listed=await run("podman",["image","ls","--no-trunc","--format={{.ID}} {{.Repository}}:{{.Tag}}"],20);
         var ids=new HashSet<string>(StringComparer.Ordinal);
-        if(listed.ExitCode==0)foreach(var line in listed.Output.Split('\n',StringSplitOptions.RemoveEmptyEntries))
+        if(listed.ExitCode==0)foreach(var line in listed.StandardOutput.Split('\n',StringSplitOptions.RemoveEmptyEntries))
         {
             var parts=line.Split(' ',StringSplitOptions.RemoveEmptyEntries);
             if(parts.Length==2&&Matches(parts[1])&&Regex.IsMatch(parts[0],@"\A(sha256:)?[a-f0-9]{64}\z"))ids.Add(parts[0]);
@@ -34,7 +34,7 @@ public sealed class CachedEngineImages(Func<string,string[],int,Task<ProcessResu
         {
             var inspected=await run("podman",["image","inspect",id],15);
             if(inspected.ExitCode!=0)continue;
-            using var doc=JsonDocument.Parse(inspected.Output);
+            using var doc=JsonDocument.Parse(inspected.StandardOutput);
             foreach(var image in doc.RootElement.EnumerateArray())
             {
                 if(image.GetProperty("Architecture").GetString()!="amd64" || image.GetProperty("Os").GetString()!="linux")continue;

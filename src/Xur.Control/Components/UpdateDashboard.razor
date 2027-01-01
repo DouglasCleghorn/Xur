@@ -67,7 +67,11 @@
                         }
                         else if (pending)
                         {
-                            <p class="update-good"><UpdateIcon Name="check" />Ready for the next reboot</p>
+                            var sameImage = !os.RollbackQueued && os.Current.Digest is { Length: > 0 } digest &&
+                                os.Pending?.Digest == digest && os.Pending.Image == os.Current.Image;
+                            <p class="update-good"><UpdateIcon Name="check" />@(sameImage
+                                ? "Local changes are queued for the next boot. The OS image is unchanged."
+                                : "Ready for the next reboot")</p>
                         }
                         else if (Failed)
                         {

@@ -12,7 +12,7 @@ public sealed class EngineRestartPolicy(Func<string,string[],int,Task<ProcessRes
         {
             var result=await run("podman",["container","inspect",name],10);
             if(result.ExitCode!=0)return false;
-            using var doc=JsonDocument.Parse(result.Output);
+            using var doc=JsonDocument.Parse(result.StandardOutput);
             var container=doc.RootElement[0];
             if(container.GetProperty("Id").GetString()!=instanceId)throw new InvalidOperationException("The engine instance changed while updating its restart policy.");
             return container.GetProperty("HostConfig").GetProperty("RestartPolicy").GetProperty("Name").GetString()==policy;

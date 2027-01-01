@@ -1,7 +1,19 @@
 # Screenshot and artwork register
 
+- 2026-12-31 (Mountain time). Private post-reboot checks on Xur 26.12.019
+  in `.build/evidence/os-reboots/xur-{epyc,255}.png`. The live Updates
+  pages show Bazzite 45.20261228, its common stable image digest and each
+  previous deployment. In the same directory, `xur-epyc-maintenance.png`
+  shows the same image queued again after a local module rebuild.
+  Browser originals are under
+  `~/.t3/userdata/browser-artifacts/browser-screenshot-xur-*.png`.
+  Reviewed all three captures for sharing with the operator. They show public
+  image metadata and installed versions only. Host names are in the file
+  names. Keep private and refresh after the next deployment.
+
 - 2026-12-30. Private Updates captures from the working tree based on
-  `dc19e6d`, with browser regression captures refreshed on `227cd6d`.
+  `dc19e6d`, with browser regression captures refreshed on `227cd6d` and
+  on 2026-12-31 in the working tree based on `2043ef2`.
   Screenshots from the local Blazor Server fixture in
   `.build/evidence/updates/*.png` cover installed versions with local packages,
   staging failures, the next boot, scheduling, logs and the tool list.

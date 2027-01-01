@@ -43,6 +43,9 @@ public sealed class OsUpdate(string state, string configuration, string installe
                 or OperationCanceledException or System.ComponentModel.Win32Exception) { /* Unverified images stay read-only. */ }
         }
         var result = Snapshot(raw, rpm);
+        if (JsonValues.Boolean(result["layered"]) && result["problem"] == null &&
+            result["pending"] == null && !JsonValues.Boolean(result["rollbackQueued"]) && result["available"] == null)
+            result["available"] = OsDeployments.CachedImage(result, DurableFiles.ReadObject(PathOf("layered-update.json")));
         if (result["current"] == null)
         {
             // A release label can explain what is running, but can never authorize a change.
@@ -68,7 +71,11 @@ public sealed class OsUpdate(string state, string configuration, string installe
         var result = busy ? DurableFiles.ReadJson(PathOf("deployment.json")) as JsonObject : null;
         result ??= await BootStatus(token);
         result["automatic"] = Automatic(); result["operation"] = DurableFiles.ReadJson(PathOf("operation.json"));
-        result["logs"] = Tail(PathOf("operation.log")); result["busy"] = busy;
+        var logs = Tail(PathOf("operation.log"));
+        if (busy && JsonValues.Text(result["operation"]?["stage"]) == "Running" &&
+            Guid.TryParseExact(JsonValues.Text(result["operation"]?["id"]), "N", out var id))
+            logs += await ServiceLog(id, token);
+        result["logs"] = Limit(logs); result["busy"] = busy;
         if (!busy && result["operation"] is JsonObject operation && JsonValues.Text(operation["stage"]) == "Running")
         { operation["stage"] = "Interrupted"; operation["message"] = "Operation interrupted. Current deployment status is shown above."; }
         if (!busy && result["pending"] == null && !JsonValues.Boolean(result["rollbackQueued"]) &&
@@ -80,8 +87,25 @@ public sealed class OsUpdate(string state, string configuration, string installe
     {
         if (!File.Exists(path)) return "";
         using var stream = File.OpenRead(path); stream.Position = Math.Max(0, stream.Length - 96000);
-        using var reader = new StreamReader(stream, Encoding.UTF8); var text = reader.ReadToEnd();
-        return text.Length > 24000 ? text[^24000..] : text;
+        using var reader = new StreamReader(stream, Encoding.UTF8); return reader.ReadToEnd();
+    }
+    static string Limit(string text) => text.Length > 24000 ? text[^24000..] : text;
+    static string Unit(Guid id, string verb) => $"xur-os-native-{id:N}-{verb}.service";
+
+    // SELinux can deny PID 1 access to the caller's pipes and state files.
+    // Let the service log to journald. Read only this operation's units, both
+    // for live progress and to retain the last log across a reboot.
+    async Task<string> ServiceLog(Guid id, CancellationToken token)
+    {
+        try
+        {
+            var bytes = await runtime.Run(["journalctl", "--boot", "--quiet", "--no-pager", "--output=cat", "--lines=256",
+                "--unit=" + Unit(id, "switch"), "--unit=" + Unit(id, "upgrade"), "--unit=" + Unit(id, "rollback")], 8, token);
+            return Limit(Encoding.UTF8.GetString(bytes));
+        }
+        catch (Exception e) when (!token.IsCancellationRequested &&
+            e is IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        { return "Could not read the OS update service log.\n"; }
     }
     public static void VerifyStage(JsonObject after, JsonObject? before = null)
     {
@@ -132,7 +156,8 @@ public sealed class OsUpdate(string state, string configuration, string installe
         if (before["pending"] is not null || JsonValues.Boolean(before["rollbackQueued"]))
             throw new UserError("A deployment is already queued. Reboot before changing it");
         if (action == "rollback" && before["previous"] is null) throw new UserError("No previous deployment is available");
-        var operation = new JsonObject { ["id"] = Guid.NewGuid().ToString("N"), ["action"] = action, ["stage"] = "Running", ["updated"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d, ["message"] = "" };
+        var id = Guid.NewGuid();
+        var operation = new JsonObject { ["id"] = id.ToString("N"), ["action"] = action, ["stage"] = "Running", ["updated"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d, ["message"] = "" };
         files.WriteJson(PathOf("operation.json"), operation);
         await using var log = new FileStream(PathOf("operation.log"), FileMode.Create, FileAccess.Write, FileShare.Read);
         var layered = JsonValues.Boolean(before["layered"]);
@@ -142,16 +167,24 @@ public sealed class OsUpdate(string state, string configuration, string installe
             // install_t. A child of xurutil cannot write a newer policy's labels.
             var tool = layered ? "rpm-ostree" : "bootc";
             string[] guard = action == "check" ? [] : ["--property=RuntimeDirectory=xur-os-deploy"];
-            var exit = await runtime.RunLogged(["systemd-run", "--collect", "--wait", "--pipe", "--quiet",
+            string[] success = layered && action == "check" ? ["--property=SuccessExitStatus=77"] : [];
+            var exit = await runtime.RunLogged(["systemd-run", "--collect", "--wait", "--quiet", "--unit=" + Unit(id, arguments[0]),
+                "--property=StandardOutput=journal", "--property=StandardError=journal", ..success,
                 "--service-type=exec", $"--property=RuntimeMaxSec={seconds}", ..guard,
                 "--", "/usr/bin/" + tool, ..arguments], log, seconds + 60, token);
             // rpm-ostree upgrade --check implies --unchanged-exit-77.
             if (exit != 0 && !(layered && action == "check" && exit == 77))
                 throw new IOException(tool + " failed. Review the OS update log.");
         }
+        string? registryNote = null;
         try
         {
-            if (action == "check") await Run(["upgrade", "--check"], 600);
+            if (action == "check")
+            {
+                // A failed refresh must not leave a previous registry result on display.
+                File.Delete(PathOf("layered-update.json"));
+                await Run(["upgrade", "--check"], 600);
+            }
             if (action == "stage")
             {
                 using var guard = await FileLease.Acquire(PathOf("power.lock"), token);
@@ -172,6 +205,17 @@ public sealed class OsUpdate(string state, string configuration, string installe
             { using var guard = await FileLease.Acquire(PathOf("power.lock"), token); await Run(["rollback"], 300); }
             var after = await BootStatus(token);
             if (JsonValues.Text(after["problem"]) is {} error) throw new UserError(error);
+            if (layered && action == "check" && JsonValues.Boolean(after["layered"]) &&
+                after["pending"] == null && !JsonValues.Boolean(after["rollbackQueued"]) && after["available"] == null)
+            {
+                // rpm-ostree may return 77 when it tries to read manifest
+                // metadata from the layered commit instead of the base.
+                var info = await runtime.Run(["skopeo", "inspect", "--no-tags", "docker://" + Channel], 90, token);
+                var candidate = OsDeployments.RegistryImage(after, JsonNode.Parse(info)!.AsObject());
+                if (candidate != null) files.WriteJson(PathOf("layered-update.json"), candidate);
+                registryNote = candidate == null ? "The stable image digest matches the running image." :
+                    "The stable channel has a new base image: " + JsonValues.Text(candidate["version"]);
+            }
             if (action == "rollback" && !JsonValues.Boolean(after["rollbackQueued"])) throw new UserError("Boot order did not change");
             if (after["pending"] is not null && JsonValues.Text(after["pending"]?["image"]) != Channel) throw new UserError("Unexpected staged image");
             if (action == "stage") VerifyStage(after, before);
@@ -179,7 +223,14 @@ public sealed class OsUpdate(string state, string configuration, string installe
             operation["message"] = after["pending"] is not null || JsonValues.Boolean(after["rollbackQueued"]) ? "Reboot to finish" : action == "stage" ? "Already up to date" : "Check complete";
         }
         catch (Exception error) { operation["stage"] = "Failed"; operation["message"] = error.Message; throw; }
-        finally { operation["updated"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d; files.WriteJson(PathOf("operation.json"), operation); }
+        finally
+        {
+            operation["updated"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d;
+            files.WriteJson(PathOf("operation.json"), operation);
+            var journal = await ServiceLog(id, CancellationToken.None);
+            if (registryNote != null) journal += "\n" + registryNote + "\n";
+            await log.WriteAsync(Encoding.UTF8.GetBytes(journal));
+        }
         return null;
     }
 }
