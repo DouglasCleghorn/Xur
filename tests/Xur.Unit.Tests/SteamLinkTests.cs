@@ -53,6 +53,10 @@ static partial class StreamingClientTests
         await runtime.Launch(w,Gpu,account);
         var prepare=fake.Calls.Single(args=>args.Contains(SteamLinkPackage.Prepare));
         var launch=fake.Calls.Single(args=>args.Contains("/usr/bin/flatpak"));
+        static bool ClearsCapabilities(string[] args) =>
+            args.SkipWhile(a => a.StartsWith("--", StringComparison.Ordinal)).Take(5).SequenceEqual(
+                ["/usr/bin/setpriv", "--ambient-caps=-all", "--inh-caps=-all", "--", "/usr/bin/flatpak"]);
+        check(ClearsCapabilities(launch), "Steam Link clears capabilities granted by the seat login before running Flatpak");
         check(prepare.Contains("--wait") && !prepare.Contains("--property=PAMName=login") &&
             prepare[^2]==account.Home+SteamLinkPackage.Directory && prepare[^1]=="""{"device":"/dev/dri/card1"}""" &&
             fake.Calls.Where(a=>a.Contains("--collect")).All(a=>a.Contains("--property=User="+account.Username) && a.Contains("--property=Slice=user-1005.slice")) &&
@@ -68,7 +72,7 @@ static partial class StreamingClientTests
         runtime=new StreamingClientRuntime(fake.Run);
         await runtime.Launch(auto,Gpu with{Cards=["/dev/dri/card0","/dev/dri/card12"],Displays=["card12-DP-1"]},account);
         var reconnect=fake.Calls.Single(a=>a.Contains("--fullscreen"));
-        check(reconnect[^1]=="--autoconnect" && Direct(reconnect,auto,12) &&
+        check(ClearsCapabilities(reconnect) && reconnect[^1]=="--autoconnect" && Direct(reconnect,auto,12) &&
             fake.Calls.Single(a=>a.Contains(SteamLinkPackage.Prepare))[^1]=="""{"device":"/dev/dri/card12"}""" && SteamLinkOnly(fake),
             "Only an opted-in Steam Link client requests automatic connection, following DRM renumbering");
         fake.Active.Add(StreamingClientRuntime.Unit(second));

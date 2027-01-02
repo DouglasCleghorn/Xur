@@ -22,10 +22,13 @@ internal static class SteamLinkPackage
         printf '%s\n' "$2" > "$1/eglfs.json"
         """;
 
+    // A local PAM seat can grant CAP_WAKE_ALARM. Drop inherited capabilities
+    // after login so Flatpak's unprivileged bubblewrap can start.
     // Qt's evdev discovery needs the udev input classifications inside the
     // sandbox. The seat's device policy still controls which nodes can open.
     public static string[] Arguments(bool autoConnect) =>
-        ["/usr/bin/flatpak", "--user", "run", "--no-documents-portal", "--filesystem=/run/udev/data:ro",
+        ["/usr/bin/setpriv", "--ambient-caps=-all", "--inh-caps=-all", "--",
+         "/usr/bin/flatpak", "--user", "run", "--no-documents-portal", "--filesystem=/run/udev/data:ro",
          "--nosocket=wayland", "--nosocket=x11", "--nosocket=fallback-x11", Stable, "--fullscreen",
          ..(autoConnect ? new[] { "--autoconnect" } : [])];
 }
