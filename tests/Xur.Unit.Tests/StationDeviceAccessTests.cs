@@ -8,6 +8,7 @@ static class StationDeviceAccessTests
         try
         {
             var boot=Path.Combine(root,"boot");File.WriteAllText(boot,"boot-one");
+            await ControllerChanges(root,boot,check);
             var calls=new List<string>();var existing=false;var granted=new HashSet<string>();
             Task<ProcessResult> Run(string exe,string[] args,int timeout)
             {
@@ -79,5 +80,54 @@ static class StationDeviceAccessTests
             check(denied,"Device permission grant rejects wildcard nodes");
         }
         finally{Directory.Delete(root,true);}
+    }
+
+    static async Task ControllerChanges(string root,string boot,Action<bool,string> check)
+    {
+        var hdmi=Path.Combine(root,"pcmC0D7p");
+        var first=Path.Combine(root,"event1");
+        var second=Path.Combine(root,"event2");
+        foreach(var file in new[]{hdmi,first,second})File.WriteAllText(file,"");
+        var writes=new List<string>();
+        Task<ProcessResult> Run(string exe,string[] args,int timeout)
+        {
+            if(exe=="setfacl")writes.Add(args[^1]);
+            return Processes.Run(exe,args,timeout);
+        }
+        async Task<string> Read(string node)=>(await Processes.Run("getfacl",["-cn",node])).StandardOutput;
+        var access=new StationDeviceAccess(Path.Combine(root,"peripherals"),Run,boot);
+        var setup=await Processes.Run("setfacl",["--set","u::rw-,u:1001:r--,g::---,m::r--,o::---",hdmi]);
+        check(setup.ExitCode==0,"Set the original HDMI access on an owned test file");
+        var original=await Read(hdmi);
+        await access.SetNodes("client",1001,[hdmi,first]);
+        writes.Clear();
+        await access.SetNodes("client",1001,[hdmi,first,second]);
+        await access.SetNodes("client",1001,[hdmi,first]);
+        check(writes.SequenceEqual([second,second]) && !(await Read(second)).Contains("user:1001:"),
+            "Controller connect and sleep change only the second controller's permissions");
+        writes.Clear();
+        await access.SetNodes("client",1001,[hdmi,first,second]);
+        check(writes.SequenceEqual([second]) && (await Read(hdmi)).Contains("user:1001:rw-"),
+            "Waking a controller leaves HDMI continuously accessible");
+
+        await Processes.Run("setfacl",["-x","u:1001",first]);
+        writes.Clear();
+        await access.SetNodes("client",1001,[hdmi,first,second]);
+        check(writes.SequenceEqual([first]) && (await Read(first)).Contains("user:1001:rw-"),
+            "Reconciliation repairs a lost device grant without rewriting intact grants");
+        File.Move(second,second+".old");
+        File.WriteAllText(second,"");
+        writes.Clear();
+        await access.SetNodes("client",1001,[hdmi,first,second]);
+        check(writes.SequenceEqual([second]) && (await Read(second)).Contains("user:1001:rw-"),
+            "A new device at a reused input path receives a fresh grant");
+        await access.SetNodes("client",1001,[first]);
+        check(await Read(hdmi)==original,"Removing audio restores the original HDMI permissions after controller changes");
+        await access.SetNodes("client",1002,[first]);
+        var changedOwner=await Read(first);
+        check(!changedOwner.Contains("user:1001:") && changedOwner.Contains("user:1002:rw-"),
+            "A different user cannot inherit the previous session's receipt");
+        await access.Revoke("client");
+        check(!(await Read(first)).Contains("user:1002:"),"Final cleanup removes the last controller grant");
     }
 }

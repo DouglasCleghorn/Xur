@@ -40,7 +40,7 @@ static class StationControllerTests
         check(legacy.Fingerprint==Canonical.Hash(new{recipe.Kind,recipe.Image,legacy.Gpus,legacy.User,Devices=new{Primary=true,Usb=Array.Empty<string>()}}),"Profiles without controller selections retain their previous runtime fingerprint");
         check(Id("a")==StationDeviceInventoryReader.ControllerIdentity("045E","0B13","a","another-slot")&&Id("a")!=Id("b"),"Controller serial identity survives receiver slot changes and distinguishes identical models");
         var rules=StationSeats.RulesText([a,b],[],inventory,plan,node=>"/devices/receiver/input/input"+(node.EndsWith('0')?"0":"1")+"/"+Path.GetFileName(node));
-        check(rules.Contains("DEVPATH==\"/devices/receiver/input/input0\", ENV{ID_SEAT}:=\""+StationSeats.Seat(a.Id)),"Legacy joystick nodes and input parents receive the same controller seat");
+        check(rules.Contains("DEVPATH==\"/devices/receiver/input/input0\", ENV{ID_SEAT}=\""+StationSeats.Seat(a.Id)),"Legacy joystick nodes and input parents receive the same controller seat");
         Inventory(check);
     }
 

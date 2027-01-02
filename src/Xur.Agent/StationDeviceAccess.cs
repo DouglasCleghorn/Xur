@@ -39,11 +39,17 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
     public Task GrantAccess(string id,int uid,GpuDevice gpu)=>GrantNodes(id,uid,Nodes(gpu));
     public async Task SetNodes(string id,int uid,string[] nodes)
     {
-        var path=PathFor(id);
-        if(File.Exists(path)) {
-            await Revoke(id);
-        }
+        // PipeWire watches ALSA device permissions. Even a short revoke/grant
+        // cycle when a controller wakes can remove the active playback device.
+        await RevokeExcept(id,uid,nodes);
         await GrantNodes(id,uid,nodes);
+    }
+    async Task SaveReceipt(string path,Receipt receipt)
+    {
+        Directory.CreateDirectory(root);File.SetUnixFileMode(root,(UnixFileMode)448);
+        await File.WriteAllTextAsync(path+".tmp",JsonSerializer.Serialize(receipt));
+        File.SetUnixFileMode(path+".tmp",(UnixFileMode)384);
+        File.Move(path+".tmp",path,true);
     }
     public async Task GrantNodes(string id,int uid,string[] nodes)
     {
@@ -69,16 +75,18 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
             {
                 var previous=entries.SingleOrDefault(l=>l.StartsWith("user:"+uid+":"));
                 receipt=receipt with{Grants=[..receipt.Grants,new(device,identity,previous,mask,grantedMask)]};
-                Directory.CreateDirectory(root);File.SetUnixFileMode(root,(UnixFileMode)448);
-                await File.WriteAllTextAsync(path+".tmp",JsonSerializer.Serialize(receipt));File.SetUnixFileMode(path+".tmp",(UnixFileMode)384);File.Move(path+".tmp",path,true);
+                await SaveReceipt(path,receipt);
             }
+            else if(mask==grantedMask && entries.Contains("user:"+uid+":rw-"))continue;
             await Checked("setfacl",["--no-mask","--modify","user:"+uid+":rw-,mask::"+grantedMask,device]);
         }
     }
-    public async Task Revoke(string id)
+    public Task Revoke(string id)=>RevokeExcept(id,null,[]);
+    async Task RevokeExcept(string id,int? uid,string[] nodes)
     {
         var path=PathFor(id);if(!File.Exists(path))return;
         var receipt=JsonSerializer.Deserialize<Receipt>(File.ReadAllText(path))!;
+        var retained=new List<Grant>();
         if(receipt.Boot==File.ReadAllText(bootFile).Trim())foreach(var grant in receipt.Grants)
         {
             var stat=await Inspect(grant.Device);
@@ -93,6 +101,13 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
                     " Device access receipt retained; check Diagnostics and device permissions, then retry stop.");
             }
             if(stat.Output.Trim()!=grant.Identity)continue;
+            if(receipt.Uid==uid && nodes.Contains(grant.Device))
+            {
+                // Keep the pre-session ACL for final cleanup. GrantNodes still
+                // checks the current ACL in case logind removed the grant.
+                retained.Add(grant);
+                continue;
+            }
             var entries=Entries(await Checked("getfacl",["--numeric","--omit-header",grant.Device]));
             var mask=entries.FirstOrDefault(l=>l.StartsWith("mask::"))?[6..];
             // Restore our mask change only when it is still ours and doing so
@@ -108,7 +123,9 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
             if(restoreMask)args.AddRange(["--modify","mask::"+grant.PreviousMask]);
             if(args.Count>1)await Checked("setfacl",[..args,grant.Device]);
         }
-        File.Delete(path);
+        if(retained.Count==0)File.Delete(path);
+        else if(retained.Count!=receipt.Grants.Length)
+            await SaveReceipt(path,receipt with{Grants=retained.ToArray()});
     }
     static bool ConfirmedMissing(string device,string statOutput)
     {
