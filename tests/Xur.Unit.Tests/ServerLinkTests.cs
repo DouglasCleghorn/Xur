@@ -218,7 +218,7 @@ static partial class StreamingClientTests
             Task Launch(Commands commands, Workload? client=null)
             {
                 client ??= workload with{Moonlight=target};
-                return new StreamingClientRuntime(commands.Run,()=>LocalClient.Create(SocketPath(2)),root)
+                return new StreamingClientRuntime(commands.Run,()=>LocalClient.Create(SocketPath(2)),root,root+"/screens")
                     .Launch(client,Gpu,Account(client));
             }
             var fake=new Commands{FailAt="start"};
@@ -233,6 +233,8 @@ static partial class StreamingClientTests
                 "The console selects a real linked inventory entry without a receiving profile");
             fake=new Commands{Paired=false};
             await Launch(fake,consoleClient);
+            check(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.PairDialog)).Contains("--setenv=QT_FONT_DPI=288"),
+                "The linked Moonlight pairing dialog uses the TV scale");
             check(fake.InputPin==approvals.Single().Pin && !fake.Calls.SelectMany(a=>a).Contains(fake.InputPin) &&
                 fake.ExchangePaths.Count==5 && !fake.ExchangePaths.Any(Directory.Exists),
                 "Systemd reads the matching PIN privately and both app lists and PIN are removed after pairing");

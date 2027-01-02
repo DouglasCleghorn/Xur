@@ -50,15 +50,21 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
         if(time.GetElapsedTime(state.Started,now)<state.Delay)return false;
         recovery[gpu.Pci]=(now,TimeSpan.FromSeconds(30),state.Attempts+1,null);return true;
     }
+    internal static IEnumerable<(int Width, int Height)> ModeSizes(IEnumerable<string> modes) =>
+        modes.Select(mode =>
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(mode, @"^(\d+)x(\d+)$");
+            return m.Success && int.TryParse(m.Groups[1].Value, out var w) && int.TryParse(m.Groups[2].Value, out var h)
+                ? (w, h) : (0, 0);
+        });
+
     // Unifont scales in whole 16px steps. Retain at least 120 columns and 45 rows
     // on larger displays; cloned outputs share the smallest connected screen.
-    public static int FontSize(IEnumerable<string> modes)
-    {
-        var sizes=modes.Select(mode=>System.Text.RegularExpressions.Regex.Match(mode,@"^(\d+)x(\d+)$"))
-            .Select(m=>m.Success && int.TryParse(m.Groups[1].Value,out var w) && int.TryParse(m.Groups[2].Value,out var h)?16*Math.Clamp(Math.Min(w/960,h/720),1,8):16).ToArray();
-        return sizes.Length==0?16:sizes.Min();
-    }
-    public static int DisplayFontSize(string card,IEnumerable<string> displays,string sysRoot="/sys")
+    public static int FontSize(IEnumerable<string> modes) => ModeSizes(modes)
+        .Select(size => 16 * Math.Clamp(Math.Min(size.Width/960, size.Height/720), 1, 8)).DefaultIfEmpty(16).Min();
+    public static int DisplayFontSize(string card,IEnumerable<string> displays,string sysRoot="/sys") =>
+        FontSize(PreferredModes(card, displays, sysRoot));
+    internal static IEnumerable<string> PreferredModes(string card,IEnumerable<string> displays,string sysRoot)
     {
         var modes=new List<string>();
         foreach(var display in displays.Where(d=>d.StartsWith(Path.GetFileName(card)+"-",StringComparison.Ordinal)))
@@ -66,7 +72,7 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
             try{modes.Add(File.ReadLines(Path.Combine(sysRoot,"class/drm",display,"modes")).FirstOrDefault()??"");}
             catch(IOException){modes.Add("");}catch(UnauthorizedAccessException){modes.Add("");}
         }
-        return FontSize(modes);
+        return modes;
     }
     async Task<HashSet<string>> DesktopCards()
     {

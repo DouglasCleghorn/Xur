@@ -7,6 +7,11 @@ an existing Xur link. Xur pairs automatically and opens **Desktop**.
 For a different computer, use **Open Moonlight picker**. Without links,
 the picker opens directly.
 
+Moonlight scales its menus and pairing dialog automatically for TV viewing.
+At 1080p the interface uses 1.5× scale, at 1440p it uses 2× and at 4K it
+uses 3×. When displays share a GPU, the smallest connected display limits
+the scale. Your stream resolution and frame rate stay the same.
+
 Use a small Xur PC by the TV to play on a more powerful computer elsewhere.
 The standalone **Moonlight client** workload uses KMSDRM to drive a connected
 display directly. The receiving PC needs no Workstation profile, desktop login,

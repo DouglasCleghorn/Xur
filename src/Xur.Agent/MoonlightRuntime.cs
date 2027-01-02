@@ -39,12 +39,22 @@ internal sealed partial class StreamingClientRuntime
         exec "$1" pair "$2" --pin "$pin"
         """;
 
-    async Task LaunchMoonlight(Workload w, string[] session, string card, string root)
+    // Qt on EGLFS uses 96 DPI as 1x. Scale menus and the pairing dialog in
+    // quarter steps, keeping at least 1280x720 logical pixels on larger TVs.
+    // Use the smallest attached output, independently of SDL video settings.
+    internal static int MoonlightDpi(IEnumerable<string> modes) => DisplayConsoles.ModeSizes(modes).Select(size =>
+    {
+        var quarters = Math.Min(size.Width / (1280 / 4), size.Height / (720 / 4));
+        return 96 * Math.Clamp(quarters, 4, 24) / 4;
+    }).DefaultIfEmpty(96).Min();
+
+    async Task LaunchMoonlight(Workload w, string[] session, string card, string root, IEnumerable<string> modes)
     {
         var client = root + "/current/usr/bin/moonlight";
         var settings = w.Moonlight!;
         var lib = root + "/current/usr/lib64";
-        session = [..session, $"--setenv=LD_LIBRARY_PATH={lib}:{lib}/libproxy",
+        session = [..session, $"--setenv=QT_FONT_DPI={MoonlightDpi(modes)}",
+            $"--setenv=LD_LIBRARY_PATH={lib}:{lib}/libproxy",
             "--setenv=QT_PLUGIN_PATH="+lib+"/qt6/plugins", "--setenv=QML_IMPORT_PATH="+lib+"/qt6/qml"];
         try
         {
