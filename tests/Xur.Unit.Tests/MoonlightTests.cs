@@ -133,7 +133,7 @@ static partial class StreamingClientTests
             await SteamLink(root,catalog,w,check);
             await Seats(root,catalog,check);
             var fake = new Commands();
-            await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,account);
+            await new StreamingClientRuntime(fake.Run,runDirectory:root).Launch(w,Gpu,account);
             bool NativeLaunch(string[] arguments, params string[] clientArgs) =>
                 arguments.SkipWhile(a=>a.StartsWith("--",StringComparison.Ordinal)).SequenceEqual(
                     ["/usr/bin/env",account.Home+MoonlightPackage.Directory+"/current/usr/bin/moonlight",..clientArgs]);
@@ -150,7 +150,7 @@ static partial class StreamingClientTests
             await NativeCommands(root,w,check);
             await Handoff(root,w,fake,check);
             fake = new Commands { Paired=false };
-            await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,account);
+            await new StreamingClientRuntime(fake.Run,runDirectory:root).Launch(w,Gpu,account);
             check(Direct(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.ExternalPair)),w) && NoDesktop(fake) && !fake.Calls.Any(a=>a.Contains("--pin")),
                 "An external server keeps its interactive pairing prompt");
             fake = new Commands();
@@ -286,7 +286,7 @@ static partial class StreamingClientTests
             var attempt=new DisplayConsoles(receipts,root+"/run",fake.Run,()=>Task.FromResult(new[]{Gpu}),tools,root+"/sys");
             var failed=false;
             await attempt.Release(Gpu.Pci);
-            try{await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,Account(w));}
+            try{await new StreamingClientRuntime(fake.Run,runDirectory:root).Launch(w,Gpu,Account(w));}
             catch(InvalidOperationException e){failed=stage!="list" || e.Message.Contains("KMSDRM on /dev/dri/card1");}
             finally{await attempt.FinishHandoff(Gpu.Pci);}
             check(failed && DirectOnly(fake) && fake.ConsoleStarts==1 &&
@@ -302,12 +302,35 @@ static partial class StreamingClientTests
         public int ConsoleStarts;
         public HashSet<string> Active=[];
         public bool ClosePairEarly;
+        public string? InputPin;
+        public List<string> ExchangePaths=[];
         readonly TaskCompletionSource<ProcessResult> dialog = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<string[]> Calls=[];
         public Task<ProcessResult> Run(string exe,string[] args,int timeout)
         {
             Calls.Add(args);
-            if(args.Contains("--unit=xur-moonlight-pair-seat.service") && !ClosePairEarly)return dialog.Task;
+            string FileFor(string stream)
+            {
+                var prefix="--property=Standard"+stream+"=file:";
+                var path=args.Single(a=>a.StartsWith(prefix,StringComparison.Ordinal))[prefix.Length..];
+                var directory=Path.GetDirectoryName(path)!;
+                if(File.GetUnixFileMode(directory)!=(UnixFileMode)448 || args.Contains("--pipe"))
+                    throw new Exception("Moonlight streams must use private systemd files");
+                ExchangePaths.Add(directory);
+                return path;
+            }
+            if(args.Contains(StreamingClientRuntime.PairDialog))
+            {
+                InputPin=File.ReadAllText(FileFor("Input")).Trim();
+                if(!ClosePairEarly)return dialog.Task;
+            }
+            if(args.Contains("list"))
+            {
+                var error=FailAt=="list" ? "Qt Fatal: Could not open DRM device" : Paired ? "" : "Computer Games has not been paired.";
+                File.WriteAllText(FileFor("Output"),error.Length==0 ? "Desktop\nSteam Big Picture\n" : "");
+                File.WriteAllText(FileFor("Error"),error);
+                return Task.FromResult(new ProcessResult(error.Length==0?0:255,""));
+            }
             if(exe=="systemd-run" && args.FirstOrDefault(a=>a.StartsWith("--unit=")) is {} unit)
             {
                 if(args.Contains(MoonlightPackage.Prepare)||args.Contains(SteamLinkPackage.Prepare))return Task.FromResult(new ProcessResult(FailAt=="prepare"?1:0,""));
@@ -323,8 +346,6 @@ static partial class StreamingClientTests
                 "systemctl" when args[0]=="show" && args.Contains("--value")=>new(0,Active.Contains(args[1])?"active":"inactive"),
                 "systemctl" when args[0]=="show"=>new(0,Active.Contains(args[1])?"LoadState=loaded\nActiveState=active\nTransient=yes\nMainPID=567\nInvocationID=fixture":"LoadState=not-found"),
                 "systemctl" when args[0]=="stop"=>new(0,""),
-                _ when args.Contains("list") && FailAt=="list"=>new(134,"Qt Fatal: Could not open DRM device"),
-                _ when args.Contains("list")=>Paired?new(0,"Desktop\nSteam Big Picture\n"):new(255,"Computer Games has not been paired."),
                 _=>new(0,"")
             };
             if(args.Contains("stop")){Paired=true;dialog.TrySetResult(new(0,""));}

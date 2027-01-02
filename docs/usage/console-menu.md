@@ -70,20 +70,25 @@ the interactive `xur` menu. Choose **Moonlight** for a PC running Sunshine or
 **Steam Link** for Steam Remote Play. No profile, desktop login or browser
 setup is required. The app opens on a display connected to the Xur server.
 
-1. Highlight the client and press **A** or **Enter**. With one available
-   display assignment, the client starts immediately. If several are
-   available, choose the TV or [seat](seats.md) you want. All outputs on
-   the same GPU go together.
+1. Highlight the client and press **A** or **Enter**. For **Moonlight**,
+   choose a workstation shared through [Links](moonlight-client.md#connect-xur-servers-you-own)
+   or select **Open Moonlight picker** to find a computer yourself. If there
+   are no linked destinations, the picker opens directly. For a stopped
+   workstation, load its profile on the host and select **Refresh** here.
+   If several displays are available, choose the TV or [seat](seats.md)
+   you want. All outputs on the same GPU go together.
 2. The first launch needs internet access. The menu shows setup progress
    while Xur installs the client. If installation fails, check the message,
    fix the problem and select the client again.
-3. Choose the gaming PC in the app and follow its pairing instructions.
-   For [Moonlight](moonlight-client.md), approve the PIN on the host.
+3. For a linked workstation, Xur handles the PIN and opens **Desktop**
+   in fullscreen. When using the native [Moonlight](moonlight-client.md)
+   picker, choose the gaming PC and approve the PIN on the host.
    For [Steam Link](steam-link-client.md), enter the PIN in Steam.
 4. Quit the app to return to the console. Ending a stream can leave the
    app open. The next launch reuses the installation, preferences and
    pairings for that client and seat, or for that GPU if it has no seat.
-   Clients launched from profiles keep separate pairings.
+   Each linked workstation, the native picker and clients launched from
+   profiles keep separate pairings.
 
 The first display session gets unassigned controllers, keyboard, mouse and
 built-in audio. Display audio follows the GPU. Existing workloads keep
@@ -111,10 +116,11 @@ clients requires separate GPUs and a seat with its own controller or keyboard
 for at least one client. If a saved display is unavailable, Xur leaves the
 other displays alone.
 
-Anyone who can use this console can access its paired computers. To disable
-console launches and automatic startup, select **Web manager only** under
-**Settings → Profile access**. Revoke a pairing on the gaming PC to remove
-access to that computer.
+Anyone who can use this console can access its paired computers and the
+workstations shared with it through Links. To disable console launches and
+automatic startup, select **Web manager only** under **Settings → Profile
+access**. To withdraw linked access, turn off Moonlight sharing on the host
+or remove the link. Revoke manual pairings separately on the gaming PC.
 
 ## Updates
 

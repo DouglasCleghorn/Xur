@@ -21,6 +21,11 @@ static partial class StreamingClientTests
         var servers = new List<WebApplication>();
         var certificates = new List<X509Certificate2>();
         var approvals = new List<LinkApproval>();
+        using var consoleAgent = new ClientAgent();
+        using var consoleHttp = new HttpClient(consoleAgent) { BaseAddress = new Uri("http://fixture") };
+        using var consoleStore = new ProfileStore(Directory.CreateDirectory(Path.Combine(root,"console")).FullName);
+        var recipes = new RecipeCatalog(Path.GetFullPath("catalog"));
+        var consoleProfiles = new ProfileManager(consoleStore,new Runtime(),new Gateway(),recipes);
         var catalogs = new Dictionary<int,T3Models>();
         var engines = new Dictionary<int,T3ModelTests.Engine>();
         Action? beforeLinkRequest = null;
@@ -91,6 +96,9 @@ static partial class StreamingClientTests
             var endpoints = new LinkEndpoints(registry,agent,models);
             endpoints.UseProtocol(app,()=>true);
             endpoints.MapLocal(app);
+            if (number == 2)
+                app.MapThinClients(false,consoleHttp,consoleProfiles,new ProfileAccessSettings(Path.Combine(folder,"access.json")),
+                    (stop,id)=>registry.Directory(stop,onlyId:id));
             endpoints.MapManagement(app);
             app.MapGet("/admin",()=>"manager");
             await app.StartAsync();
@@ -207,21 +215,36 @@ static partial class StreamingClientTests
                 "A failed status probe preserves a successful inventory without inventing a latency");
             clock.Now=clock.Now.AddMonths(2);
             var target=new MoonlightSettings(NodeId:local.Id,StationId:"7");
-            Task Launch(Commands commands)=>new StreamingClientRuntime(commands.Run,()=>LocalClient.Create(SocketPath(2)))
-                .Launch(workload with{Moonlight=target},Gpu,Account(workload));
+            Task Launch(Commands commands, Workload? client=null)
+            {
+                client ??= workload with{Moonlight=target};
+                return new StreamingClientRuntime(commands.Run,()=>LocalClient.Create(SocketPath(2)),root)
+                    .Launch(client,Gpu,Account(client));
+            }
             var fake=new Commands{FailAt="start"};
             check(await Refused(()=>Launch(fake)) && seat.Active(local.Id)!.LastUsed==null && host.Active(remote.Id)!.LastUsed==null,
                 "Status checks, discovery and a failed start never refresh inactivity");
+            var console = new ConsoleThinClients(clientManager);
+            await console.Open();
+            await console.Select('m');
+            await console.Select(console.Screen.Options.Single(o=>o.Label=="Server 3 · Games").Key);
+            var consoleClient=ThinClients.Build(consoleAgent.Requests.Single(),recipes);
+            check(consoleClient.Moonlight==target && (await consoleProfiles.State()) is {Active:null,Profiles.Length:0},
+                "The console selects a real linked inventory entry without a receiving profile");
             fake=new Commands{Paired=false};
-            await Launch(fake);
+            await Launch(fake,consoleClient);
+            check(fake.InputPin==approvals.Single().Pin && !fake.Calls.SelectMany(a=>a).Contains(fake.InputPin) &&
+                fake.ExchangePaths.Count==5 && !fake.ExchangePaths.Any(Directory.Exists),
+                "Systemd reads the matching PIN privately and both app lists and PIN are removed after pairing");
             check(approvals.Count==1 && approvals[0].Address==Address(2) && approvals[0].Id==remote.Id &&
                 approvals[0].StationId=="7" && approvals[0].Pin.Length==4 && fake.Calls.Any(a=>a.Contains("stream")&&a.Contains("192.168.2.3:48089")) &&
-                Direct(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.PairDialog)),workload) && NoDesktop(fake) &&
+                Direct(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.PairDialog)),consoleClient) && NoDesktop(fake) &&
                 fake.Calls.FindIndex(a=>a.Contains("stop")) < fake.Calls.FindLastIndex(a=>a.Contains("list")) &&
                 seat.Active(local.Id)!.Expires()==clock.Now.AddMonths(3) && host.Active(remote.Id)!.LastUsed==clock.Now,
                 "With a third server offline, direct pairing uses the socket IP and the selected port, verifies Moonlight and renews both timers");
             fake=new Commands{Paired=false,ClosePairEarly=true};
-            check(await Refused(()=>Launch(fake)) && fake.Calls.Any(a=>a.Contains("stop")) && !fake.Calls.Any(a=>a.Contains("stream")),
+            check(await Refused(()=>Launch(fake)) && !fake.ExchangePaths.Any(Directory.Exists) &&
+                fake.Calls.Any(a=>a.Contains("stop")) && !fake.Calls.Any(a=>a.Contains("stream")),
                 "Closing the native pairing window early cancels the approval and prevents streaming");
             var pending = JsonSerializer.SerializeToElement(new { pairings=new[] { new{id="wrong",address="192.168.2.1"},new{id="right",address="::ffff:192.168.2.2"} } });
             check(LinkStreaming.Match(pending,Address(2))=="right" && LinkStreaming.Match(pending,Address(3))==null,

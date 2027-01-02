@@ -3,10 +3,12 @@ using Xur.Domain;
 
 namespace Xur.Control;
 
-public sealed record ThinClientChoice(string Kind, string? Gpu = null, string? SeatId = null, long? SeatRevision = null);
+public sealed record ThinClientChoice(string Kind, string? Gpu = null, string? SeatId = null, long? SeatRevision = null,
+    LinkedWorkstation? Desktop = null);
+public sealed record ThinClientDesktop(string Server, string Name, string State, LinkedWorkstation? Target);
 public sealed record ClientTarget(string Gpu, string Label, string? Owner, string? SeatId, long? SeatRevision)
 {
-    public ThinClientChoice Select(string kind) => new(kind, Gpu, SeatId, SeatRevision);
+    public ThinClientChoice Select(string kind, LinkedWorkstation? desktop = null) => new(kind, Gpu, SeatId, SeatRevision, desktop);
 }
 public sealed record ThinClientMenu(ClientTarget[] Targets, ThinClientChoice[] Boot, string? Progress, string? Error,
     RoboticsReservation? Robotics);
@@ -14,17 +16,13 @@ public sealed record ThinClientMenu(ClientTarget[] Targets, ThinClientChoice[] B
 public static class ThinClientEndpoints
 {
     public static void MapThinClients(this WebApplication app, bool installer, HttpClient agent,
-        ProfileManager manager, ProfileAccessSettings access)
+        ProfileManager manager, ProfileAccessSettings access, Func<CancellationToken, string?, Task<LinkedServer[]>>? directory = null)
     {
-        async Task<IResult> Local(Func<Task> action)
+        IResult Disabled() => Results.Json(new { error = "Thin clients are disabled. Check Profile access in Settings." }, statusCode: 403);
+        async Task<IResult> Local(Func<Task<IResult>> action)
         {
-            if (installer || !access.ConsoleAllowed)
-                return Results.Json(new { error = "Thin clients are disabled. Check Profile access in Settings." }, statusCode: 403);
-            try
-            {
-                await action();
-                return Results.Json(await manager.ClientMenu(agent));
-            }
+            if (installer || !access.ConsoleAllowed) return Disabled();
+            try { return await action(); }
             catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException)
             {
@@ -32,16 +30,48 @@ public static class ThinClientEndpoints
             }
         }
 
-        app.MapGet("/local/thin-clients", () => Local(() => Task.CompletedTask));
+        // Only contact peers on explicit discovery or selection. Console
+        // refreshes and boot launches must work with every peer offline.
+        async Task<ThinClientDesktop[]> Desktops(CancellationToken stop, string? onlyId = null)
+        {
+            if (directory == null) return [];
+            var items = new List<ThinClientDesktop>();
+            foreach (var server in await directory(stop, onlyId))
+            {
+                if (server.State is "Unreachable" or "Expired")
+                    items.Add(new(server.Name, "", server.State, null));
+                if (server.State != "Online") continue;
+                if (server.Desktops.Length == 0) items.Add(new(server.Name, "", "No workstations loaded", null));
+                foreach (var desktop in server.Desktops)
+                    items.Add(new(server.Name, desktop.Name, desktop.State, desktop.State == "Ready"
+                        ? new(server.Id, desktop.Id) : null));
+            }
+            return items.OrderBy(d => d.Target == null).ThenBy(d => d.Server, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        async Task<IResult> Menu() => Results.Json(await manager.ClientMenu(agent));
+        Task<IResult> Select(ThinClientChoice choice, bool boot, CancellationToken stop) => Local(async () =>
+        {
+            if (choice.Desktop is { } target && (boot || choice.Kind != ThinClients.Moonlight || target.NodeId == null ||
+                !(await Desktops(stop, target.NodeId)).Any(d => d.Target == target)))
+                throw new InvalidOperationException("The linked workstation is unavailable. Open Moonlight to choose again.");
+            await manager.SelectClient(agent, access, choice, boot);
+            return await Menu();
+        });
+        app.MapGet("/local/thin-clients", () => Local(Menu));
+        app.MapGet("/local/thin-clients/desktops", (CancellationToken stop) => Local(async () =>
+        {
+            var items = await Desktops(stop);
+            return access.ConsoleAllowed ? Results.Json(items) : Disabled();
+        }));
         if (!installer) app.MapPost("/local/thin-clients/closed", () =>
         {
             LocalConsole.Wake();
             return Results.Ok();
         });
-        app.MapPost("/local/thin-clients/start", (ThinClientChoice choice) =>
-            Local(() => manager.SelectClient(agent, access, choice, false)));
-        app.MapPost("/local/thin-clients/boot", (ThinClientChoice choice) =>
-            Local(() => manager.SelectClient(agent, access, choice, true)));
+        app.MapPost("/local/thin-clients/start", (ThinClientChoice choice, CancellationToken stop) => Select(choice, false, stop));
+        app.MapPost("/local/thin-clients/boot", (ThinClientChoice choice, CancellationToken stop) => Select(choice, true, stop));
     }
 }
 
@@ -91,7 +121,7 @@ public sealed partial class ProfileManager
     {
         if (!access.ConsoleAllowed || File.Exists(ApplicationMaintenance.Marker))
             throw new InvalidOperationException("Console launches are currently disabled.");
-        var launch = new ThinClientLaunch(choice.Kind, choice.Gpu!, ClientSeat(choice), seatOnly);
+        var launch = new ThinClientLaunch(choice.Kind, choice.Gpu!, ClientSeat(choice), seatOnly, choice.Desktop);
         using var response = await agent.PostAsJsonAsync("/thin-clients/start", launch);
         if (!response.IsSuccessStatusCode)
         {
@@ -116,7 +146,7 @@ public sealed partial class ProfileManager
             }
             Idle();
             var menu = await ReadClientMenu(agent);
-            var target = menu.Targets.SingleOrDefault(t => t.Select(choice.Kind) == choice)
+            var target = menu.Targets.SingleOrDefault(t => t.Select(choice.Kind, choice.Desktop) == choice)
                 ?? throw new InvalidOperationException("The display or seat changed. Refresh and choose it again.");
             ThinClients.CheckAvailable(menu.Robotics, target.Owner);
             if (boot)
