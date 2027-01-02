@@ -13,6 +13,58 @@ static partial class StreamingClientTests
     static readonly ThinClientDisplay Tv = new(Gpu.Pci, "HDMI-A-1 · TV", null);
     static readonly ThinClientDisplay Desk = new(Runtime.Other.Pci, "DP-1 · Desk", null);
 
+    static void ControllerExit(Workload moon, Workload steam, Action<bool,string> check)
+    {
+        const string pad="/dev/input/event12";
+        var inventory=new StationDeviceInventory([], [
+            new(pad,"Input",ControllerId:"controller:unidentified"),
+            new("/dev/input/event4","Input"),
+            new("/dev/input/event6","Input",Station:"other",ControllerId:"virtual"),
+            new("/dev/input/js0","Input",ControllerId:"pad"),
+            new("/dev/hidraw0","Hidraw",ControllerId:"pad"),
+            new("/dev/input/event8","Input",ControllerId:"unassigned")], []);
+        MoonlightPad[] Pads(Workload w,string identity)=>MoonlightPad.Assigned(w,inventory,
+            inventory.Devices.Take(5).Select(d=>d.Node).ToArray(),[identity,"2","3","4","5"]).ToArray();
+        var before=Pads(moon,"d:4c:100");
+        var after=Pads(moon,"d:4c:101");
+        check(before is [{Node:pad}] && before[0].Client==moon.Id && after.Length==1 &&
+            !before.Contains(after[0]) && Pads(steam,"steam").Length==0 && Pads(moon with {Id="profile"},"profile").Length==0,
+            "Only an assigned physical console Moonlight gamepad qualifies and a reused event number gets a fresh reader");
+
+        var hold=new MoonlightExitHold();
+        bool Sample(int t, bool left=true, bool right=true)=>hold.Update(t,left,right);
+        check(!Enumerable.Range(0,40).Any(i=>Sample(i*100)) && !Sample(4000,false,false) &&
+            !Enumerable.Range(0,30).Any(i=>Sample(4100+i*100)) && !Sample(7099) && Sample(7100) &&
+            !Enumerable.Range(0,40).Any(i=>Sample(7200+i*100)),
+            "Both sticks must be released after reconnect, then held for three seconds to quit once");
+        hold=new MoonlightExitHold();
+        check(!Sample(0,false,false) && !Enumerable.Range(1,29).Any(i=>Sample(i*100)) &&
+            !Sample(3000,false) && !Enumerable.Range(0,30).Any(i=>Sample(3100+i*100)) &&
+            !Sample(6800) && !Enumerable.Range(1,35).Any(i=>Sample(6800+i*100)),
+            "Releasing one stick or missing samples cannot complete an earlier hold");
+
+        // Use a harmless descriptor for the real statx check and supply the
+        // Linux button bitmaps without reading any developer input devices.
+        byte buttons=0;
+        using var controller=new MoonlightController(Xur.Util.Linux.OpenRead("/dev/null"),moon,"current",
+            (_,request,bits)=>{
+                if(request==0x80284521) { bits[38]=1; bits[39]=0x60; }
+                else if(request==0x80284518) bits[39]=buttons;
+                else return -1;
+                return bits.Length;
+            });
+        var live=new RuntimeInstance(moon.Id,moon.Fingerprint,"current",42,"boot","","running",moon.Gpus);
+        check(!controller.Matches(before[0]) && controller.Matches(Pads(moon,StationDeviceAccess.Identity("/dev/null"))[0]) &&
+            !controller.Poll(0),"Controller attachment checks the opened device identity and its evdev capabilities");
+        buttons=0x60;
+        check(!Enumerable.Range(1,30).Any(i=>controller.Poll(i*100)) && controller.Poll(3100) &&
+            controller.StillHeld(live) && !controller.StillHeld(live with {InstanceId="replacement"}) &&
+            !controller.StillHeld(live with {Id=steam.Id}) && !controller.StillHeld(live with {State="exited"}),
+            "The exit chord applies only to the same running Moonlight invocation");
+        buttons=0x20;
+        check(!controller.StillHeld(live),"Letting go during the final ownership check cancels exit");
+    }
+
     sealed class PlayClock : TimeProvider
     {
         public long Seconds;
@@ -53,6 +105,7 @@ static partial class StreamingClientTests
         var catalog = new RecipeCatalog(Path.GetFullPath("catalog"));
         var moon = ThinClients.Build(new("Moonlight", Gpu.Pci, null), catalog);
         var steam = ThinClients.Build(new("SteamLink", Gpu.Pci, null), catalog);
+        ControllerExit(moon,steam,check);
         var seat = new SeatDefinition("lounge", "Lounge", 1, Gpu.Pci, [], []);
         var seated = ThinClients.Build(new("Moonlight", Gpu.Pci, seat), catalog);
         check(moon.Moonlight?.Picker == true && steam.Moonlight == null && !steam.SteamLinkAutoConnect &&
@@ -188,6 +241,7 @@ static partial class StreamingClientTests
                 var gamepad = new ConsoleGamepadReader();
                 var button = LocalConsole.Navigate(gamepad.Read(1,ConsoleGamepadReader.South,1));
                 check(button=='m' && LocalConsole.ExportFrame(80,25).Contains("Steam Link") &&
+                    LocalConsole.ExportFrame(48,20).Contains("L3 + R3") &&
                     LocalConsole.ExportFrame(48,20).Contains("Moonlight"),"The compact terminal shows both clients and A selects Moonlight");
                 var clock = new PlayClock();
                 using (LocalConsole.UseIdleClock(clock))
@@ -386,7 +440,7 @@ static partial class StreamingClientTests
                     LocalConsole.OpenMaintenance(screen);
                     var play = LocalConsole.Navigate(ConsoleKeyAction.Enter)!.Value;
                     check(screen.Id=="thin-client-desktops" && screen.Options[0].Label=="Studio · Gaming" &&
-                        LocalConsole.ExportFrame(48,20).Contains("Studio · Gaming") &&
+                        LocalConsole.ExportFrame(48,20).Contains("Studio · Gaming") && screen.Body.Contains("L3 + R3") &&
                         !screen.Options[1].Enabled && screen.Options[1].Label.Contains("Stopped") &&
                         screen.Options.Any(o=>o.Label=="Open Moonlight picker") && fake.Requests.Count==0,
                         "Moonlight offers ready and stopped linked workstations before the native picker");

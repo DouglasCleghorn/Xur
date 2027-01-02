@@ -7,6 +7,12 @@ an existing Xur link. Xur pairs automatically and opens **Desktop**.
 For a different computer, use **Open Moonlight picker**. Without links,
 the picker opens directly.
 
+To return to Xur from **Thin clients**, click both sticks on the same
+controller and **hold L3 + R3 for three seconds**. If Moonlight stops
+responding after the controller sleeps, reconnect it, release both sticks,
+then hold them down. Xur closes the local client and leaves the remote
+workstation running. This shortcut is available only in **Thin clients**.
+
 Moonlight scales its menus and pairing dialog automatically for TV viewing.
 At 1080p the interface uses 1.5× scale, at 1440p it uses 2× and at 4K it
 uses 3×. When displays share a GPU, the smallest connected display limits

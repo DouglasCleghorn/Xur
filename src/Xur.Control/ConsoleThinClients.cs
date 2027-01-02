@@ -7,6 +7,7 @@ namespace Xur.Control;
 public sealed class ConsoleThinClients(HttpClient client)
 {
     const string Path = "/local/thin-clients";
+    const string MoonlightExit = "Hold L3 + R3 for 3 seconds to quit Moonlight.";
     ThinClientMenu? menu;
     bool boot;
     string? choosing;
@@ -44,6 +45,7 @@ public sealed class ConsoleThinClients(HttpClient client)
                 {
                     title = ThinClients.Name(choosing) + (boot ? " at boot" : "") + " · Display";
                     lines.Add("Choose a seat or display. All outputs on the GPU go together.");
+                    if (choosing == ThinClients.Moonlight && !boot) lines.Add(MoonlightExit);
                     for (var i = 0; i < choices.Length; i++) AddChoice(i, choices[i].Label, !Starting);
                 }
                 else if (desktops != null)
@@ -56,6 +58,7 @@ public sealed class ConsoleThinClients(HttpClient client)
                         lines.Add(desktops.Any(d => d.Target != null)
                             ? "Choose a linked workstation. Xur handles pairing."
                             : "No linked workstations are ready.");
+                        lines.Add(MoonlightExit);
                         if (desktops.Any(d => d.State is "Stopped" or "No workstations loaded"))
                             lines.Add("Load the workstation profile on its server, then refresh.");
                     }
@@ -80,9 +83,13 @@ public sealed class ConsoleThinClients(HttpClient client)
                     }
                     else if (!Starting)
                     {
-                        lines.Add(boot ? "Choose a client to turn automatic startup on or off."
-                            : "Moonlight offers linked workstations or its own picker. Quit the app to return here.");
-                        if (!boot) lines.Add("Anyone at this console can use its linked and paired computers.");
+                        if (boot) lines.Add("Choose a client to turn automatic startup on or off.");
+                        else
+                        {
+                            lines.Add("Moonlight offers linked workstations or its own picker.");
+                            lines.Add(MoonlightExit);
+                            lines.Add("Anyone at this console can use its linked and paired computers.");
+                        }
                     }
                     var available = menu.Targets.Where(t => t.Owner == null).ToArray();
                     var canStart = !Starting && menu.Robotics == null && available.Length > 0;

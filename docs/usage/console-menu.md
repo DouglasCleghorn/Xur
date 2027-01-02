@@ -84,9 +84,15 @@ setup is required. The app opens on a display connected to the Xur server.
    in fullscreen. When using the native [Moonlight](moonlight-client.md)
    picker, choose the gaming PC and approve the PIN on the host.
    For [Steam Link](steam-link-client.md), enter the PIN in Steam.
-4. Quit the app to return to the console. Ending a stream can leave the
-   app open. The next launch reuses the installation, preferences and
-   pairings for that client and seat, or for that GPU if it has no seat.
+4. Quit the app to return to the console. In Moonlight you can also press
+   both sticks straight down on the same controller and **hold L3 + R3 for
+   three seconds**. This works even if a dialog ignores the buttons. If the
+   controller went to sleep, reconnect it and release both sticks first.
+   The shortcut closes only the local Moonlight client on that display.
+
+   Ending a stream can leave the app open. The next launch reuses the
+   installation, preferences and pairings for that client and seat, or for
+   that GPU if it has no seat.
    Each linked workstation, the native picker and clients launched from
    profiles keep separate pairings.
 

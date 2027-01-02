@@ -10,11 +10,10 @@ public sealed class StationDeviceAccess(string root="/var/lib/xur/station-device
     Func<string,string[],int,Task<ProcessResult>>? runner=null,string bootFile="/proc/sys/kernel/random/boot_id")
 {
     record Grant(string Device,string Identity,string? Previous,string? PreviousMask=null,string? GrantedMask=null);
-    internal static string Identity(string path)
-    {
-        var metadata=Xur.Util.Linux.Inspect(path)??throw new FileNotFoundException("Device disappeared.",path);
-        return $"{metadata.SpecialMajor:x}:{metadata.SpecialMinor:x}:{metadata.Inode}";
-    }
+    internal static string Identity(string path) =>
+        Identity(Xur.Util.Linux.Inspect(path)??throw new FileNotFoundException("Device disappeared.",path));
+    internal static string Identity(Xur.Util.Linux.Metadata metadata) =>
+        $"{metadata.SpecialMajor:x}:{metadata.SpecialMinor:x}:{metadata.Inode}";
     async Task<ProcessResult> Inspect(string path)
     {
         if(runner!=null)return await Run("stat",["--format=%t:%T:%i",path]);

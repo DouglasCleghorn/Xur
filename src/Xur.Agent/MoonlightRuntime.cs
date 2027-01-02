@@ -20,6 +20,16 @@ internal sealed partial class StreamingClientRuntime
         return directory;
     }
 
+    // Limit only the two private captures. A process-wide LimitFSIZE also
+    // hits Mesa's shader cache index during EGL startup, killing even "list".
+    // FD 3 routes stdout to the outer pipe. Wait for both readers and keep
+    // Moonlight's exit status. One extra byte makes truncation detectable.
+    internal const int ListLimit = 1024 * 1024;
+    internal static readonly string ListApps = $$"""
+        set -o pipefail
+        { "$@" 2>&1 >&3 | /usr/bin/head -c {{ListLimit + 1}} >&2; } 3>&1 | /usr/bin/head -c {{ListLimit + 1}}
+        """;
+
     // A first-time external pairing is interactive. Closing the PIN dialog
     // only proceeds if Moonlight itself can retrieve the paired app list.
     public const string ExternalPair = """
@@ -54,6 +64,9 @@ internal sealed partial class StreamingClientRuntime
         var settings = w.Moonlight!;
         var lib = root + "/current/usr/lib64";
         session = [..session, $"--setenv=QT_FONT_DPI={MoonlightDpi(modes)}",
+            // A reconnected controller can appear before the seat grants access.
+            // SDL's inotify path retries on the subsequent ACL change.
+            "--setenv=SDL_JOYSTICK_DISABLE_UDEV=1",
             $"--setenv=LD_LIBRARY_PATH={lib}:{lib}/libproxy",
             "--setenv=QT_PLUGIN_PATH="+lib+"/qt6/plugins", "--setenv=QML_IMPORT_PATH="+lib+"/qt6/qml"];
         try
@@ -85,9 +98,13 @@ internal sealed partial class StreamingClientRuntime
                     using var files = Exchange();
                     var output = Path.Combine(files.Path, "apps");
                     var error = Path.Combine(files.Path, "errors");
-                    var result = await Run("systemd-run", [..session, "--wait", "--property=LimitFSIZE=1048576",
+                    var result = await Run("systemd-run", [..session, "--wait",
                         "--property=StandardOutput=file:"+output, "--property=StandardError=file:"+error,
-                        "--property=RuntimeMaxSec=40", "--setenv=LC_ALL=C.UTF-8", "--setenv=LANGUAGE=en", ..native, "list", target.Address], 50);
+                        "--property=RuntimeMaxSec=40", "--setenv=LC_ALL=C.UTF-8", "--setenv=LANGUAGE=en",
+                        "/bin/bash", "-c", ListApps, "xur", ..native, "list", target.Address], 50);
+                    if (new FileInfo(output) is { Exists: true, Length: > ListLimit } ||
+                        new FileInfo(error) is { Exists: true, Length: > ListLimit })
+                        throw new InvalidOperationException("Moonlight's app list or diagnostic output exceeded 1 MiB.");
                     var stdout = File.Exists(output) ? await File.ReadAllTextAsync(output) : "";
                     var stderr = File.Exists(error) ? await File.ReadAllTextAsync(error) : "";
                     var messages = stdout + stderr;

@@ -27,6 +27,7 @@ static partial class StreamingClientTests
         args.Contains("--setenv=QT_QPA_EGLFS_KMS_CONFIG="+directory+"/eglfs.json") &&
         args.Contains("--setenv=QT_QPA_EGLFS_NO_LIBINPUT=1") && args.Contains("--setenv=SDL_VIDEODRIVER=kmsdrm") &&
         args.Contains("--setenv=SDL_VIDEO_DRIVER=kmsdrm") && args.Contains("--setenv=SDL_KMSDRM_DEVICE_INDEX="+index) &&
+        args.Contains("--setenv=SDL_JOYSTICK_DISABLE_UDEV=1")==!steamLink &&
         args.Contains(steamLink?"/usr/bin/flatpak":directory+"/current/usr/bin/moonlight");
     }
     static bool NoDesktop(Commands fake, string excludedClient="flatpak") => !fake.Calls
@@ -157,8 +158,13 @@ static partial class StreamingClientTests
                 fake.Calls.Last(a=>a.Contains("stream")).Contains("Steam Big Picture"),"Preparation and playback use the same dedicated, restricted account");
             check(Direct(fake.Calls.Single(a=>a.Contains("list")),w) && Direct(fake.Calls.Single(a=>a.Contains("stream")),w) &&
                 NoDesktop(fake),"Native app listing and playback use the same card without a compositor or desktop services");
+            var list = fake.Calls.Single(a=>a.Contains("list"));
+            check(!list.Any(a=>a.Contains("LimitFSIZE")) && list.Contains("--property=RuntimeMaxSec=40") &&
+                list.SkipWhile(a=>a.StartsWith("--",StringComparison.Ordinal)).SequenceEqual(
+                    ["/bin/bash","-c",StreamingClientRuntime.ListApps,"xur","/usr/bin/env",
+                     account.Home+MoonlightPackage.Directory+"/current/usr/bin/moonlight","list",External.Address]),
+                "The private Moonlight list probe caps its output without imposing a graphics cache file limit");
             check(fake.Calls.Single(a=>a.Contains("stream")).Contains("--setenv=QT_FONT_DPI=288") &&
-                NativeLaunch(fake.Calls.Single(a=>a.Contains("list")),"list",External.Address) &&
                 NativeLaunch(fake.Calls.Single(a=>a.Contains("stream")),External.StreamArguments()),
                 "A 4K interface preserves the private Moonlight path and the requested 1440p video arguments");
             await NativeCommands(root,w,check);
@@ -218,6 +224,21 @@ static partial class StreamingClientTests
             File.ReadAllText(path+"/eglfs.json").Trim()=="""{"device":"/dev/dri/card12"}""",
             "Changing DRM cards rewrites the EGLFS device and preserves native pairings");
         var client=bin+"/moonlight";
+        Task<ProcessResult> ListProbe(string script)=>Processes.Run("/bin/bash",
+            ["-c",StreamingClientRuntime.ListApps,"xur","/usr/bin/env","/bin/bash","-c",script,"probe",home+"/cache"]);
+        var listed=await ListProbe("""
+            head -c 2097152 /dev/zero > "$1" || exit 1
+            echo Desktop
+            echo 'Computer Games has not been paired.' >&2
+            exit 255
+            """);
+        check(listed.ExitCode==255 && new FileInfo(home+"/cache").Length==2097152 &&
+            listed.StandardOutput=="Desktop\n" && listed.StandardError=="Computer Games has not been paired.\n",
+            "Large cache writes work and the probe preserves stdout, pairing diagnostics and exit status");
+        var flood=await ListProbe("head -c 2097152 /dev/zero; head -c 2097152 /dev/zero >&2");
+        check(flood.StandardOutput.Length==StreamingClientRuntime.ListLimit+1 &&
+            flood.StandardError.Length==StreamingClientRuntime.ListLimit+1,
+            "Oversized app lists and diagnostics are independently bounded with one overflow byte");
         Task<ProcessResult> ExternalPrompt()=>Processes.Run("/bin/bash",["-c",StreamingClientRuntime.ExternalPair,"xur",client,..w.Moonlight!.StreamArguments()]);
         var external=await ExternalPrompt();
         check(external.ExitCode==0 && external.StandardOutput.StartsWith("<pair><games.local:48089><stream><games.local:48089><Steam Big Picture>"),

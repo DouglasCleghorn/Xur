@@ -87,7 +87,10 @@ public sealed partial class WorkloadRuntime
         }
     }
 
-    public async Task WatchClients(CancellationToken stop)
+    public Task WatchClients(CancellationToken stop) =>
+        Task.WhenAll(WatchClosedClients(stop), WatchMoonlightExit(stop));
+
+    async Task WatchClosedClients(CancellationToken stop)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(2));
         while(!stop.IsCancellationRequested)
@@ -105,12 +108,17 @@ public sealed partial class WorkloadRuntime
     async Task ReleaseClosedClient(Workload w)
     {
         if(openingClients.ContainsKey(w.Id) || !await clients.Closed(w))return;
+        await ReleaseClient(w, () => clients.Closed(w));
+    }
+
+    async Task ReleaseClient(Workload w, Func<Task<bool>> canRelease)
+    {
         // A pairing, first install or profile switch may still hold the seat.
         // Always recheck the live definition and client unit after the lock.
         await using var operation=await Stops.Enter();
         await using var allocation=await Stops.Resources(["workload:"+w.Id,"user:"+StationAccounts.Username(w),"gpu:"+w.Gpus.Single()]);
-        if(!StationSeats.Registered(w.Id) || !Definitions().Any(d=>d.Id==w.Id && d.Fingerprint==w.Fingerprint)
-            || !await clients.Closed(w))return;
+        if(openingClients.ContainsKey(w.Id) || !StationSeats.Registered(w.Id) ||
+            !Definitions().Any(d=>d.Id==w.Id && d.Fingerprint==w.Fingerprint) || !await canRelease())return;
         try{await ReleaseSeat(w);}
         finally{display.Invalidate();}
     }

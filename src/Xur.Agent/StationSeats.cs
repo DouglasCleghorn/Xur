@@ -11,6 +11,8 @@ public static class StationSeats
     static readonly SemaphoreSlim gate=new(1,1);
     static readonly Dictionary<string,string> applied=new();
     static readonly Dictionary<string,long> audioChecked=new();
+    static volatile MoonlightPad[] moonlightPads=[];
+    internal static MoonlightPad[] MoonlightPads=>moonlightPads;
     record Session(Workload Workload,int Uid,string[] Graphics);
     public static string Seat(string id)=>"seat-xur-"+Canonical.Hash(id)[..12];
     public static string Physical(string id)=>"xur/"+Seat(id);
@@ -186,6 +188,13 @@ public static class StationSeats
     }
     static async Task ReconcileLocked()
     {
+        // Publish only fully applied controller assignments. Readers must
+        // drop stale handles if seat reconciliation fails.
+        try{moonlightPads=await ApplySeats();}
+        catch{moonlightPads=[];throw;}
+    }
+    static async Task<MoonlightPad[]> ApplySeats()
+    {
         var sessions=Sessions();var desired=Intentions();
         // After the last session stops, return physical devices to normal host policy.
         if(sessions.Length==0)
@@ -196,9 +205,10 @@ public static class StationSeats
                 await File.WriteAllTextAsync(Rules,"ENV{ID_SEAT}==\"seat-xur-*\", ENV{ID_SEAT}=\"\"\n");
                 await ReloadDevices();FileCleanup.DeleteIfPresent(Rules);await Run("udevadm",["control","--reload"]);
             }
-            return;
+            return [];
         }
         var gpus=await GpuInventory.Observe(probeRuntime:false);var inventory=StationDeviceInventoryReader.Read(gpus);inventory=inventory with {Devices=inventory.Devices.Select(d=>d.Station==null?d:d with{Station=desired.SingleOrDefault(w=>(Physical(w.Id)==d.Station||d.Station.StartsWith(Physical(w.Id)+"/")))?.Id??"unassigned"}).ToArray()};var allocations=StationDevicePolicy.Plan(desired,inventory);
+        var pads=new List<MoonlightPad>();
         foreach(var session in sessions)
         {
             var allocation=allocations.SingleOrDefault(a=>a.WorkloadId==session.Workload.Id);
@@ -214,6 +224,7 @@ public static class StationSeats
                 await new StationDeviceAccess(root:"/var/lib/xur/station-peripheral-access").SetNodes(session.Workload.Id,session.Uid,nodes);
                 applied[session.Workload.Id]=signature;
             }
+            pads.AddRange(MoonlightPad.Assigned(session.Workload,inventory,nodes,identities));
             }
             catch(Exception error) when(error is InvalidOperationException or IOException or UnauthorizedAccessException)
             {
@@ -233,6 +244,7 @@ public static class StationSeats
         }
         var rules=RulesText(desired,gpus,inventory,allocations,DevicePath);
         if(!File.Exists(Rules)||File.ReadAllText(Rules)!=rules){Directory.CreateDirectory(Path.GetDirectoryName(Rules)!);await File.WriteAllTextAsync(Rules,rules);await ReloadDevices();}
+        return pads.ToArray();
     }
     static async Task ApplyBoundary(Session session,string[] nodes)
     {
