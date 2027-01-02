@@ -7,6 +7,13 @@ server, agent hooks and development tools from
 can run alongside [Xur's T3 Code service](t3-code.md). Each has separate
 projects, sessions, credentials and configuration.
 
+T3 Code names the guest after the Xur server by default. On a server named
+`epyc`, the guest appears as `epyc-t3os` alongside `epyc`. Generic names such
+as `xur` get a short, stable identifier. If you already have a guest named
+`t3os`, or you rename the Xur server, save your work and choose **Restart**
+on the t3os page to pick up the new name. Existing pairings and custom
+T3 Code environment names are preserved.
+
 ## Install and pair
 
 1. On an installed x64 Xur system, select **Install and start**. The first

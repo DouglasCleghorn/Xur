@@ -77,9 +77,27 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
         return new(Guid.NewGuid().ToString("N"), uid, gid, $"s0:c{low},c{high}");
     }
 
+    // T3 Code uses the guest hostname unless the user has named the environment.
+    // Keep the Podman name and the persistent T3 identity independent of this label.
+    internal static string GuestHostname(string machineName, T3OsIdentity identity)
+    {
+        const string suffix = "-t3os";
+        var host = Regex.Replace(machineName.Split('.')[0].ToLowerInvariant(), "[^a-z0-9-]+", "-").Trim('-');
+        if (host is "" or "localhost" or "xur" or "t3os")
+            host = "xur-" + Canonical.Hash(identity.Owner)[..8];
+        if (host.Length + suffix.Length > 63)
+        {
+            // Preserve the distinction between long names that differ only at the end.
+            var tag = "-" + Canonical.Hash(host)[..8];
+            host = host[..(63 - suffix.Length - tag.Length)].TrimEnd('-') + tag;
+        }
+        return host + suffix;
+    }
+
     internal static string[] Isolation(T3OsIdentity identity) =>
     [
-        "--name=" + Name, "--label=" + Label + "=" + identity.Owner, "--hostname=t3os",
+        "--name=" + Name, "--label=" + Label + "=" + identity.Owner,
+        "--hostname=" + GuestHostname(Environment.MachineName, identity),
         $"--uidmap=0:{identity.Uid}:65536", $"--gidmap=0:{identity.Gid}:65536",
         "--security-opt=label=type:container_init_t", "--security-opt=label=level:" + identity.Level
     ];

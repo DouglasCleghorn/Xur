@@ -124,9 +124,25 @@ static class T3OsTests
 
         var runtime = new T3OsMachine("/test", default);
         var boot = runtime.BootArguments(Machine.TestIdentity, "a", true);
+        string Hostname(string server) => T3OsMachine.GuestHostname(server, Machine.TestIdentity);
+        check(Hostname("EPYC") == "epyc-t3os" && Hostname("h255") == "h255-t3os"
+            && Hostname("7700") == "7700-t3os" && Hostname("lab_one.example") == "lab-one-t3os",
+            "Default T3 Code names distinguish Xur hosts and their separate t3os guests");
+        var fallback = Hostname("localhost");
+        check(fallback.StartsWith("xur-") && fallback.EndsWith("-t3os") && Hostname("xur") == fallback
+            && fallback != T3OsMachine.GuestHostname("localhost", Machine.TestIdentity with { Owner = "other" }),
+            "Generic hostnames get a stable per-installation name");
+        var prefix = new string('a', 58);
+        check(Hostname(prefix) == prefix + "-t3os" && Hostname(prefix + "-one").Length <= 63
+            && Hostname(prefix + "-one").EndsWith("-t3os") && Hostname(prefix + "-one") != Hostname(prefix + "-two"),
+            "Long server names fit a single DNS label and retain a distinguishing suffix");
+        var hostname = "--hostname=" + Hostname(Environment.MachineName);
+        check(boot.Contains(hostname) && runtime.BootArguments(Machine.TestIdentity, "b", false).Contains(hostname)
+            && boot.Contains("--name=xur-t3os") && boot.Contains("--label=io.xur.t3os=" + Machine.TestIdentity.Owner),
+            "Both system slots use the host-specific name without changing Podman ownership");
         check(boot.Contains("--uidmap=0:150000:65536") && boot.Contains("--gidmap=0:300000:65536")
             && boot.Contains("--systemd=always") && boot[^1] == "/sbin/init" && boot.Contains("/test/system-a")
-            && !boot.Any(a => a.Contains("privileged") || a.Contains("=host") || a.Contains("volume") || a.Contains("docker"))
+            && !boot.Any(a => a != hostname && (a.Contains("privileged") || a.Contains("=host") || a.Contains("volume") || a.Contains("docker")))
             && boot.Where(a => a.StartsWith("--publish")).SequenceEqual(["--publish=3774:3773", "--publish=2223:22"])
             && runtime.BootArguments(Machine.TestIdentity, "b", false).Contains("--network=none")
             && !runtime.BootArguments(Machine.TestIdentity, "b", false).Any(a => a.StartsWith("--publish")),
