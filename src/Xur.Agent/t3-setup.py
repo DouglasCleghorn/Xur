@@ -1,4 +1,4 @@
-"""Xur's constrained setup helper, executed as node inside the T3 container.
+"""Xur's constrained setup helper, executed as the user running T3 Code.
 
 stdin/stdout carry JSON, never CLI transcripts. Provider credentials remain in
 their native stores in the persistent home. No provider token is returned to Xur.
@@ -544,7 +544,11 @@ def configure(model, provider):
 
 def sync_opencode(catalog):
     home, _, settings = paths()
-    if not Path(binary("opencode")).is_file():
+    # t3os uses OpenCode's native install directory without Xur's launcher symlink.
+    executable = Path(binary("opencode"))
+    if not executable.is_file():
+        executable = home / ".opencode/bin/opencode"
+    if catalog["models"] and not executable.is_file():
         return "Missing", "Waiting for OpenCode installation."
     identifier = "xur_opencode"
     directory = home / ".config/xur-t3" / identifier
@@ -604,7 +608,7 @@ def sync_opencode(catalog):
             environment.extend([dict(name="OPENCODE_CONFIG_DIR", value=str(directory)),
                                 dict(name="XUR_MODEL_REVISION", value=revision)])
             instances.setdefault(identifier, {}).update(driver="opencode", displayName="OpenCode · Xur", enabled=bool(entries),
-                environment=environment, config=dict(binaryPath=binary("opencode"), customModels=custom))
+                environment=environment, config=dict(binaryPath=str(executable), customModels=custom))
         if instances and data != json.loads(old):
             if (settings.read_text() if settings.exists() else "{}") != old:
                 raise SetupError("T3 settings changed during setup. Retrying.")

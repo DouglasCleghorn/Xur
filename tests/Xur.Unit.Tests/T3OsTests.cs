@@ -58,6 +58,11 @@ static class T3OsTests
             Task.FromResult(slot != Live ? T3OsHealth.Stopped : Unavailable ? T3OsHealth.Unavailable : T3OsHealth.Ready);
         public Task<T3CodePairing> Pair(T3OsIdentity identity, string slot) =>
             Task.FromResult(new T3CodePairing("fixture-token", DateTimeOffset.UtcNow.AddMinutes(5)));
+        public Task<T3SetupState> SyncModels(T3OsIdentity identity, string slot, T3OpenCodeSetup catalog)
+        {
+            if (slot != Live || identity != TestIdentity) throw new Exception("Unverified t3os model destination");
+            return Task.FromResult(new T3SetupState("Succeeded", slot));
+        }
         public async Task<T3OsScreen[]> Screens(T3OsIdentity identity, string slot, T3OsScreenRequest request, CancellationToken cancellation)
         {
             if (slot != Live || identity != TestIdentity) throw new Exception("Unverified t3os screen source");
@@ -147,8 +152,18 @@ static class T3OsTests
             && runtime.BootArguments(Machine.TestIdentity, "b", false).Contains("--network=none")
             && !runtime.BootArguments(Machine.TestIdentity, "b", false).Any(a => a.StartsWith("--publish")),
             "t3os boots its own systemd and keeps VNC and staging ports private");
+        var command = T3OsMachine.ModelCommand("guest-id");
+        check(command is ["podman", "exec", "-i", "--user=1000:1000", .., "guest-id", "/usr/bin/python3", "-I", "-c", _]
+            && command.Contains("--env=HOME=/home/ubuntu") && command[^1].Contains("def sync_opencode")
+            && !command[^1].Contains("refresh_dotnet"), "OpenCode settings use the guest account and stdin without the host launcher");
+        var result = T3OsMachine.ModelResult("""{"state":"Succeeded","message":"private","url":"private","deviceCode":"private"}""");
+        check(result.State == "Succeeded" && !JsonSerializer.Serialize(result).Contains("private")
+            && T3OsMachine.ModelResult("""{"state":"other","message":"private"}""").State == "Failed",
+            "Only expected OpenCode setup states cross the guest boundary");
         foreach (var scope in new[] { "automation", "t3", "coding", "diagnostics", "testing" })
             check(!ApiKeys.Allows(scope, "POST", "/api/T3OS/PAIR/") && !ApiKeys.Allows(scope, "POST", "/api/t3os/update")
+                && !ApiKeys.Allows(scope, "POST", "/api/t3os/models") && !ApiKeys.Allows(scope, "POST", "/api/t3os/reconnect")
+                && !ApiKeys.Allows(scope, "POST", "/api/t3os/refresh")
                 && !ApiKeys.Allows(scope, "POST", "/api/t3os/screens"),
                 "t3os administrator actions reject " + scope + " keys");
 
@@ -162,9 +177,10 @@ static class T3OsTests
             T3OsService Create() => new(directory, machine, upstream, () => paused, default);
             var service = Create();
             Task<T3OsScreen[]> Preview() => service.Screens(new(new() { [99] = null }, null), default);
-            async Task Denied(Task<T3OsScreen[]> preview, string reason)
+            Task<T3SetupState> Sync() => service.SyncModels(new("https://xur.test","cert","id","fixture-secret",[],[]));
+            async Task Denied(Task operation, string reason)
             {
-                try { await preview; }
+                try { await operation; }
                 catch (T3OsException) { check(true, reason); return; }
                 throw new Exception(reason);
             }
@@ -173,17 +189,23 @@ static class T3OsTests
             await service.Reconcile();
             check(upstream.Requests == 0 && machine.Events.Count == 0, "t3os is opt-in");
             await Denied(Preview(), "Opening the dashboard cannot start an uninstalled guest");
+            await Denied(Sync(), "Model discovery cannot start an uninstalled guest");
             machine.Hold = new();
             var pending = service.Begin("install");
             await Denied(Preview(), "A staging system never supplies previews");
+            await Denied(Sync(), "A staging system cannot receive a model credential");
             Refuses(() => service.Begin("check"), "t3os operations are serialized");
             machine.Hold.SetResult();
             await pending;
             check(service.Status() is { Installed: "1.2.3", Running: true, Enabled: true } && machine.Live == "a",
                 "t3os first install starts an independently enabled service");
             check(await Preview() is [{ Display: 99 }], "Previews use the active system and registered identity");
+            check((await Sync()).Message == "a" && !File.ReadAllText(file).Contains("fixture-secret")
+                && !JsonSerializer.Serialize(service.Status()).Contains("fixture-secret"),
+                "Only the active guest receives the model credential and it stays out of host state");
             paused = true;
             await Denied(Preview(), "Maintenance suspends previews");
+            await Denied(Sync(), "Maintenance suspends guest model setup");
             paused = false;
             Refuses(() => service.Begin("install"), "a stale installation page cannot overwrite an existing guest");
             Refuses(() => service.Begin("start"), "a stale start request cannot close live sessions");
@@ -217,6 +239,7 @@ static class T3OsTests
             await service.Reconcile();
             check(machine.Live == "b" && service.Status().Running && upstream.Requests == requests,
                 "restart restores the installed release offline");
+            check((await Sync()).Message == "b", "OpenCode sync follows the active slot after a successful system update");
             machine.Unavailable = true;
             machine.Events.Clear();
             await service.Reconcile();
@@ -235,6 +258,7 @@ static class T3OsTests
             machine.Capturing.SetResult();
             await Denied(stale, "An in-flight preview cannot publish frames after stop");
             await Denied(Preview(), "Previews stay disabled on a stopped guest");
+            await Denied(Sync(), "A stopped guest cannot receive model credentials");
             upstream.Version = "1.5.0";
             await service.Begin("check");
             machine.Events.Clear();

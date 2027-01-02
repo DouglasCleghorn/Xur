@@ -165,8 +165,13 @@ async Task StartHost()
     links?.UseProtocol(app, () => auth.AccountConfigured);
     var sessions = app.Services.GetRequiredService<LiveSessions>();
     T3CodeEndpoints.MapEndpoints(app,appliance);
-    app.MapGet("/api/t3os/status",async Task<IResult>()=>appliance.Installer?Results.Conflict():
-        Results.Json(await appliance.Agent.GetFromJsonAsync<T3OsStatus>("/t3os/status")));
+    app.MapGet("/api/t3os/status",async Task<IResult>()=>
+    {
+        if (appliance.Installer) return Results.Conflict();
+        var status = await appliance.Agent.GetFromJsonAsync<T3OsStatus>("/t3os/status");
+        return Results.Json(status is { Running:true, Enabled:true, Operation:null }
+            ? status with { OpenCode=t3Models?.GuestModels } : status);
+    });
     if (!appliance.Installer) T3OsScreenEndpoint.Map(app, appliance.Agent);
     app.MapPost("/api/t3os/{action}",async Task<IResult>(string action,HttpContext context)=>{
         if(appliance.Installer)return Results.Conflict();
@@ -570,7 +575,9 @@ async Task StartHost()
     var certificateMaintenance = tailnetHttp3.MaintainCertificate(app.Lifetime.ApplicationStopping);
     var linkMaintenance = linkRegistry?.CheckGrants(app.Lifetime.ApplicationStopping);
     var modelSync = t3Models?.Watch(async stop=>auth.AccountConfigured &&
-        (await appliance.Agent.GetFromJsonAsync<T3CodeStatus>("/t3-code/status",stop))?.State=="Running",app.Lifetime.ApplicationStopping);
+        (await appliance.Agent.GetFromJsonAsync<T3CodeStatus>("/t3-code/status",stop))?.State=="Running",
+        app.Lifetime.ApplicationStopping, async stop=>auth.AccountConfigured &&
+        await appliance.Agent.GetFromJsonAsync<T3OsStatus>("/t3os/status",stop) is { Running:true, Enabled:true, Operation:null });
     await using var switcher=new ProfileSwitcherBroker(profileManager,async(uid,cancellation)=> {
         using var response=await runtimeClient.GetAsync("/profile-switcher/session/"+uid,cancellation);
         if(response.StatusCode==System.Net.HttpStatusCode.NotFound)return null;

@@ -10,7 +10,9 @@ namespace Xur.Agent;
 public sealed partial class T3Setup(WorkloadRuntime workloads):IDisposable
 {
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
-    static readonly string script=ReadScript();
+    // The t3os guest only needs the settings helper, without the other runtime's launcher.
+    internal static readonly string Helper=ReadScript();
+    static readonly string script=Helper.Replace("\"__XUR_T3_LAUNCHER__\"",JsonSerializer.Serialize(T3CodeWorkload.Launcher),StringComparison.Ordinal);
     readonly SemaphoreSlim gate=new(1);
     readonly Dictionary<string,Flow> flows=[];
     sealed class Flow(string id,string provider,string action,string container,Process process)
@@ -25,7 +27,7 @@ public sealed partial class T3Setup(WorkloadRuntime workloads):IDisposable
     {
         using var stream=typeof(T3Setup).Assembly.GetManifestResourceStream("Xur.T3Setup")!;
         using var reader=new StreamReader(stream);
-        return reader.ReadToEnd().Replace("\"__XUR_T3_LAUNCHER__\"",JsonSerializer.Serialize(T3CodeWorkload.Launcher),StringComparison.Ordinal);
+        return reader.ReadToEnd();
     }
     static bool Active(Flow flow)=>!flow.Done.Task.IsCompleted;
     public async Task<T3SetupState> Execute(T3SetupRequest request)

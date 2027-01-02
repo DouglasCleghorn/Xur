@@ -118,6 +118,33 @@ class SetupTests(unittest.TestCase):
         (directory / "api-key").unlink()
         self.assertEqual(helper.sync_opencode(catalog)[0], "MissingKey")
 
+    def test_t3os_opencode_uses_native_binary_and_disables_stale_models(self):
+        executable = self.home / ".opencode/bin/opencode"
+        executable.parent.mkdir(parents=True)
+        executable.touch(mode=0o700)
+        catalog = dict(baseUrl="https://xur.test/api/t3-code/inference/xur_t3os_opencode/v1",
+                       certificate="fixture-cert", keyId="a" * 32, apiKey=None, legacyIds=[],
+                       models=[dict(id="xur_" + "b" * 24, name="Local code", contextTokens=8192)])
+
+        def sync(**changes):
+            payload = json.dumps(dict(action="sync-models", catalog=dict(catalog, **changes)))
+            reply = subprocess.run([sys.executable, "-I", "-c", SOURCE.read_text()],
+                                   input=payload + "\n", text=True, capture_output=True, check=True,
+                                   env={"HOME": str(self.home), "PATH": os.defpath}, cwd=self.home)
+            return json.loads(reply.stdout)["state"]
+
+        self.assertEqual(sync(), "MissingKey")
+        self.assertEqual(sync(apiKey="xur_" + catalog["keyId"] + "_" + "c" * 64), "Succeeded")
+        self.assertEqual(sync(), "Succeeded")
+        instance = json.loads(self.settings.read_text())["providerInstances"]["xur_opencode"]
+        self.assertEqual(instance["config"]["binaryPath"], str(executable))
+        self.assertTrue(instance["enabled"])
+        self.assertFalse((self.bin / "opencode").exists())
+        executable.unlink()
+        self.assertEqual(sync(), "Missing")
+        self.assertEqual(sync(models=[]), "Succeeded")
+        self.assertFalse(json.loads(self.settings.read_text())["providerInstances"]["xur_opencode"]["enabled"])
+
     def test_codex_configuration_is_separate_from_subscription(self):
         model = dict(id="xur_" + "b" * 24, name="DeepSeek", modelId="model", baseUrl="https://xur.test/api/v1", apiKey="fixture-key", certificate="fixture-cert", contextTokens=8192)
         helper.configure(model, "codex")

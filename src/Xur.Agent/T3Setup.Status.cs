@@ -43,16 +43,25 @@ public sealed partial class T3Setup
     {
         using var span = RequestTrace.Source.StartActivity("Read T3 provider status");
         var command = T3CodeRuntime.Exec(container, ["python3", "-u", "-c", script], interactive: true);
+        return await RunHelper(command, new { action = "statuses", providers },
+            output => ParseAccounts(output, providers), default);
+    }
+
+    // Keep credentials off the command line. Discard diagnostics and bound the response
+    // even when the helper is running inside a user-controlled guest.
+    internal static async Task<T> RunHelper<T>(string[] command, object request, Func<string,T> parse, CancellationToken cancellation)
+    {
         var info = new ProcessStartInfo(command[0]) { UseShellExecute = false, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in command.Skip(1)) info.ArgumentList.Add(arg);
         using var process = Xur.IO.PlatformTrace.Start(info);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var stop = timeout.Token;
         try
         {
             var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, stop);
-            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { action = "statuses", providers }).AsMemory(), stop);
+            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request, json).AsMemory(), stop);
             process.StandardInput.Close();
             var buffer = new char[65537];
             var length = await process.StandardOutput.ReadBlockAsync(buffer, stop);
@@ -60,7 +69,7 @@ public sealed partial class T3Setup
             await process.WaitForExitAsync(stop);
             await drain;
             if (process.ExitCode != 0) throw new IOException("Provider check failed.");
-            return ParseAccounts(buffer.AsSpan(0, length), providers);
+            return parse(new string(buffer, 0, length));
         }
         catch (Exception e) when (e is JsonException or OperationCanceledException)
         { throw new IOException("Could not read provider status.", e); }

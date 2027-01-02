@@ -69,8 +69,8 @@ static class T3ModelTests
             T3Models OpenCode()=>new(qDirectory,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,qKeys,Sync,
                 ()=>direct??throw new InvalidOperationException("No certified host address."));
             var qModels=OpenCode();
-            try{await qModels.Reconcile(true,default);throw new Exception("Accepted a missing manager endpoint");}
-            catch(InvalidOperationException){check(catalog==null&&qKeys.List().Length==0,"An unavailable direct address stops setup before creating a coding key");}
+            await qModels.Reconcile(true,default);
+            check(catalog==null&&qKeys.List().Length==0,"An unavailable direct address stops setup before creating a coding key");
             direct=manager;
             await qModels.Reconcile(true,default);
             var first=catalog!.Models.Single();
@@ -101,6 +101,76 @@ static class T3ModelTests
             check(qKeys.List().Length==1&&qKeys.Authenticate(token!)==null&&catalog.Models.Length==0,"Automatic sync clears the provider and never undoes an explicit key revocation");
             check((await qModels.Reconnect()).State=="Succeeded"&&qKeys.Authenticate(token!)!=null&&qKeys.List().Length==2,
                 "Explicit OpenCode reconnect can restore a revoked inference key");
+
+            var hostToken = token!;
+            var hostSyncs = syncCount;
+            string? guestToken = null;
+            T3OpenCodeSetup? guestCatalog = null;
+            bool guestOffline = false;
+            Task<T3SetupState> Guest(T3OpenCodeSetup change)
+            {
+                if (guestOffline) throw new IOException("Guest stopped");
+                if (change.Models.Length!=0 && change.ApiKey==null &&
+                    (guestToken==null || change.KeyId==null || change.KeyId!=qKeys.Authenticate(guestToken)?.Id))
+                    return Task.FromResult(new T3SetupState("MissingKey","Missing"));
+                guestCatalog=change;
+                guestToken=change.ApiKey??guestToken;
+                return Task.FromResult(new T3SetupState("Succeeded","Synced"));
+            }
+            T3Models Both()=>new(qDirectory,_=>Task.FromResult(state),_=>Task.FromResult(routes),gateway,qKeys,Sync,
+                ()=>manager,setupGuest:Guest);
+            var both = Both();
+            await both.Reconcile(false,default,guestRunning:true);
+            var guestAlias = guestCatalog!.Models.Single().Id;
+            var guestKey = qKeys.Authenticate(guestToken!)!;
+            check(syncCount==hostSyncs && guestToken!=hostToken && guestKey.Scope=="coding" &&
+                guestCatalog.BaseUrl==manager.Origin+"/api/t3-code/inference/"+T3Models.T3OsOpenCodeId+"/v1" &&
+                guestCatalog.Certificate==manager.Certificate && guestCatalog.Models.SequenceEqual(catalog.Models) &&
+                guestCatalog.LegacyIds.Length==0 && !File.ReadAllText(qDirectory+"/t3-connections.json").Contains(guestToken!),
+                "t3os alone receives the live OpenCode catalog and its own private inference key");
+            var guestChat=Context(guestAlias,guestKey);
+            await both.Forward(guestChat,T3Models.T3OsOpenCodeId,"chat/completions");
+            check(guestChat.Response.StatusCode==200 && engine.Posts==1 && engine.Body!.Contains("deepseek-1017") &&
+                !engine.ForwardedCredentials,"Guest OpenCode chat resolves the served model through the guarded inference route");
+            var cross=Context(guestAlias,guestKey);
+            await both.Forward(cross,T3Models.OpenCodeId,"chat/completions");
+            var reverse=Context(guestAlias,qKeys.Authenticate(hostToken));
+            await both.Forward(reverse,T3Models.T3OsOpenCodeId,"chat/completions");
+            check(cross.Response.StatusCode==403 && reverse.Response.StatusCode==403 && engine.Posts==1,
+                "The two T3 servers cannot use each other's OpenCode connection");
+            engine.Posts=0;
+            both=Both();
+            await both.Reconcile(true,default,guestRunning:true);
+            check(guestCatalog.ApiKey==null && catalog.ApiKey==null && qKeys.List().Count(k=>k.RevokedAt==null)==2 &&
+                both.Connections().Length==2 && both.GuestModels.Status.State=="Succeeded",
+                "Both OpenCode connections reuse their own keys after manager restart");
+            guestOffline=true;
+            engine.ModelsJson="""{"data":[{"id":"replacement","context_length":4096}]}""";
+            await both.Reconcile(true,default,guestRunning:true);
+            check(both.GuestModels.Status.State=="Failed" && catalog.Models.Single().ContextTokens==4096,
+                "A guest setup failure does not block the other T3 server");
+            guestOffline=false;
+            await both.Reconcile(true,default,guestRunning:true);
+            check(guestCatalog.Models.SequenceEqual(catalog.Models) && guestCatalog.Models.Single().Id!=guestAlias,
+                "Guest OpenCode catches up with the active profile on retry");
+            qKeys.Revoke(guestKey.Id);
+            await both.Reconcile(true,default,guestRunning:true);
+            check(both.GuestModels.Status.State=="Revoked" && guestCatalog.Models.Length==0 &&
+                catalog.Models.Length==1 && qKeys.Authenticate(hostToken)!=null && qKeys.Authenticate(guestToken!)==null,
+                "Revoking the guest key clears only the guest catalog without automatic replacement");
+            check((await both.Reconnect(t3os:true)).State=="Succeeded" && qKeys.Authenticate(guestToken!)!=null &&
+                qKeys.Authenticate(hostToken)!=null && qKeys.List().Count(k=>k.RevokedAt==null)==2,
+                "Explicit t3os reconnect only rotates the guest key");
+            engine.ModelsJson="""{"data":[]}""";
+            await both.Reconcile(true,default,guestRunning:true);
+            check(guestCatalog.Models.Length==0 && catalog.Models.Length==0,
+                "Unloading the last model disables both managed OpenCode providers");
+            engine.ModelsJson=null;
+            const string guestApi="/api/t3-code/inference/"+T3Models.T3OsOpenCodeId+"/v1/";
+            check(ApiKeys.Allows("coding","GET",guestApi+"models") && ApiKeys.Allows("coding","POST",guestApi+"chat/completions")
+                && !ApiKeys.Allows("coding","POST",guestApi+"responses") && !ApiKeys.Allows("coding","POST",guestApi+"models"),
+                "The t3os OpenCode route only accepts a model list read and a chat completion");
+
             var upgrade=directory+"/upgrade";
             var oldKeys=new ApiKeys(upgrade);
             var manual=oldKeys.Create(new("Legacy model","coding",0));

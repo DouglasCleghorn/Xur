@@ -18,6 +18,7 @@ internal interface IT3OsMachine
     Task<string[]> Boot(T3OsIdentity identity, string slot, bool first, bool publish);
     Task<T3OsHealth> Health(T3OsIdentity identity, string slot);
     Task<T3CodePairing> Pair(T3OsIdentity identity, string slot);
+    Task<T3SetupState> SyncModels(T3OsIdentity identity, string slot, T3OpenCodeSetup catalog);
     Task<T3OsScreen[]> Screens(T3OsIdentity identity, string slot, T3OsScreenRequest request, CancellationToken cancellation);
 }
 
@@ -202,6 +203,25 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
 
     async Task<string?> Running(T3OsIdentity identity, string slot, CancellationToken? cancellation = null) =>
         await Inspect(identity, cancellation) is { Running: true } box && box.Root == SystemRoot(slot) ? box.Id : null;
+
+    internal static string[] ModelCommand(string id) =>
+        ["podman", "exec", "-i", ..UserArguments(id), "/usr/bin/python3", "-I", "-c", T3Setup.Helper];
+
+    public async Task<T3SetupState> SyncModels(T3OsIdentity identity, string slot, T3OpenCodeSetup catalog)
+    {
+        var id = await Running(identity, slot) ?? throw new T3OsException("Start t3os to use OpenCode.");
+        return await T3Setup.RunHelper(ModelCommand(id), new { action = "sync-models", catalog }, ModelResult, stop);
+    }
+
+    // Never relay a guest-supplied message, URL or credential to the manager.
+    internal static T3SetupState ModelResult(string output) =>
+        JsonSerializer.Deserialize<T3SetupState>(output, JsonSerializerOptions.Web)?.State switch
+        {
+            "MissingKey" => new("MissingKey", "OpenCode needs an inference key."),
+            "Missing" => new("Missing", "OpenCode is missing in t3os."),
+            "Succeeded" => new("Succeeded", "OpenCode model list updated."),
+            _ => new("Failed", "Check the OpenCode provider settings in t3os. Xur will retry automatically.")
+        };
 
     internal static string[] ScreenArguments(string id) =>
         ["exec", "-i", ..UserArguments(id), "/usr/bin/python3", "-I", "-u", "-c", T3OsScreens.Reader];

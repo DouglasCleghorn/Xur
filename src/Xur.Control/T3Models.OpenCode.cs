@@ -8,8 +8,25 @@ namespace Xur.Control;
 public sealed partial class T3Models
 {
     public const string OpenCodeId = "xur_opencode";
+    public const string T3OsOpenCodeId = "xur_t3os_opencode";
+    // Both servers consume one inventory. Each owns its provider, key and retry state.
+    sealed class OpenCodeTarget(string id, string harness, string keyName, Func<T3OpenCodeSetup,Task<T3SetupState>> apply)
+    {
+        public readonly string Id = id, Harness = harness, KeyName = keyName;
+        public readonly Func<T3OpenCodeSetup,Task<T3SetupState>> Apply = apply;
+        public readonly SemaphoreSlim Gate = new(1,1);
+        public volatile T3SetupState Status = new("Starting","Checking running models…");
+        public string? Configured;
+        public DateTimeOffset VerifyAfter;
+
+        public void Failed()
+        {
+            Configured = null;
+            Status = new("Failed","Could not sync OpenCode models. Retrying automatically.");
+        }
+    }
+    readonly OpenCodeTarget t3, guest;
     readonly LinkRegistry? links;
-    readonly SemaphoreSlim openCodeGate = new(1,1);
     readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
     readonly ConcurrentDictionary<string,byte> invalidated = new();
     readonly Dictionary<string, (T3OpenCodeModel[] Models, DateTimeOffset Checked)> peers = [];
@@ -21,10 +38,9 @@ public sealed partial class T3Models
     volatile T3AvailableModel[] available = [];
     internal T3OpenCodeModel[] Shared => local.Select(m=>m.Model).ToArray();
     internal T3OpenCodeModel[] Catalog => [..Shared, ..remote.Select(m=>m.Model)];
-    volatile T3SetupState status = new("Starting","Checking running models…");
+    internal T3OsOpenCode GuestModels => new(guest.Status, Catalog);
     Action? changed;
-    string? configuredCatalog, displayedCatalog;
-    DateTimeOffset verifyAfter;
+    string? displayedCatalog;
     TaskCompletionSource? rescan;
 
     public void Refresh() => wake.Writer.TryWrite(true);
@@ -44,8 +60,19 @@ public sealed partial class T3Models
         Refresh();
     }
 
-    public async Task Watch(Func<CancellationToken,Task<bool>> running, CancellationToken stop)
+    public async Task Watch(Func<CancellationToken,Task<bool>> running, CancellationToken stop,
+        Func<CancellationToken,Task<bool>>? guestRunning=null)
     {
+        async Task<bool> Active(Func<CancellationToken,Task<bool>>? check)
+        {
+            try { return check!=null && await check(stop); }
+            catch (Exception e) when (!stop.IsCancellationRequested && Unavailable(e))
+            {
+                // Neither runtime's status check should prevent discovery for the other or for peers.
+                Console.Error.WriteLine($"T3 runtime status unavailable ({e.GetType().Name}).");
+                return false;
+            }
+        }
         try
         {
             while (!stop.IsCancellationRequested)
@@ -54,23 +81,18 @@ public sealed partial class T3Models
                 if (requested!=null)
                 {
                     peers.Clear();
-                    configuredCatalog = null;
+                    t3.Configured = guest.Configured = null;
                 }
                 try
                 {
-                    var active = false;
-                    try { active = await running(stop); }
-                    catch (Exception e) when (!stop.IsCancellationRequested && Unavailable(e))
-                    {
-                        // A failed T3 status check must not prevent this host sharing its models.
-                        Console.Error.WriteLine($"T3 runtime status unavailable ({e.GetType().Name}).");
-                    }
-                    await Reconcile(active, stop);
+                    var host = Active(running);
+                    var os = Active(guestRunning);
+                    await Reconcile(await host, stop, await os);
                 }
                 catch (Exception e) when (!stop.IsCancellationRequested)
                 {
-                    configuredCatalog = null;
-                    status = new("Failed","Could not sync OpenCode models. Retrying automatically.");
+                    t3.Failed();
+                    guest.Failed();
                     Console.Error.WriteLine($"OpenCode model sync failed ({e.GetType().Name}).");
                     changed?.Invoke();
                 }
@@ -109,11 +131,11 @@ public sealed partial class T3Models
 
     // One writer owns discovery, link caches and publication. Inference reads
     // immutable snapshots and never waits on a peer scan or T3 settings write.
-    internal async Task Reconcile(bool running, CancellationToken stop)
+    internal async Task Reconcile(bool running, CancellationToken stop, bool guestRunning=false)
     {
         var active = links?.Links.Where(l=>l.Active(links.Now)).ToArray() ?? [];
         T3AvailableModel[] next = [];
-        if (running || active.Any(l=>l.Options.ShareModels))
+        if (running || guestRunning || active.Any(l=>l.Options.ShareModels))
         {
             try { next = await Available(stop); }
             catch (Exception e) when (!stop.IsCancellationRequested && Unavailable(e))
@@ -121,30 +143,40 @@ public sealed partial class T3Models
         }
         available = next;
         local = Running(next).OrderBy(m=>m.Model.Id,StringComparer.Ordinal).ToArray();
-        if (links!=null) await SyncPeers(active,running,stop);
-        if (running)
-        {
-            var signature = Canonical.Hash(new { Catalog, Revoked=KeyRevoked() });
-            if (signature!=configuredCatalog || DateTimeOffset.UtcNow>=verifyAfter)
-            {
-                await openCodeGate.WaitAsync(stop);
-                try { status = await SyncOpenCode(reconnect:false); }
-                finally { openCodeGate.Release(); }
-                configuredCatalog = status.State is "Succeeded" or "Revoked" ? signature : null;
-                verifyAfter = DateTimeOffset.UtcNow.AddMinutes(5);
-            }
-        }
-        else
-        {
-            configuredCatalog = null;
-            status = new("Stopped","Enable T3 Code to use OpenCode.");
-        }
-        var display = Canonical.Hash(new {available,Catalog,status});
+        if (links!=null) await SyncPeers(active,running || guestRunning,stop);
+        var version = Canonical.Hash(Catalog);
+        await Task.WhenAll(Publish(t3,running,version,stop), Publish(guest,guestRunning,version,stop));
+        var display = Canonical.Hash(new {available,version,t3.Status});
         if (display!=displayedCatalog)
         {
             displayedCatalog = display;
             changed?.Invoke();
         }
+    }
+
+    async Task Publish(OpenCodeTarget target,bool running,string version,CancellationToken stop)
+    {
+        await target.Gate.WaitAsync(stop);
+        try
+        {
+            if (!running)
+            {
+                target.Configured = null;
+                target.Status = new("Stopped",target==guest ? "Start t3os to use OpenCode." : "Enable T3 Code to use OpenCode.");
+                return;
+            }
+            var signature = version + (KeyRevoked(target) ? "-revoked" : "");
+            if (signature==target.Configured && DateTimeOffset.UtcNow<target.VerifyAfter) return;
+            target.Status = await SyncOpenCode(target,reconnect:false);
+            target.Configured = target.Status.State is "Succeeded" or "Revoked" ? signature : null;
+            target.VerifyAfter = DateTimeOffset.UtcNow.AddMinutes(5);
+        }
+        catch (Exception e) when (!stop.IsCancellationRequested && (Unavailable(e) || e is ArgumentException))
+        {
+            target.Failed();
+            Console.Error.WriteLine($"OpenCode sync for {target.Harness} failed ({e.GetType().Name}).");
+        }
+        finally { target.Gate.Release(); }
     }
 
     static bool Unavailable(Exception e) => e is IOException or JsonException or InvalidOperationException
@@ -204,37 +236,38 @@ public sealed partial class T3Models
         }
     }
 
-    bool KeyRevoked() => Connections().FirstOrDefault(c=>c.Id==OpenCodeId) is {} saved &&
+    bool KeyRevoked(OpenCodeTarget target) => Connections().FirstOrDefault(c=>c.Id==target.Id) is {} saved &&
         !keys.List().Any(k=>k.Id==saved.KeyId && k.Scope=="coding" && k.RevokedAt==null);
 
-    internal async Task<T3SetupState> Reconnect()
+    internal async Task<T3SetupState> Reconnect(bool t3os=false)
     {
-        await openCodeGate.WaitAsync();
+        var target = t3os ? guest : t3;
+        await target.Gate.WaitAsync();
         try
         {
-            status = await SyncOpenCode(reconnect:true);
+            target.Configured = null;
+            target.Status = await SyncOpenCode(target,reconnect:true);
             changed?.Invoke();
-            return status;
+            return target.Status;
         }
-        finally { openCodeGate.Release(); }
+        finally { target.Gate.Release(); }
     }
 
-    async Task<T3SetupState> SyncOpenCode(bool reconnect)
+    async Task<T3SetupState> SyncOpenCode(OpenCodeTarget target,bool reconnect)
     {
-        var previous = Connections().Where(c=>c.Harness=="opencode").ToArray();
-        var existing = previous.SingleOrDefault(c=>c.Id==OpenCodeId);
+        var previous = Connections().Where(c=>c.Harness==target.Harness).ToArray();
+        var existing = previous.SingleOrDefault(c=>c.Id==target.Id);
         var legacy = previous.Where(c=>c!=existing).ToArray();
-        var revoked = KeyRevoked();
+        var revoked = KeyRevoked(target);
         var entries = revoked && !reconnect ? [] : Catalog;
         if (entries.Length==0 && previous.Length==0)
             return new("Succeeded","No running models.");
         var manager = entries.Length==0 ? null : resolveManager();
-        var catalog = new T3OpenCodeSetup(manager==null ? "" : manager.Origin+"/api/t3-code/inference/"+OpenCodeId+"/v1",manager?.Certificate??"",
+        var catalog = new T3OpenCodeSetup(manager==null ? "" : manager.Origin+"/api/t3-code/inference/"+target.Id+"/v1",manager?.Certificate??"",
             revoked ? null : existing?.KeyId,null,entries,legacy.Select(c=>c.Id).ToArray());
-        Task<T3SetupState> Apply(T3OpenCodeSetup value) => setup(new("sync-models","opencode",Catalog:value));
         // The runtime keeps the token. Ask it to reuse the matching private file
         // before minting a credential, including after a manager restart.
-        var result = await Apply(catalog);
+        var result = await target.Apply(catalog);
         if (revoked && entries.Length==0)
             return new("Revoked","OpenCode’s inference key was revoked. Reconnect with a running model to issue a new key.");
         ApiKeyCreated? created = null;
@@ -242,14 +275,14 @@ public sealed partial class T3Models
         {
             if (result.State=="MissingKey" && entries.Length!=0)
             {
-                created = keys.Create(new("T3 · OpenCode Xur models","coding",0));
-                result = await Apply(catalog with {KeyId=created.Key.Id,ApiKey=created.Token});
+                created = keys.Create(new(target.KeyName,"coding",0));
+                result = await target.Apply(catalog with {KeyId=created.Key.Id,ApiKey=created.Token});
             }
             if (result.State!="Succeeded") return new(result.State,result.Message);
             if (created!=null || legacy.Length!=0)
             {
-                var keep = created==null ? existing : new T3Connection(OpenCodeId,"","","","opencode",created.Key.Id,"OpenCode · Xur",true);
-                Save("opencode",keep==null ? [] : [keep]);
+                var keep = created==null ? existing : new T3Connection(target.Id,"","","",target.Harness,created.Key.Id,"OpenCode · Xur",true);
+                Save(target.Harness,keep==null ? [] : [keep]);
                 created = null;
                 foreach (var old in previous.Where(c=>c!=keep)) keys.Revoke(old.KeyId);
             }
