@@ -5,7 +5,8 @@ namespace Xur.Agent;
 
 // A standalone receiver owns one display seat. Keep the installation, logind
 // session, service lifetime and console handoff identical for both clients.
-internal sealed partial class StreamingClientRuntime(Func<string, string[], int, Task<ProcessResult>>? runner = null, Func<HttpClient>? control = null)
+internal sealed partial class StreamingClientRuntime(Func<string, string[], int, Task<ProcessResult>>? runner = null,
+    Func<HttpClient>? control = null, string? runDirectory = null, string sysRoot = "/sys")
 {
     static string Prefix(Workload w) => w.Recipe.Kind switch
     {
@@ -129,7 +130,7 @@ internal sealed partial class StreamingClientRuntime(Func<string, string[], int,
         if (steamLink)
             await StartClient(w,session,SteamLinkPackage.Arguments(w.SteamLinkAutoConnect));
         else
-            await LaunchMoonlight(w,session,card,root);
+            await LaunchMoonlight(w,session,card,root,DisplayConsoles.PreferredModes(card,gpu.Displays!,sysRoot));
     }
 
     async Task StartClient(Workload w, string[] session, string[] launch)

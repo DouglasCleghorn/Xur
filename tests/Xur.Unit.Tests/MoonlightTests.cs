@@ -132,8 +132,21 @@ static partial class StreamingClientTests
             await ProfileFlow(root,catalog,recipe,check);
             await SteamLink(root,catalog,w,check);
             await Seats(root,catalog,check);
+            check(StreamingClientRuntime.MoonlightDpi(["1280x720"])==96 &&
+                StreamingClientRuntime.MoonlightDpi(["1920x1080"])==144 &&
+                StreamingClientRuntime.MoonlightDpi(["2560x1440"])==192 &&
+                StreamingClientRuntime.MoonlightDpi(["3840x2160"])==288,
+                "Moonlight scales the picker and pairing dialog for HD, full HD, QHD and 4K TVs");
+            check(StreamingClientRuntime.MoonlightDpi(["3840x2160","1920x1080"])==144 &&
+                StreamingClientRuntime.MoonlightDpi(["1280x1024"])==96 &&
+                StreamingClientRuntime.MoonlightDpi(["3840x2160","unknown"])==96 &&
+                StreamingClientRuntime.MoonlightDpi([])==96,
+                "The smallest output limits both dimensions and unreadable modes retain native size");
+            var screens=root+"/screens";
+            var tv=Directory.CreateDirectory(screens+"/class/drm/card1-HDMI-A-1").FullName;
+            await File.WriteAllLinesAsync(tv+"/modes",["3840x2160","1920x1080"]);
             var fake = new Commands();
-            await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,account);
+            await new StreamingClientRuntime(fake.Run,runDirectory:root,sysRoot:screens).Launch(w,Gpu,account);
             bool NativeLaunch(string[] arguments, params string[] clientArgs) =>
                 arguments.SkipWhile(a=>a.StartsWith("--",StringComparison.Ordinal)).SequenceEqual(
                     ["/usr/bin/env",account.Home+MoonlightPackage.Directory+"/current/usr/bin/moonlight",..clientArgs]);
@@ -144,20 +157,25 @@ static partial class StreamingClientTests
                 fake.Calls.Last(a=>a.Contains("stream")).Contains("Steam Big Picture"),"Preparation and playback use the same dedicated, restricted account");
             check(Direct(fake.Calls.Single(a=>a.Contains("list")),w) && Direct(fake.Calls.Single(a=>a.Contains("stream")),w) &&
                 NoDesktop(fake),"Native app listing and playback use the same card without a compositor or desktop services");
-            check(NativeLaunch(fake.Calls.Single(a=>a.Contains("list")),"list",External.Address) &&
+            check(fake.Calls.Single(a=>a.Contains("stream")).Contains("--setenv=QT_FONT_DPI=288") &&
+                NativeLaunch(fake.Calls.Single(a=>a.Contains("list")),"list",External.Address) &&
                 NativeLaunch(fake.Calls.Single(a=>a.Contains("stream")),External.StreamArguments()),
-                "Listing and streaming start a host executable and pass the private Moonlight path and arguments intact");
+                "A 4K interface preserves the private Moonlight path and the requested 1440p video arguments");
             await NativeCommands(root,w,check);
             await Handoff(root,w,fake,check);
             fake = new Commands { Paired=false };
-            await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,account);
-            check(Direct(fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.ExternalPair)),w) && NoDesktop(fake) && !fake.Calls.Any(a=>a.Contains("--pin")),
+            await new StreamingClientRuntime(fake.Run,runDirectory:root,sysRoot:screens).Launch(w,Gpu,account);
+            var externalPair=fake.Calls.Single(a=>a.Contains(StreamingClientRuntime.ExternalPair));
+            check(Direct(externalPair,w) && externalPair.Contains("--setenv=QT_FONT_DPI=288") && NoDesktop(fake) && !fake.Calls.Any(a=>a.Contains("--pin")),
                 "An external server keeps its interactive pairing prompt");
             fake = new Commands();
             var moved=Gpu with {Cards=["/dev/dri/card0","/dev/dri/card12"], Displays=["card12-DP-1"]};
-            await new StreamingClientRuntime(fake.Run).Launch(w with {Moonlight=new()},moved,account);
-            check(NativeLaunch(fake.Calls.Single(a=>a.Contains("--unit="+StreamingClientRuntime.Unit(w)))),
-                "The picker never asks systemd to execute a home directory binary directly");
+            var output=Directory.CreateDirectory(screens+"/class/drm/card12-DP-1").FullName;
+            await File.WriteAllTextAsync(output+"/modes","1920x1080\n");
+            await new StreamingClientRuntime(fake.Run,sysRoot:screens).Launch(w with {Moonlight=new()},moved,account);
+            var picker=fake.Calls.Single(a=>a.Contains("--unit="+StreamingClientRuntime.Unit(w)));
+            check(NativeLaunch(picker) && picker.Contains("--setenv=QT_FONT_DPI=144"),
+                "The picker uses the selected display scale and starts through the host executable");
             check(!fake.Calls.Any(a=>a.Contains("list")||a.Contains("stream")) && NoDesktop(fake) &&
                 fake.Calls.Single(a=>a.Contains(MoonlightPackage.Prepare))[^1]=="""{"device":"/dev/dri/card12"}""" &&
                 Direct(fake.Calls.Single(a=>a.Contains("--unit="+StreamingClientRuntime.Unit(w))),w,12),
@@ -286,7 +304,7 @@ static partial class StreamingClientTests
             var attempt=new DisplayConsoles(receipts,root+"/run",fake.Run,()=>Task.FromResult(new[]{Gpu}),tools,root+"/sys");
             var failed=false;
             await attempt.Release(Gpu.Pci);
-            try{await new StreamingClientRuntime(fake.Run).Launch(w,Gpu,Account(w));}
+            try{await new StreamingClientRuntime(fake.Run,runDirectory:root).Launch(w,Gpu,Account(w));}
             catch(InvalidOperationException e){failed=stage!="list" || e.Message.Contains("KMSDRM on /dev/dri/card1");}
             finally{await attempt.FinishHandoff(Gpu.Pci);}
             check(failed && DirectOnly(fake) && fake.ConsoleStarts==1 &&
@@ -302,12 +320,35 @@ static partial class StreamingClientTests
         public int ConsoleStarts;
         public HashSet<string> Active=[];
         public bool ClosePairEarly;
+        public string? InputPin;
+        public List<string> ExchangePaths=[];
         readonly TaskCompletionSource<ProcessResult> dialog = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<string[]> Calls=[];
         public Task<ProcessResult> Run(string exe,string[] args,int timeout)
         {
             Calls.Add(args);
-            if(args.Contains("--unit=xur-moonlight-pair-seat.service") && !ClosePairEarly)return dialog.Task;
+            string FileFor(string stream)
+            {
+                var prefix="--property=Standard"+stream+"=file:";
+                var path=args.Single(a=>a.StartsWith(prefix,StringComparison.Ordinal))[prefix.Length..];
+                var directory=Path.GetDirectoryName(path)!;
+                if(File.GetUnixFileMode(directory)!=(UnixFileMode)448 || args.Contains("--pipe"))
+                    throw new Exception("Moonlight streams must use private systemd files");
+                ExchangePaths.Add(directory);
+                return path;
+            }
+            if(args.Contains(StreamingClientRuntime.PairDialog))
+            {
+                InputPin=File.ReadAllText(FileFor("Input")).Trim();
+                if(!ClosePairEarly)return dialog.Task;
+            }
+            if(args.Contains("list"))
+            {
+                var error=FailAt=="list" ? "Qt Fatal: Could not open DRM device" : Paired ? "" : "Computer Games has not been paired.";
+                File.WriteAllText(FileFor("Output"),error.Length==0 ? "Desktop\nSteam Big Picture\n" : "");
+                File.WriteAllText(FileFor("Error"),error);
+                return Task.FromResult(new ProcessResult(error.Length==0?0:255,""));
+            }
             if(exe=="systemd-run" && args.FirstOrDefault(a=>a.StartsWith("--unit=")) is {} unit)
             {
                 if(args.Contains(MoonlightPackage.Prepare)||args.Contains(SteamLinkPackage.Prepare))return Task.FromResult(new ProcessResult(FailAt=="prepare"?1:0,""));
@@ -323,8 +364,6 @@ static partial class StreamingClientTests
                 "systemctl" when args[0]=="show" && args.Contains("--value")=>new(0,Active.Contains(args[1])?"active":"inactive"),
                 "systemctl" when args[0]=="show"=>new(0,Active.Contains(args[1])?"LoadState=loaded\nActiveState=active\nTransient=yes\nMainPID=567\nInvocationID=fixture":"LoadState=not-found"),
                 "systemctl" when args[0]=="stop"=>new(0,""),
-                _ when args.Contains("list") && FailAt=="list"=>new(134,"Qt Fatal: Could not open DRM device"),
-                _ when args.Contains("list")=>Paired?new(0,"Desktop\nSteam Big Picture\n"):new(255,"Computer Games has not been paired."),
                 _=>new(0,"")
             };
             if(args.Contains("stop")){Paired=true;dialog.TrySetResult(new(0,""));}

@@ -1,13 +1,24 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Xur.Domain;
+using Xur.Util;
 
 namespace Xur.Agent;
 
 internal sealed partial class StreamingClientRuntime
 {
     static string PairUnit(string id) => "xur-moonlight-pair-" + id + ".service";
+    string RuntimeDirectory => runDirectory ?? Environment.GetEnvironmentVariable("XUR_RUN") ?? "/run/xur";
+
+    // Fedora can refuse the agent's pipe descriptors at the D-Bus broker.
+    // Let systemd open each stream before dropping privileges. The workload
+    // never gets directory access or a path in its user-writable home.
+    TemporaryDirectory Exchange()
+    {
+        var directory = new TemporaryDirectory(RuntimeDirectory, "moonlight-");
+        File.SetUnixFileMode(directory.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return directory;
+    }
 
     // A first-time external pairing is interactive. Closing the PIN dialog
     // only proceeds if Moonlight itself can retrieve the paired app list.
@@ -28,17 +39,27 @@ internal sealed partial class StreamingClientRuntime
         exec "$1" pair "$2" --pin "$pin"
         """;
 
-    async Task LaunchMoonlight(Workload w, string[] session, string card, string root)
+    // Qt on EGLFS uses 96 DPI as 1x. Scale menus and the pairing dialog in
+    // quarter steps, keeping at least 1280x720 logical pixels on larger TVs.
+    // Use the smallest attached output, independently of SDL video settings.
+    internal static int MoonlightDpi(IEnumerable<string> modes) => DisplayConsoles.ModeSizes(modes).Select(size =>
+    {
+        var quarters = Math.Min(size.Width / (1280 / 4), size.Height / (720 / 4));
+        return 96 * Math.Clamp(quarters, 4, 24) / 4;
+    }).DefaultIfEmpty(96).Min();
+
+    async Task LaunchMoonlight(Workload w, string[] session, string card, string root, IEnumerable<string> modes)
     {
         var client = root + "/current/usr/bin/moonlight";
         var settings = w.Moonlight!;
         var lib = root + "/current/usr/lib64";
-        session = [..session, $"--setenv=LD_LIBRARY_PATH={lib}:{lib}/libproxy",
+        session = [..session, $"--setenv=QT_FONT_DPI={MoonlightDpi(modes)}",
+            $"--setenv=LD_LIBRARY_PATH={lib}:{lib}/libproxy",
             "--setenv=QT_PLUGIN_PATH="+lib+"/qt6/plugins", "--setenv=QML_IMPORT_PATH="+lib+"/qt6/qml"];
         try
         {
             using var links = settings.NodeId == null ? null : control?.Invoke() ??
-                LocalClient.Create(Path.Combine(Environment.GetEnvironmentVariable("XUR_RUN") ?? "/run/xur", "control.sock"));
+                LocalClient.Create(Path.Combine(RuntimeDirectory, "control.sock"));
             var link = links == null ? null : new LinkTarget(settings.NodeId!, settings.StationId!);
             // Fedora denies systemd (init_t) direct execution of data_home_t.
             // Start a host executable as the client user. Like the pairing
@@ -61,21 +82,28 @@ internal sealed partial class StreamingClientRuntime
                 async Task<ProcessResult> List()
                 {
                     // Even "list" constructs a QGuiApplication before contacting the server.
-                    var result = await Run("systemd-run", [..session, "--wait", "--pipe",
+                    using var files = Exchange();
+                    var output = Path.Combine(files.Path, "apps");
+                    var error = Path.Combine(files.Path, "errors");
+                    var result = await Run("systemd-run", [..session, "--wait", "--property=LimitFSIZE=1048576",
+                        "--property=StandardOutput=file:"+output, "--property=StandardError=file:"+error,
                         "--property=RuntimeMaxSec=40", "--setenv=LC_ALL=C.UTF-8", "--setenv=LANGUAGE=en", ..native, "list", target.Address], 50);
-                    if (result.ExitCode != 0 && (result.Output.Contains("Could not open DRM device", StringComparison.OrdinalIgnoreCase)
-                        || result.Output.Contains("Qt Fatal:", StringComparison.OrdinalIgnoreCase)))
-                        throw new InvalidOperationException($"Moonlight could not initialize KMSDRM on {card}. Check the display and GPU driver, then resume.");
-                    return result;
+                    var stdout = File.Exists(output) ? await File.ReadAllTextAsync(output) : "";
+                    var stderr = File.Exists(error) ? await File.ReadAllTextAsync(error) : "";
+                    var messages = stdout + stderr;
+                    if (result.ExitCode != 0 && (messages.Contains("Could not open DRM device", StringComparison.OrdinalIgnoreCase)
+                        || messages.Contains("Qt Fatal:", StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidOperationException($"Moonlight could not initialize KMSDRM on {card}. Check the display and GPU driver, then try again.");
+                    return new(result.ExitCode, messages) { StandardOutput = stdout, StandardError = stderr };
                 }
                 var apps = await List();
                 if (apps.ExitCode != 0 && !apps.Output.Contains("has not been paired", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Moonlight could not list apps. Check the server address, port and streaming service, then resume.");
+                    throw new InvalidOperationException("Moonlight could not list apps. Check the server address, port and streaming service, then try again.");
                 if (apps.ExitCode != 0 && links != null)
                 {
                     await Pair(w, session, client, links, link!, target.Address);
                     apps = await List();
-                    if (apps.ExitCode != 0) throw new InvalidOperationException("Moonlight could not verify the pairing. Resume to retry.");
+                    if (apps.ExitCode != 0) throw new InvalidOperationException("Moonlight could not verify the pairing. Check the remote workstation and try again.");
                 }
                 if (apps.ExitCode == 0 && !apps.StandardOutput.Split('\n', StringSplitOptions.TrimEntries).Contains(target.App, StringComparer.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The selected app was not found. Check the app name on the streaming server.");
@@ -91,7 +119,7 @@ internal sealed partial class StreamingClientRuntime
             }
         }
         catch (Exception e) when (e is HttpRequestException or IOException or JsonException or OperationCanceledException)
-        { throw new InvalidOperationException("Could not start Moonlight. Check the network, Links and the remote workstation, then resume.", e); }
+        { throw new InvalidOperationException("Could not start Moonlight. Check the network, Links and the remote workstation, then try again.", e); }
     }
 
     async Task Pair(Workload w, string[] session, string client, HttpClient links, LinkTarget link, string address)
@@ -100,11 +128,13 @@ internal sealed partial class StreamingClientRuntime
         var unit = PairUnit(w.Id);
         // Keep the one-time PIN out of the systemd command, journal and receipt.
         // Moonlight's pair command opens a completion dialog even on success.
-        string[] args = [..session, "--unit=" + unit, "--description=Xur Moonlight pairing", "--wait", "--pipe",
+        using var files = Exchange();
+        var input = Path.Combine(files.Path, "input");
+        await File.WriteAllTextAsync(input, pin + "\n");
+        string[] args = [..session, "--unit=" + unit, "--description=Xur Moonlight pairing", "--wait",
+            "--property=StandardInput=file:"+input, "--property=StandardOutput=null", "--property=StandardError=null",
             "--property=RuntimeMaxSec=60", "/bin/bash", "-c", PairDialog, "xur", client, address ];
-        async Task<int> Dialog() => runner != null ? (await Run("systemd-run", args, 70)).ExitCode :
-            (await Xur.IO.CommandRunner.Run("systemd-run", args, 70, input:Encoding.ASCII.GetBytes(pin + "\n"))).ExitCode;
-        var dialog = Dialog();
+        var dialog = Run("systemd-run", args, 70);
         try
         {
             using var stop = new CancellationTokenSource();

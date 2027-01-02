@@ -155,7 +155,17 @@ static partial class StreamingClientTests
             builder.WebHost.ConfigureKestrel(k => k.ListenUnixSocket(socket));
             await using var app = builder.Build();
             app.MapGet("/local/status", () => new { installer = false });
-            app.MapThinClients(false,agent,manager,access);
+            LinkedServer[] peers = [];
+            var discovery = 0;
+            string? requestedPeer = null;
+            bool disableDuringDiscovery = false;
+            app.MapThinClients(false,agent,manager,access,(_,id) =>
+            {
+                discovery++;
+                requestedPeer = id;
+                if (disableDuringDiscovery) access.Save(ProfileAccessSettings.Web);
+                return Task.FromResult(peers.Where(p => id == null || p.Id == id).ToArray());
+            });
             app.MapConsoleProfiles(new Appliance(),manager,access);
             await app.StartAsync();
             try
@@ -169,6 +179,10 @@ static partial class StreamingClientTests
                 var installer = new ConsoleMaintenance(local, installer:true);
                 await installer.Open("thin-clients");
                 check(installer.Closed && fake.Reads == 0,"Installer console cannot open the client launcher");
+                await LinkedChoices();
+                peers = [];
+                fake.Requests.Clear();
+                fake.Inventory = new([Tv], null, null);
                 await menu.Open("thin-clients");
                 LocalConsole.OpenMaintenance(menu.Screen);
                 var gamepad = new ConsoleGamepadReader();
@@ -356,6 +370,87 @@ static partial class StreamingClientTests
                 await menu.Select('s');
                 check(fake.Requests.Count==7 && fake.Requests.Last().Kind=="SteamLink" && (await manager.State()).Active==null &&
                     runtime.Running[robot.Id]==pending, "Launching after a cancelled unload neither changes the pending receipt nor creates a profile");
+
+                async Task LinkedChoices()
+                {
+                    var node = Guid.NewGuid().ToString("N");
+                    var target = new LinkedWorkstation(node,"7");
+                    var server = new LinkedServer(node,"Studio","192.168.1.123","Online",
+                        [new("6","Desk",47989,"Stopped"),new("7","Gaming",48089,"Ready")]);
+                    peers = [server,new(Guid.NewGuid().ToString("N"),"Vault","192.168.1.125","Private",[])];
+                    await menu.Open("thin-clients");
+                    await menu.Refresh();
+                    check(discovery == 0,"Console refresh never polls linked peers");
+                    await menu.Select('m');
+                    var screen = menu.Screen;
+                    LocalConsole.OpenMaintenance(screen);
+                    var play = LocalConsole.Navigate(ConsoleKeyAction.Enter)!.Value;
+                    check(screen.Id=="thin-client-desktops" && screen.Options[0].Label=="Studio · Gaming" &&
+                        LocalConsole.ExportFrame(48,20).Contains("Studio · Gaming") &&
+                        !screen.Options[1].Enabled && screen.Options[1].Label.Contains("Stopped") &&
+                        screen.Options.Any(o=>o.Label=="Open Moonlight picker") && fake.Requests.Count==0,
+                        "Moonlight offers ready and stopped linked workstations before the native picker");
+                    var directory = await local.GetStringAsync("/local/thin-clients/desktops");
+                    check(!directory.Contains("Vault") && !directory.Contains(server.Address) && !directory.Contains("48089"),
+                        "The console directory omits private servers, addresses and stream ports");
+                    await menu.Select(screen.Options[1].Key);
+                    check(fake.Requests.Count==0 && menu.Screen.Id==screen.Id,"Stopped desktops cannot be started remotely");
+                    peers = [server with { Desktops=[new("6","Desk",47989,"Ready")] }];
+                    await menu.Refresh();
+                    check(menu.Screen.Options[0].Label=="Studio · Gaming","A background refresh cannot retarget the selected workstation");
+                    await menu.Select(play);
+                    check(fake.Requests.Count==0 && menu.Screen.Body.Contains("unavailable") && requestedPeer==node,
+                        "Selection checks only the chosen server and rejects a withdrawn workstation before display handoff");
+
+                    peers = [server];
+                    fake.Inventory = new([Tv,Desk],null,null);
+                    await menu.Select('v');
+                    await menu.Select('m');
+                    await menu.Select(play);
+                    check(menu.Screen.Id=="thin-client-display" && fake.Requests.Count==0,"A linked desktop still needs a display when several are free");
+                    await menu.Select('0');
+                    check(menu.Screen.Id==screen.Id,"Back from display selection returns to the Moonlight destinations");
+                    await menu.Select(play);
+                    await menu.Select(menu.Screen.Options[0].Key);
+                    var request = fake.Requests.Single();
+                    var linked = ThinClients.Build(request,catalog);
+                    check(request.Desktop==target && request.Gpu==Tv.Gpu && linked.Moonlight==new MoonlightSettings(NodeId:node,StationId:"7")
+                        && Account(linked)!=Account(moon) && Account(linked)==Account(ThinClients.Build(request,catalog)) &&
+                        (await manager.State()) is { Profiles.Length:0, Active:null } && (await manager.ClientMenu(agent)).Boot.Length==0,
+                        "A linked console launch reuses its private pairing without creating a profile or a boot preference");
+                    check(Denied(()=>ThinClients.Build(request with {Kind="SteamLink"},catalog)) &&
+                        Denied(()=>ThinClients.Build(request with {Desktop=new("host.local","7")},catalog)) &&
+                        Denied(()=>ThinClients.Build(request with {Desktop=new(node,"--help/")},catalog)),
+                        "The agent accepts only Moonlight and validated link and workstation IDs");
+
+                    fake.Inventory = new([Tv],null,null);
+                    await menu.Select('v');
+                    peers = [server with { Desktops=[] }];
+                    await menu.Select('m');
+                    check(!menu.Screen.Options[0].Enabled && menu.Screen.Body.Contains("Load the workstation profile on its server"),
+                        "A linked server without a workstation explains where to load it");
+                    peers = [server with { State="Unreachable", Desktops=[] }];
+                    await menu.Select('v');
+                    check(menu.Screen.Options[0] is {Enabled:false} offline && offline.Label.Contains("Unreachable"),
+                        "An explicit refresh shows an offline server without offering an old address");
+                    await menu.Select('m');
+                    check(fake.Requests.Count==2 && fake.Requests.Last().Desktop==null &&
+                        ThinClients.Build(fake.Requests.Last(),catalog).Moonlight?.Picker==true,
+                        "The native picker remains available independently of linked servers");
+                    peers = [server];
+                    using var boot = await local.PostAsJsonAsync("/local/thin-clients/boot",new ThinClientChoice("Moonlight",Tv.Gpu,Desktop:target));
+                    using var steam = await local.PostAsJsonAsync("/local/thin-clients/start",new ThinClientChoice("SteamLink",Tv.Gpu,Desktop:target));
+                    check(boot.StatusCode==HttpStatusCode.Conflict && steam.StatusCode==HttpStatusCode.Conflict &&
+                        (await manager.ClientMenu(agent)).Boot.Length==0,"Only interactive Moonlight can use a link");
+                    disableDuringDiscovery = true;
+                    using var revoked = await local.GetAsync("/local/thin-clients/desktops");
+                    check(revoked.StatusCode==HttpStatusCode.Forbidden,"Console access revoked during discovery hides the reply");
+                    disableDuringDiscovery = false;
+                    var previous = discovery;
+                    using var denied = await local.GetAsync("/local/thin-clients/desktops");
+                    check(denied.StatusCode==HttpStatusCode.Forbidden && previous==discovery,"Web-only access prevents linked inventory reads");
+                    access.Save(ProfileAccessSettings.Console);
+                }
             }
             finally { await app.StopAsync(); }
         }

@@ -2,7 +2,9 @@ namespace Xur.Domain;
 
 // The control service resolves a seat revision before sending the hardware to
 // the agent. The local menu never supplies a workload, account or command.
-public sealed record ThinClientLaunch(string Kind, string Gpu, SeatDefinition? Seat, bool SeatOnly = false);
+public sealed record LinkedWorkstation(string NodeId, string StationId);
+public sealed record ThinClientLaunch(string Kind, string Gpu, SeatDefinition? Seat, bool SeatOnly = false,
+    LinkedWorkstation? Desktop = null);
 public sealed record ThinClientDisplay(string Gpu, string Name, string? Owner);
 public sealed record ThinClientInventory(ThinClientDisplay[] Displays, string? Progress, string? Error,
     RoboticsReservation? Robotics = null);
@@ -47,10 +49,20 @@ public static class ThinClients
             ?? throw new InvalidOperationException($"{name} is missing from the installed catalog.");
         if (string.IsNullOrEmpty(request.Gpu) || request.Seat != null && request.Seat.Gpu != request.Gpu)
             throw new InvalidOperationException("Choose a display on the selected seat.");
-        var id = Prefix + Canonical.Hash(new { request.Kind, Seat = request.Seat?.Id,
-            Gpu = request.Seat == null ? request.Gpu : null })[..SuffixLength];
-        var w = new Workload(id, name, recipe, [request.Gpu], id,
-            Moonlight: request.Kind == Moonlight ? new() : null);
+        var hardware = new { request.Kind, Seat = request.Seat?.Id, Gpu = request.Seat == null ? request.Gpu : null };
+        MoonlightSettings? moonlight = request.Kind == Moonlight ? new() : null;
+        if (request.Desktop is { } target)
+        {
+            if (moonlight == null || target.NodeId == null || target.StationId == null)
+                throw new InvalidOperationException("Choose a linked workstation for Moonlight.");
+            moonlight = new(NodeId:target.NodeId, StationId:target.StationId);
+            moonlight.Validate();
+        }
+        // Keep managed pairings out of the native picker. A renamed server
+        // or a new streaming port still resolves to the same private home.
+        var identity = request.Desktop == null ? Canonical.Hash(hardware) : Canonical.Hash(new { hardware, request.Desktop });
+        var id = Prefix + identity[..SuffixLength];
+        var w = new Workload(id, name, recipe, [request.Gpu], id, Moonlight: moonlight);
         return request.Seat?.Assign(w) ?? w;
     }
 

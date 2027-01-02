@@ -248,7 +248,8 @@ public sealed class LinkRegistry(string root, string name, LinkTransport transpo
         return inventory;
     }
 
-    public Task<LinkedServer[]> Directory(CancellationToken stop, bool measureLatency = false) => Task.WhenAll(Links.Select(async link =>
+    public Task<LinkedServer[]> Directory(CancellationToken stop, bool measureLatency = false, string? onlyId = null) =>
+        Task.WhenAll(Links.Where(l => onlyId == null || l.Id == onlyId).Select(async link =>
     {
         LinkedServer Result(string state, LinkDesktop[]? desktops = null, double? roundTripMs = null, bool shareModels = false) =>
             new(link.Id, link.Peer.Name, link.Peer.Address, state, desktops ?? [], roundTripMs, shareModels);

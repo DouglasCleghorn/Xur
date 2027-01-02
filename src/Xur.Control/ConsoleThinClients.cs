@@ -12,6 +12,8 @@ public sealed class ConsoleThinClients(HttpClient client)
     string? choosing;
     string? notice;
     ClientTarget[] choices = [];
+    ThinClientDesktop[]? desktops;
+    LinkedWorkstation? selected;
     public bool Closed { get; private set; }
     public bool Starting => menu?.Progress != null;
 
@@ -21,6 +23,12 @@ public sealed class ConsoleThinClients(HttpClient client)
         {
             var options = new List<ConsoleOption>();
             var lines = new List<string>();
+            void AddChoice(int index, string label, bool enabled)
+            {
+                label = LocalConsole.Clean(label).Replace('\n', ' ');
+                if (label.Length > 25) lines.Add($"{index+1}. {label}");
+                options.Add(new((char)(256+index), label.Length > 25 ? label[..24]+"…" : label, enabled));
+            }
             var title = boot ? "Start on boot" : "Thin clients";
             if (notice != null) lines.Add(notice);
             if (menu != null)
@@ -36,12 +44,29 @@ public sealed class ConsoleThinClients(HttpClient client)
                 {
                     title = ThinClients.Name(choosing) + (boot ? " at boot" : "") + " · Display";
                     lines.Add("Choose a seat or display. All outputs on the GPU go together.");
-                    for (var i = 0; i < choices.Length; i++)
+                    for (var i = 0; i < choices.Length; i++) AddChoice(i, choices[i].Label, !Starting);
+                }
+                else if (desktops != null)
+                {
+                    title = "Moonlight · Workstation";
+                    var canStart = !Starting && menu.Robotics == null && menu.Targets.Any(t => t.Owner == null);
+                    if (!canStart) lines.Add("Go back to check display and gamepad availability.");
+                    else
                     {
-                        var label = choices[i].Label;
-                        if (label.Length > 25) lines.Add($"{i+1}. {label}");
-                        options.Add(new((char)(256+i), label.Length > 25 ? label[..24]+"…" : label, !Starting));
+                        lines.Add(desktops.Any(d => d.Target != null)
+                            ? "Choose a linked workstation. Xur handles pairing."
+                            : "No linked workstations are ready.");
+                        if (desktops.Any(d => d.State is "Stopped" or "No workstations loaded"))
+                            lines.Add("Load the workstation profile on its server, then refresh.");
                     }
+                    for (int i = 0; i < desktops.Length; i++)
+                    {
+                        var d = desktops[i];
+                        var label = string.IsNullOrEmpty(d.Name) ? d.Server : $"{d.Server} · {d.Name}";
+                        if (d.Target == null) label += " · " + d.State;
+                        AddChoice(i, label, canStart && d.Target != null);
+                    }
+                    options.Add(new('m', "Open Moonlight picker", canStart));
                 }
                 else
                 {
@@ -56,8 +81,8 @@ public sealed class ConsoleThinClients(HttpClient client)
                     else if (!Starting)
                     {
                         lines.Add(boot ? "Choose a client to turn automatic startup on or off."
-                            : "Choose a computer in the app. Quit the app to return here.");
-                        if (!boot) lines.Add("Anyone at this console can use its paired computers.");
+                            : "Moonlight offers linked workstations or its own picker. Quit the app to return here.");
+                        if (!boot) lines.Add("Anyone at this console can use its linked and paired computers.");
                     }
                     var available = menu.Targets.Where(t => t.Owner == null).ToArray();
                     var canStart = !Starting && menu.Robotics == null && available.Length > 0;
@@ -88,8 +113,8 @@ public sealed class ConsoleThinClients(HttpClient client)
                 }
             }
             if (choosing == null) options.Add(new('v', "Refresh"));
-            options.Add(new('0', choosing == null && !boot ? "Back to menu" : "Back"));
-            return new(choosing != null ? "thin-client-display" : boot ? "thin-client-boot" : "thin-clients",
+            options.Add(new('0', choosing == null && desktops == null && !boot ? "Back to menu" : "Back"));
+            return new(choosing != null ? "thin-client-display" : desktops != null ? "thin-client-desktops" : boot ? "thin-client-boot" : "thin-clients",
                 title, LocalConsole.Clean(string.Join('\n', lines)), options.ToArray());
         }
     }
@@ -98,6 +123,8 @@ public sealed class ConsoleThinClients(HttpClient client)
     {
         Closed = boot = false;
         choosing = notice = null;
+        desktops = null;
+        selected = null;
         await Refresh();
     }
 
@@ -106,6 +133,35 @@ public sealed class ConsoleThinClients(HttpClient client)
         // A refresh cannot silently retarget a highlighted display. The
         // service rechecks the selected GPU and seat revision on submission.
         if (choosing == null) await Request();
+        if (menu == null) desktops = null;
+    }
+
+    async Task Discover()
+    {
+        try
+        {
+            desktops = await client.GetFromJsonAsync<ThinClientDesktop[]>(Path + "/desktops") ?? throw new JsonException();
+        }
+        catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            desktops = null;
+            menu = null;
+            notice = "Thin clients are disabled. Check Profile access in Settings.";
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            desktops = [];
+            notice = "Cannot check Links. Refresh to try again.";
+        }
+    }
+
+    Task Launch(ClientTarget target, string kind)
+    {
+        var choice = target.Select(kind, selected);
+        choosing = null;
+        desktops = null;
+        selected = null;
+        return Request(choice);
     }
 
     async Task Request(ThinClientChoice? choice = null)
@@ -143,30 +199,43 @@ public sealed class ConsoleThinClients(HttpClient client)
         notice = null;
         if (key == '0')
         {
-            if (choosing != null) choosing = null;
+            if (choosing != null) { choosing = null; selected = null; }
+            else if (desktops != null) desktops = null;
             else if (boot) boot = false;
             else { Closed = true; return; }
             await Refresh();
             return;
         }
-        if (key == 'v') { await Refresh(); return; }
+        if (key == 'v')
+        {
+            await Refresh();
+            if (desktops != null) await Discover();
+            return;
+        }
         if (key == 'b') { boot = true; return; }
         if (choosing != null)
         {
-            var choice = choices[key-256].Select(choosing);
-            choosing = null;
-            await Request(choice);
+            await Launch(choices[key-256], choosing);
             return;
         }
-        if (key is not ('m' or 's')) return;
-        var kind = key == 'm' ? ThinClients.Moonlight : ThinClients.SteamLink;
+        if (desktops != null)
+            selected = key == 'm' ? null : desktops[key-256].Target;
+        else if (key == 'm' && !boot)
+        {
+            await Discover();
+            // Preserve the one-step native launch for an unlinked console.
+            if (desktops is not { Length: 0 } || notice != null) return;
+            desktops = null;
+        }
+        else if (key is not ('m' or 's')) return;
+        var kind = key == 's' ? ThinClients.SteamLink : ThinClients.Moonlight;
         if (boot && menu!.Boot.Any(c => c.Kind == kind))
         {
             await Request(new(kind));
             return;
         }
         choices = menu!.Targets.Where(t => t.Owner == null).ToArray();
-        if (choices.Length == 1) await Request(choices[0].Select(kind));
+        if (choices.Length == 1) await Launch(choices[0], kind);
         else choosing = kind;
     }
 }
