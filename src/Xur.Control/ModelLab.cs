@@ -44,10 +44,13 @@ public sealed class ModelLab
         var w=Definitions(state).FirstOrDefault(w=>w.Id==i.Id&&w.Fingerprint==i.Fingerprint);
         return new LabRunningWorkload(i.Id,w?.Name??"Unknown workload",w?.Recipe.Kind??"Unknown",w?.Recipe.Engine??"Unknown",w?.Recipe.Image??"Unknown",i.Gpus,i.State,i.InstanceId,i.Fingerprint);
     }).ToArray(),state.Runtime.Gpus);
-    public async Task<LabTarget[]> Targets(CancellationToken stop=default)
+    public Task<LabTarget[]> Targets(CancellationToken stop=default)=>Ready(ModelLaunchSettings.IsTextModel,stop);
+    public Task<LabTarget[]> VideoTargets(CancellationToken stop=default)=>
+        Ready(r=>r.Kind=="Model"&&ModelLaunchSettings.VideoVariant(r) is "fl2va" or "fl2va-disk" or "ref2va",stop);
+    async Task<LabTarget[]> Ready(Func<Recipe,bool> accepts,CancellationToken stop)
     {
         var state=await observe(stop).WaitAsync(TimeSpan.FromSeconds(15),stop);var published=await routes(stop).WaitAsync(TimeSpan.FromSeconds(10),stop);
-        return Definitions(state).Where(w=>ModelLaunchSettings.IsTextModel(w.Recipe)).DistinctBy(w=>(w.Id,w.Fingerprint,w.Route)).Select(w=>{
+        return Definitions(state).Where(w=>accepts(w.Recipe)).DistinctBy(w=>(w.Id,w.Fingerprint,w.Route)).Select(w=>{
             var i=state.Runtime.Instances.FirstOrDefault(i=>i.Id==w.Id&&i.Fingerprint==w.Fingerprint&&i.State=="running");
             return i!=null&&published.Any(r=>r.Name==w.Route&&r.WorkloadId==w.Id&&r.Endpoint==i.Endpoint)?new LabTarget(w,i,state.Runtime.Gpus.Where(g=>w.Gpus.Contains(g.Pci)).ToArray()):null;
         }).OfType<LabTarget>().DistinctBy(t=>t.Workload.Id).ToArray();

@@ -149,7 +149,11 @@ peak memory on RTX 3090s remain unverified.
 
 ### Request a video
 
-After loading, find the route in **Profiles → Running workloads → Details**.
+After loading, choose **Generate video** under **Profiles → Running workloads**
+or open [Model lab → Video](model-lab.md#video). The lab supports queued
+renders, keyframe and reference uploads, playback and saved settings.
+
+For an API client, find the route in **Profiles → Running workloads → Details**.
 Set `XUR_URL` to the server origin, `ROUTE` to the workload route and
 `XUR_TEST_KEY` to a [Testing API key](api-keys.md). With either FL2VA mode,
 this sample waits for a short MP4 with synchronized sound.
@@ -168,7 +172,7 @@ For longer jobs, submit the same form to `POST /inference/$ROUTE/v1/videos`,
 poll `GET /inference/$ROUTE/v1/videos/{id}` and download the completed MP4
 from `GET /inference/$ROUTE/v1/videos/{id}/content`. See the
 [Omni video API](https://docs.vllm.ai/projects/vllm-omni/en/latest/serving/videos_api/)
-for reference uploads. Model lab and LLM endpoints are for text models.
+for reference uploads. The LLM endpoints page lists only language models.
 
 ## QEngine on NVIDIA GPUs
 
@@ -274,7 +278,7 @@ there is no need to reselect that model solely for this migration. This repairs 
 
 Qwen MTP passed the [September 20 live smoke tests](../releases/live-model-retest-2026-09-20.md).
 Those tests do not establish Qwen3-ASR, every catalog model, or every GPU as
-working. Model lab is a text-chat tester.
+working.
 
 ## Gaming workstations
 

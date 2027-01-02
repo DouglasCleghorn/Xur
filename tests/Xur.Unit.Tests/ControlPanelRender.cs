@@ -173,7 +173,7 @@ static class ControlPanelRender
                 var page=fixture switch{"storage-unavailable" or "storage-remote"=>"storage","network-shares-unavailable"=>"network-shares","home-unsloth"=>"home","links-setup" or "links-connect" or "links-edit" or "links-many"=>"links",_=>fixture};
                 if(page=="t3-install")File.Move(root+"/catalog/t3-code.json",root+"/t3-code.json");
                 diagnosticSsh=page=="settings-ssh-enabled"?new(true,2):new();
-                navigation.Page=page switch {"links"=>"links","storage" or "files" or "models"=>page,"network-shares"=>"storage/network",_=>""};
+                navigation.Page=page switch {"links"=>"links","storage" or "files" or "models" or "model-lab"=>page,"network-shares"=>"storage/network",_=>""};
                 var priorSnapshot=observer.Snapshot;
                 if(fixture=="home-unsloth")
                 {
@@ -254,7 +254,17 @@ static class ControlPanelRender
                     var hub=new HubModel(ModelLaunchSettings.MiniMaxH3,new string('c',40),"fixture");
                     var recipe=new Xur.Agent.MiniMaxH3("fl2va","FL2VA/",new(),134L<<30,false).CreateRecipe(hub,"NVIDIA",cards);
                     File.WriteAllText(root+"/catalog/h3.json",System.Text.Json.JsonSerializer.Serialize(recipe));
-                    store.Save(new Profile("1","Video",1,[new("h3","Video",recipe,[cards[2].Pci,cards[0].Pci,cards[3].Pci,cards[1].Pci],"video")]));
+                    var video=new Workload("h3","Video",recipe,[cards[2].Pci,cards[0].Pci,cards[3].Pci,cards[1].Pci],"video");
+                    store.Save(new Profile("1","Video",1,[video]));
+                    observer.Snapshot=observer.Snapshot with{Instances=[new(video.Id,video.Fingerprint,"h3-active",1,"boot","http://127.0.0.1:8000","running",video.Gpus)]};
+                    RenderFragment running=b=>{b.OpenComponent<Xur.Control.Components.Pages.Profiles>(0);b.CloseComponent();};
+                    var previousPage=navigation.Page;
+                    navigation.Page="profiles";
+                    var profiles=await renderer.Dispatcher.InvokeAsync(async()=> (await renderer.RenderComponentAsync<Xur.Control.Components.Layout.MainLayout>(
+                        ParameterView.FromDictionary(new Dictionary<string,object?>{{"Body",running}}))).ToHtmlString());
+                    navigation.Page=previousPage;
+                    await File.WriteAllTextAsync(Path.Combine(output,"profiles-h3.html"),"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><link rel=stylesheet href='/setup.css'><link rel=stylesheet href='/profile-switcher.css'></head><body>"+profiles+"</body></html>");
+                    observer.Snapshot=observer.Snapshot with{Instances=[]};
                 }
                 if(fixture=="qengine")
                 {

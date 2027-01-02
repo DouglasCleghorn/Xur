@@ -1,7 +1,7 @@
 const {chromium}=require('../../.build/browser/node_modules/playwright');
 const {execFileSync}=require('child_process'),fs=require('fs'),path=require('path'),assert=require('assert/strict');
 (async()=>{
- const out=path.resolve('.build/fast/model-lab');fs.mkdirSync(out,{recursive:true});
+ const out=path.resolve('.build/evidence/model-lab');fs.mkdirSync(out,{recursive:true});
  execFileSync(process.env.XUR_DOTNET||'dotnet',['run','--project','tests/Xur.Unit.Tests','-c','Release','--','--control-panel-render',out],{stdio:'pipe'});
  let html=fs.readFileSync(path.join(out,'model-lab.html'),'utf8').replace(/(<form id="lab-token"[^>]*>)/, '$1<input name="__RequestVerificationToken" value="fixture-only">');
  const id='123456789012345678901234567890abce',now=new Date().toISOString();
@@ -66,6 +66,7 @@ const {execFileSync}=require('child_process'),fs=require('fs'),path=require('pat
  await page.getByText('Interrupted · 1/2 requests',{exact:true}).waitFor();
  assert(await page.locator('#bench-cancel').isHidden());
  assert.equal(await page.locator('#bench-status').textContent(),'');
- assert.deepEqual(errors,[]);console.log(JSON.stringify({suite:'ModelLabUi',result:'Passed',desktopAndMobile:true,savedContextAndExport:true,cancellation:true,multiTurnChat:true,stopChat:true,untrustedOutputIsText:true}));
+ await require('./video-lab-ui.cjs')(page, out);
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({suite:'ModelLabUi',result:'Passed',desktopAndMobile:true,savedContextAndExport:true,cancellation:true,multiTurnChat:true,videoLab:true,stopChat:true,untrustedOutputIsText:true}));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e.stack||e);process.exitCode=1;});

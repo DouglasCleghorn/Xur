@@ -75,9 +75,16 @@ else
                         else if(definition.Recipe.Kind=="Model") { <code>/inference/@definition.Route/v1/</code> }
                     }
                 </details>
-                @if(definition!=null && T3CodeWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/t3-code">Connect to T3 Code</a> }
-                @if(definition!=null && UnslothWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/unsloth">Open Unsloth Studio</a> }
-                <a class="button quiet" href="/api/workloads/@w.Id/logs">Logs</a></article>
+                <span class="runtime-links">
+                    @if(definition!=null && T3CodeWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/t3-code">Connect to T3 Code</a> }
+                    @if(definition!=null && UnslothWorkload.Is(definition.Recipe)) { <a class="button secondary" href="/unsloth">Open Unsloth Studio</a> }
+                    @if(w.State=="running" && definition!=null && definition.Fingerprint==w.Fingerprint && ModelLaunchSettings.VideoVariant(definition.Recipe)!=null)
+                    {
+                        <a class="button secondary" href="@("/model-lab?workload="+Uri.EscapeDataString(w.Id)+"#video")">Generate video</a>
+                    }
+                    <a class="button quiet" href="/api/workloads/@w.Id/logs">Logs</a>
+                </span>
+            </article>
         }
         @if(state.Runtime.Instances.Length==0) { <p class="empty-state">Load a profile to start its workloads.</p> }
     </section>

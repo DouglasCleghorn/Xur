@@ -1,0 +1,144 @@
+<link rel="stylesheet" href="/video-lab.css" />
+<div id="lab-video" hidden>
+    <div class="lab-toolbar">
+        <label>Running video model<select id="video-target"><option value="">Loading models…</option></select></label>
+        <button type="button" id="video-refresh" class="secondary">Refresh</button>
+        <a href="/profiles" class="button quiet">Profiles</a>
+    </div>
+    <p id="video-target-info" class="secondary-text" role="status"></p>
+
+    <div class="video-workspace">
+        <section class="panel video-composer">
+            <div class="section-heading"><h2>New video</h2><span class="secondary-text">24 fps · Stereo</span></div>
+            <form id="video-form" method="post" enctype="multipart/form-data" data-max-mib="@H3VideoRequest.MaxUploadMiB">
+                <div>
+                    <div class="video-prompt-header">
+                        <label for="video-prompt">Prompt</label>
+                        <label class="lab-checkbox"><input type="checkbox" id="video-guided" name="guided" value="true" /> Guided prompt</label>
+                    </div>
+                    <textarea id="video-prompt" name="prompt" rows="4" maxlength="16000" required
+                        placeholder="Waves roll across black sand at dawn. The camera tracks along the shore as gulls call in the distance."></textarea>
+                </div>
+                <fieldset id="video-guide" hidden disabled>
+                    <legend class="sr-only">Single-shot prompt details</legend>
+                    <small>Describe one shot in the prompt. Xur adds the H3 sections for your scene and audio.</small>
+                    <fieldset id="video-ref-guide" hidden disabled>
+                        <legend class="sr-only">Reference details</legend>
+                        <label>Subjects<input name="subjects" maxlength="2000" placeholder="The boat in &lt;Picture 1&gt;" required /></label>
+                        <label>Scene summary<input name="summary" maxlength="2000" placeholder="The boat drifts past the harbour" required /></label>
+                        <label>What to keep<input name="retention" maxlength="2000" placeholder="Keep the red sail and the shape of the hull" required /></label>
+                    </fieldset>
+                    <label>Soundscape<input name="soundscape" maxlength="2000" placeholder="Soft surf and distant gulls" required /></label>
+                    <label>Background music<input name="music" maxlength="2000" placeholder="Describe the mood or enter None" required /></label>
+                </fieldset>
+                <details id="video-negative-details">
+                    <summary>Negative prompt</summary>
+                    <label class="sr-only" for="video-negative">What to avoid</label>
+                    <textarea id="video-negative" name="negativePrompt" rows="2" maxlength="4000" placeholder="What should the model avoid?"></textarea>
+                </details>
+                <div id="video-frames">
+                    <div class="video-pair">
+                        @foreach(var role in new[]{"first","last"})
+                        {
+                            <div>
+                                <label class="video-drop" data-role="@role">
+                                    <span>@(role=="first"?"First frame":"Last frame")</span>
+                                    <span class="video-choose">+ Add image</span>
+                                    <input class="sr-only" type="file" id="video-@role" accept="image/jpeg,image/png,image/webp" />
+                                </label>
+                            </div>
+                        }
+                    </div>
+                    <small>Optional · Leave both empty for text to video.</small>
+                </div>
+                <div id="video-refs" hidden>
+                    <label class="video-drop" data-role="references">
+                        <span>Reference media</span>
+                        <span class="video-choose">+ Add images, video or audio</span>
+                        <input class="sr-only" type="file" multiple id="video-references"
+                            accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/flac,audio/x-flac" />
+                    </label>
+                    <small>Include an image or video. Up to 9 images, 3 videos and 3 audio files, 12 in total.</small>
+                </div>
+                <div id="video-inputs" hidden></div>
+                <small id="video-upload-info">Drop files or select them above · @H3VideoRequest.MaxUploadMiB MiB total</small>
+                <div class="video-pair">
+                    <label>Resolution<select id="video-size" name="size">
+                        @foreach(var canvas in H3VideoRequest.Canvases)
+                        {
+                            <option value="@canvas.Size">@canvas.Width × @canvas.Height</option>
+                        }
+                    </select></label>
+                    <label>Seconds<input type="number" id="video-duration" name="duration" min="4" max="15" step="0.1" value="5" required /></label>
+                    <label>Steps<input type="number" id="video-steps" name="steps" min="1" max="100" value="50" required /></label>
+                    <div><label for="video-seed">Seed</label><div class="video-seed-field">
+                        <input type="number" id="video-seed" name="seed" min="0" max="2147483647" placeholder="Random" />
+                        <button type="button" class="secondary" id="video-shuffle" aria-label="Pick a random seed" title="Pick a random seed">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3.5-1.4 5-3.5m4-5C15.5 7.4 17 6 19 6h2m-3-3 3 3-3 3" />
+                            </svg>
+                        </button>
+                    </div></div>
+                </div>
+                <div class="actions">
+                    <button id="video-generate" disabled>Generate video</button>
+                    <button id="video-reset" type="reset" class="quiet">Reset</button>
+                </div>
+                <p id="video-status" role="status"></p>
+            </form>
+        </section>
+        <div class="video-results">
+            <section class="panel">
+                <div class="section-heading"><h2>Preview</h2><span class="state-label" id="video-state" hidden></span></div>
+                <div class="video-viewer">
+                    <video id="video-player" controls playsinline preload="metadata" aria-label="Generated video" hidden></video>
+                    <div id="video-empty">
+                        <svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="7" width="38" height="30" rx="5" /><path d="M18 15v14l11-7z" />
+                        </svg>
+                        <p id="video-placeholder">Your finished video will appear here.</p>
+                    </div>
+                </div>
+                <div id="video-detail" hidden>
+                    <p id="video-playback-error" class="danger-text" hidden>Unable to play this clip here. Download the MP4 to open it in a local player.</p>
+                    <p id="video-spec"></p>
+                    <p id="video-caption"></p>
+                    <details>
+                        <summary>Generation details</summary>
+                        <dl id="video-settings"></dl>
+                    </details>
+                    <div class="actions">
+                        <a class="button secondary" id="video-download" download>Download MP4</a>
+                        <button type="button" class="secondary" id="video-reuse">Reuse settings</button>
+                        <button type="button" class="quiet danger-text" id="video-delete">Delete</button>
+                    </div>
+                </div>
+            </section>
+            <section class="panel" aria-labelledby="video-queue-title">
+                <div class="section-heading"><h2 id="video-queue-title">Render queue <span id="video-count" class="count"></span></h2></div>
+                <div id="video-queue"></div>
+                <small>One render at a time. You can close this tab. Keep the profile loaded until the queue finishes.</small>
+            </section>
+        </div>
+    </div>
+    <section class="panel" aria-labelledby="video-history-title">
+        <div class="section-heading">
+            <h2 id="video-history-title">Video history</h2>
+            <div class="video-pages" hidden>
+                <button type="button" class="quiet" id="video-newer">Newer</button>
+                <button type="button" class="quiet" id="video-older">Older</button>
+            </div>
+        </div>
+        <p id="video-history-status" role="status"></p>
+        <div id="video-history"></div>
+        <small>Videos, prompts and settings stay on this server until deleted. Uploaded references are temporary.</small>
+    </section>
+    <dialog id="video-delete-dialog" aria-labelledby="video-confirm-title">
+        <h2 id="video-confirm-title">Delete this result?</h2>
+        <p>This permanently removes the saved settings and any video for this job.</p>
+        <div class="actions">
+            <button type="button" class="secondary" id="video-keep" autofocus>Keep</button>
+            <button type="button" class="danger" id="video-confirm">Delete result</button>
+        </div>
+    </dialog>
+</div>

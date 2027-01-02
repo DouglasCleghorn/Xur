@@ -1235,3 +1235,12 @@ capture date, privacy review, and the features whose next changes require a refr
   at `dbfb3d2` with the QEngine catalog changes to check GPU selection and
   editing at each width. The fixtures use synthetic devices and users. Privacy
   review found no live host details, secrets or private model data.
+
+- 2027-01-01 — Private Model lab regression captures from `4a8dfad` with the
+  local Video tab changes. `.build/evidence/video-lab/{desktop,mobile,compact}.png`
+  covers the H3 form, keyframe upload, player and history at 1440, 390 and
+  320 pixels. `.build/evidence/model-lab/{desktop,mobile}-{benchmark,chat}.png`
+  covers the other tabs and supersedes the corresponding captures in
+  `.build/fast/model-lab/`. Privacy review found synthetic workloads, test
+  prompts, a local test pattern and an Xur icon only. No private uploads,
+  credentials or live host information. Regenerate when Model lab changes.
