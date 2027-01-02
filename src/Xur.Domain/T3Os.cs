@@ -5,8 +5,11 @@ public sealed record T3OsStatus(string? Installed, string? Latest, DateTimeOffse
 {
     public const int Port = 3774;
     public const int SshPort = 2223;
+    public T3OsOpenCode? OpenCode { get; init; }
     public bool UpdateAvailable => Installed != null && Latest != null && Version.Parse(Latest) > Version.Parse(Installed);
 }
+
+public sealed record T3OsOpenCode(T3SetupState Status, T3OpenCodeModel[] Models);
 
 // Each entry requests a visible display and names the last frame already
 // painted there. The guest always supplies the complete screen list.

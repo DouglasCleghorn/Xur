@@ -12,6 +12,7 @@
     server.protocol = 'http:';
     server.port = page.dataset.port;
     field('direct').href = server.href;
+    field('provider').href = new URL('/settings/providers?instanceId=xur_opencode', server).href;
 
     async function request(action) {
         const response = await (window.xurFetch ?? window.fetch)('/api/t3os/' + action, action === 'status'
@@ -52,6 +53,29 @@
         expiry = setTimeout(forget, Math.max(0, expires - Date.now()));
     }
 
+    function renderModels(connected, data) {
+        const state = data?.status?.state;
+        const models = data?.models ?? [];
+        const ready = connected && state === 'Succeeded';
+        const count = models.length;
+        const names = {Revoked: 'Key revoked', Failed: 'Sync failed', Missing: 'Setup needed'};
+        field('models').hidden = !connected;
+        message('model-count', ready ? (count === 1 ? '1 running model' : count + ' running models')
+            : names[state] ?? 'Checking models…');
+        message('model-status', !ready ? (state === 'Stopped' ? 'Checking models…' : data?.status?.message)
+            : count ? 'Choose OpenCode · Xur in T3 Code. This list updates automatically as models start and stop.'
+            : 'Load a profile with a language model or use a model shared by a linked server.');
+        field('model-install').hidden = state !== 'Missing';
+        field('provider').hidden = !ready || !count;
+        const list = field('model-list');
+        list.hidden = !ready || !count;
+        list.replaceChildren(...(ready ? models : []).map(model => {
+            const item = document.createElement('li');
+            item.textContent = model.name + (model.contextTokens ? ' · ' + model.contextTokens.toLocaleString() + ' tokens' : '');
+            return item;
+        }));
+    }
+
     function render(s) {
         const installed = Boolean(s.installed);
         const connected = s.running && s.enabled;
@@ -64,7 +88,7 @@
         field('access').hidden = field('updates').hidden = false;
         field('system').textContent = !installed ? 'Set up your agent computer' : 'Connect to T3 Code';
         field('intro').textContent = !installed
-            ? 'Each agent gets an Ubuntu desktop with T3 Code, Codex, Claude Code and Chrome. Your projects and sign-ins stay in t3os.'
+            ? 'Each agent gets an Ubuntu desktop with T3 Code, Codex, Claude Code, OpenCode and Chrome. Your projects and sign-ins stay in t3os.'
             : connected ? 'Use a one-time link to pair a phone or computer. It expires in five minutes.'
             : s.operation || s.enabled ? 'You can pair a device when T3 Code is ready.'
             : 'Start t3os to open T3 Code or pair a device. Your projects and sign-ins are saved.';
@@ -73,6 +97,7 @@
         field('setup').hidden = installed;
         field('desktop').hidden = !installed;
         field('ssh-note').hidden = connected;
+        renderModels(connected, s.openCode);
         message('boot', installed && (s.enabled ? 'Starts automatically with Xur' : 'Automatic startup is off'));
         message('error', s.error);
         message('warning', s.missing.length &&
@@ -96,7 +121,8 @@
             : 'Install the latest release from GitHub. Future t3os updates are separate from Xur.';
 
         const visible = {check: true, install: !installed, update: s.updateAvailable, start: installed && !s.enabled,
-            stop: s.enabled, restart: s.enabled, pair: connected};
+            stop: s.enabled, restart: s.enabled, pair: connected, refresh: connected,
+            reconnect: connected && s.openCode?.status?.state === 'Revoked' && s.openCode.models.length > 0};
         for (const button of buttons) {
             button.hidden = !visible[button.dataset.action];
             button.disabled = sending || !!s.operation;
@@ -158,7 +184,7 @@
         try {
             const result = await request(action);
             if (action === 'pair') pair(result);
-            else if (action !== 'check') forget();
+            else if (['stop', 'restart', 'update'].includes(action)) forget();
         } catch (e) { error = e.message; }
         finally {
             sending = false;

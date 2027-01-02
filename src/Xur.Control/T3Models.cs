@@ -23,10 +23,14 @@ public sealed partial class T3Models
     T3Connection[] connections;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     public T3Models(string directory,Func<CancellationToken,Task<ProfileState>> observe,Func<CancellationToken,Task<BackendRoute[]>> routes,HttpClient gateway,ApiKeys keys,
-        Func<T3SetupRequest,Task<T3SetupState>> setup,Func<T3ManagerEndpoint> resolveManager,LinkRegistry? links=null)
+        Func<T3SetupRequest,Task<T3SetupState>> setup,Func<T3ManagerEndpoint> resolveManager,LinkRegistry? links=null,
+        Func<T3OpenCodeSetup,Task<T3SetupState>>? setupGuest=null)
     {
         path=Path.Combine(directory,"t3-connections.json");this.observe=observe;this.routes=routes;this.gateway=gateway;this.keys=keys;this.setup=setup;this.resolveManager=resolveManager;
         connections=File.Exists(path)?JsonSerializer.Deserialize<T3Connection[]>(File.ReadAllText(path),json)??[]:[];
+        t3 = new(OpenCodeId,"opencode","T3 · OpenCode Xur models",catalog=>setup(new("sync-models","opencode",Catalog:catalog)));
+        guest = new(T3OsOpenCodeId,"t3os-opencode","t3os · OpenCode Xur models",
+            setupGuest ?? (_=>throw new InvalidOperationException("t3os is unavailable.")));
         this.links=links;
         if(links!=null)links.LinksChanged+=Refresh;
     }
@@ -156,7 +160,7 @@ public sealed partial class T3Models
         var connection=Connections().FirstOrDefault(c=>c.Id==id);
         if(connection==null||context.Items["apiKey"] is not ApiKeyInfo key||key.Id!=connection.KeyId)
         {context.Response.StatusCode=403;return;}
-        if(id==OpenCodeId)
+        if(id is OpenCodeId or T3OsOpenCodeId)
         {
             if(context.Request.Method=="GET"&&path=="models")
                 await context.Response.WriteAsJsonAsync(new{data=Catalog.Select(m=>new{id=m.Id,@object="model",owned_by="xur"}),@object="list"});
@@ -203,7 +207,12 @@ public sealed partial class T3Models
             using var response=await setupClient.PostAsJsonAsync("/t3-code/setup",request,app.Lifetime.ApplicationStopping);
             if(!response.IsSuccessStatusCode)throw new InvalidOperationException("T3 setup is unavailable. Finish any current setup, then retry.");
             return await response.Content.ReadFromJsonAsync<T3SetupState>()??throw new InvalidOperationException("Invalid T3 setup response.");
-        },()=>T3ManagerEndpoint.Resolve(appliance),links);
+        },()=>T3ManagerEndpoint.Resolve(appliance),links,async catalog=>
+        {
+            using var response=await setupClient.PostAsJsonAsync("/t3os/models",catalog,app.Lifetime.ApplicationStopping);
+            if(!response.IsSuccessStatusCode)throw new InvalidOperationException("Wait for t3os to be ready, then retry.");
+            return await response.Content.ReadFromJsonAsync<T3SetupState>()??throw new InvalidOperationException("Invalid t3os setup response.");
+        });
         async Task<IResult> Safe(Func<Task<object>> action)
         {
             if(appliance.Installer)return Results.Conflict();
@@ -212,7 +221,7 @@ public sealed partial class T3Models
             {return Results.Conflict(new{error=e is InvalidOperationException or ArgumentException?e.Message:"Model connection unavailable. Check the workload and retry."});}
         }
         object Snapshot()=>new{models=models.available,connections=models.Connections().Where(c=>c.Harness=="codex"),
-            openCode=models.Catalog,status=models.status};
+            openCode=models.Catalog,status=models.t3.Status};
         live.Add("t3-models",Timeout.InfiniteTimeSpan,_=>Task.FromResult<object?>(Snapshot()));
         models.changed=()=>live.Refresh("t3-models");
         app.MapGet("/api/t3-code/models",async (CancellationToken stop)=>
@@ -220,6 +229,14 @@ public sealed partial class T3Models
             await models.Rescan(stop);
             return Results.Json(Snapshot());
         });
+        // The manager chooses all model settings. The browser can only rescan or
+        // explicitly replace a revoked guest credential.
+        app.MapPost("/api/t3os/refresh",async (CancellationToken stop)=>
+        {
+            await models.Rescan(stop);
+            return Results.Json(models.GuestModels);
+        });
+        app.MapPost("/api/t3os/reconnect",()=>Safe(async()=>await models.Reconnect(t3os:true)));
         app.MapPost("/api/t3-code/connect",(HttpContext context,T3ModelConnectRequest request)=>Safe(async()=>
         {
             // The browser origin checks the caller only. T3's credential-bearing

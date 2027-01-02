@@ -74,6 +74,27 @@ else
                     <span id="t3os-expiry" role="status"></span></div>
                 <p>Keep the link private. It grants access over HTTP, so use a trusted network.</p>
             </div>
+            <details id="t3os-models" hidden>
+                <summary>
+                    <svg class="os-display" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+                    <strong>OpenCode · Xur</strong><span id="t3os-model-count"></span>
+                    <svg class="os-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                <div class="os-models">
+                    <p id="t3os-model-status" role="status"></p>
+                    <p id="t3os-model-install" hidden>In a t3os terminal, run <code>bash /usr/local/share/t3os/install-linux-user.sh</code> and refresh the models.</p>
+                    <ul id="t3os-model-list"></ul>
+                    <div class="os-actions">
+                        <button type="button" class="os-outline" data-action="refresh">Refresh models</button>
+                        <button type="button" data-action="reconnect" hidden>Reconnect OpenCode</button>
+                        <a id="t3os-provider" target="_blank" rel="noopener noreferrer" hidden>Open provider settings
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11v11M19 5 5 19"/></svg>
+                        </a>
+                        <a href="/profiles">Profiles</a>
+                        <a href="/links">Linked servers</a>
+                    </div>
+                </div>
+            </details>
             <details id="t3os-desktop" hidden>
                 <summary>
                     <svg class="os-display" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13.5" rx="2"/><path d="M12 18v3m-4 0h8"/></svg>

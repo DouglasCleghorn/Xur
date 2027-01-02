@@ -7,6 +7,13 @@ server, agent hooks and development tools from
 can run alongside [Xur's T3 Code service](t3-code.md). Each has separate
 projects, sessions, credentials and configuration.
 
+T3 Code names the guest after the Xur server by default. On a server named
+`epyc`, the guest appears as `epyc-t3os` alongside `epyc`. Generic names such
+as `xur` get a short, stable identifier. If you already have a guest named
+`t3os`, or you rename the Xur server, save your work and choose **Restart**
+on the t3os page to pick up the new name. Existing pairings and custom
+T3 Code environment names are preserved.
+
 ## Install and pair
 
 1. On an installed x64 Xur system, select **Install and start**. The first
@@ -31,6 +38,30 @@ GPU or raw device into the guest. Chrome and the desktop use software
 rendering. Installation leaves host networking, firmware, boot, kernel,
 storage, sleep and hardware management with Xur. A system container does
 not provide the isolation of a virtual machine.
+
+## Use Xur models in OpenCode
+
+1. Start t3os and load a profile with a language model. You can also use
+   [models shared by a linked server](t3-code.md#use-a-model-from-another-server).
+   Xur's separate T3 Code service can stay off.
+2. Expand **OpenCode · Xur** on the t3os page to see the running models
+   and their context limits. **Open provider settings** opens the provider
+   in the paired guest.
+3. In the guest's T3 Code app, choose **OpenCode · Xur** and select a
+   model. Inference runs on the server hosting the model. For shared
+   models, that server receives your prompts, project context and tool
+   results.
+
+The list follows profile and model changes even when the page is closed.
+When the last model stops, Xur disables the provider until a model returns.
+Use **Refresh models** to check again immediately. If OpenCode is missing,
+run `bash /usr/local/share/t3os/install-linux-user.sh` in a t3os terminal.
+Use `opencode upgrade` there to update OpenCode independently.
+
+The guest has its own inference-only key and provider settings. To block
+access, revoke **t3os · OpenCode Xur models** in **Settings → Manage API
+keys**. To restore access, choose **Reconnect OpenCode** with a model running.
+Neither action changes the other T3 server's key or subscription accounts.
 
 ## Watch the screens
 
@@ -123,7 +154,9 @@ the log is in the inactive system. Avoid sharing raw logs or pairing links.
 To validate on a disposable Fedora host, install and pair, create a file in
 the home directory and install an APT package with sudo. Stop and start the
 guest. Check the file and package, SSH host key, pairing and an agent screen
-with `t3os-space hold`. Open **View screens**, change a window on the new
+with `t3os-space hold`. With the other T3 service stopped, load a text
+model, send a prompt through **OpenCode · Xur** and verify that unloading
+the profile removes it. Open **View screens**, change a window on the new
 display and check that its tile updates. Verify focus, pause and resume.
 Check that the tile disappears when the screen leaves `t3os-space list`.
 Repeat after applying a newer release. Verify that

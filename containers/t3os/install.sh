@@ -49,9 +49,9 @@ boot, networking and disks. Skip instructions for managing those on a PC.
 EOF
 if $first; then
   chmod 755 /
-  cat >/etc/t3os/settings <<'EOF'
+  cat >/etc/t3os/settings <<EOF
 T3OS_USER=ubuntu
-T3OS_HOSTNAME=t3os
+T3OS_HOSTNAME=$HOSTNAME
 T3CODE_CHANNEL=stable
 T3OS_INSTALL_PING=0
 T3OS_LOCK_PASSWORD=1
@@ -77,6 +77,9 @@ if $first; then
   systemctl mask systemd-resolved.service systemd-resolved-monitor.socket systemd-resolved-varlink.socket
   systemctl enable ssh.socket
   systemctl --global enable t3os-update-agents.timer
+elif [[ -f /etc/t3os/settings ]]; then
+  # Migrate only the fixed hostname written by older Xur installations.
+  sed -i "s/^T3OS_HOSTNAME=t3os$/T3OS_HOSTNAME=$HOSTNAME/" /etc/t3os/settings
 fi
 
 # Follow the release's package lists. Leave Wi-Fi and mDNS on the appliance.

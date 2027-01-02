@@ -97,6 +97,21 @@ internal sealed class T3OsService
         finally { gate.Release(); }
     }
 
+    public async Task<T3SetupState> SyncModels(T3OpenCodeSetup catalog)
+    {
+        // Hold the lifecycle gate through the settings write. A test boot or
+        // discarded slot must never receive a fresh inference credential.
+        Enter();
+        try
+        {
+            if (!running || !state.Enabled || state.Pending || state.Identity == null || state.Active == null)
+                throw new T3OsException("Start t3os to use OpenCode.");
+            return await machine.SyncModels(state.Identity, state.Active, catalog);
+        }
+        catch (Exception e) when (e is not T3OsException) { throw new T3OsException("Could not configure OpenCode in t3os."); }
+        finally { gate.Release(); }
+    }
+
     public async Task<T3OsScreen[]> Screens(T3OsScreenRequest request, CancellationToken cancellation)
     {
         // Polling must never hold the lifecycle gate or delay a stop. Check

@@ -24,7 +24,8 @@ async function check(browser, width, height) {
         const req = route.request(), url = new URL(req.url()), path = url.pathname;
         if (url.hostname !== 'screens.test') { errors.push(req.url()); return route.abort(); }
         if (path === '/api/t3os/status')
-            return route.fulfill({json:{installed:'1.0.0',enabled:true,running:true,missing:[]}});
+            return route.fulfill({json:{installed:'1.0.0',enabled:true,running:true,missing:[],
+                openCode:{status:{state:'Succeeded'},models:[{name:'Code <local>',contextTokens:32768},{name:'Build · lab'}]}}});
         if (path === '/api/t3os/screens') {
             if (req.method() !== 'POST' || req.headers().requestverificationtoken !== 'fixture-only')
                 errors.push('missing protected POST');
@@ -50,6 +51,16 @@ async function check(browser, width, height) {
     });
     try {
         await page.goto('https://screens.test/t3os');
+        const models = page.locator('#t3os-models summary');
+        await models.focus();
+        await page.keyboard.press('Enter');
+        await page.getByText('Build · lab', {exact:true}).waitFor();
+        assert.match(await page.locator('#t3os-model-list').textContent(), /Code <local>/);
+        assert.equal(await page.locator('#t3os-provider').getAttribute('href'),
+            'http://screens.test:3774/settings/providers?instanceId=xur_opencode');
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.keyboard.press('Tab');
+        assert(await page.getByRole('button',{name:'Refresh models'}).evaluate(b => document.activeElement === b));
         await page.getByRole('link',{name:'View screens'}).click();
         const wall = page.locator('#t3os-screens'), pause = wall.locator('#screens-pause');
         const tile = id => wall.locator('.tile').filter({hasText:':' + id});

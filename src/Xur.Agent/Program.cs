@@ -391,6 +391,12 @@ var t3Os=new T3OsService(()=>installer||workloads.StorageMoveBusy||dataStorage.B
 dataStorage.ContainerJobsBusy=()=>containers.Busy||t3Os.UsesStorage;
 if(!installer)_=Task.Run(t3Os.Watch);
 app.MapGet("/t3os/status",()=>installer?Results.Conflict():Results.Json(t3Os.Status()));
+app.MapPost("/t3os/models", async Task<IResult> (T3OpenCodeSetup catalog) =>
+{
+    if (installer) return Results.Conflict();
+    try { return Results.Json(await t3Os.SyncModels(catalog)); }
+    catch (T3OsException e) { return Results.Conflict(new { error = e.Message }); }
+});
 app.MapPost("/t3os/screens", async Task<IResult> (T3OsScreenRequest request, CancellationToken stop) =>
 {
     if (installer || !request.Valid()) return Results.BadRequest();

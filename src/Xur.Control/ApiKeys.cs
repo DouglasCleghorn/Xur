@@ -98,7 +98,9 @@ public sealed class ApiKeys
                 "/api/storage/network/hosted/remove" or "/api/storage/network/hosted/access" or "/api/storage/network/server";
         }
         if(scope=="coding")return (method,path) is ("GET","/api/t3-code/inference/xur_opencode/v1/models")
-            or ("POST","/api/t3-code/inference/xur_opencode/v1/chat/completions") ||
+            or ("POST","/api/t3-code/inference/xur_opencode/v1/chat/completions")
+            or ("GET","/api/t3-code/inference/xur_t3os_opencode/v1/models")
+            or ("POST","/api/t3-code/inference/xur_t3os_opencode/v1/chat/completions") ||
             method is "GET" or "POST" && Regex.IsMatch(path,@"\A/api/t3-code/inference/xur_[a-f0-9]{24}/v1/(models|chat/completions|responses)\z");
         if(scope is "automation" or "t3")return true;
         if(scope=="robotics")return (method is "GET" or "HEAD") && (path is "/api/robotics/status" or "/api/robotics/jobs" || Regex.IsMatch(path,@"\A/api/robotics/(jobs/[a-f0-9]{32}(/markers|/captures(/[a-z0-9-]+\.jpg)?)?|cameras/(head|hand))\z"))

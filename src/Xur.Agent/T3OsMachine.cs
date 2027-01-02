@@ -18,6 +18,7 @@ internal interface IT3OsMachine
     Task<string[]> Boot(T3OsIdentity identity, string slot, bool first, bool publish);
     Task<T3OsHealth> Health(T3OsIdentity identity, string slot);
     Task<T3CodePairing> Pair(T3OsIdentity identity, string slot);
+    Task<T3SetupState> SyncModels(T3OsIdentity identity, string slot, T3OpenCodeSetup catalog);
     Task<T3OsScreen[]> Screens(T3OsIdentity identity, string slot, T3OsScreenRequest request, CancellationToken cancellation);
 }
 
@@ -77,9 +78,27 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
         return new(Guid.NewGuid().ToString("N"), uid, gid, $"s0:c{low},c{high}");
     }
 
+    // T3 Code uses the guest hostname unless the user has named the environment.
+    // Keep the Podman name and the persistent T3 identity independent of this label.
+    internal static string GuestHostname(string machineName, T3OsIdentity identity)
+    {
+        const string suffix = "-t3os";
+        var host = Regex.Replace(machineName.Split('.')[0].ToLowerInvariant(), "[^a-z0-9-]+", "-").Trim('-');
+        if (host is "" or "localhost" or "xur" or "t3os")
+            host = "xur-" + Canonical.Hash(identity.Owner)[..8];
+        if (host.Length + suffix.Length > 63)
+        {
+            // Preserve the distinction between long names that differ only at the end.
+            var tag = "-" + Canonical.Hash(host)[..8];
+            host = host[..(63 - suffix.Length - tag.Length)].TrimEnd('-') + tag;
+        }
+        return host + suffix;
+    }
+
     internal static string[] Isolation(T3OsIdentity identity) =>
     [
-        "--name=" + Name, "--label=" + Label + "=" + identity.Owner, "--hostname=t3os",
+        "--name=" + Name, "--label=" + Label + "=" + identity.Owner,
+        "--hostname=" + GuestHostname(Environment.MachineName, identity),
         $"--uidmap=0:{identity.Uid}:65536", $"--gidmap=0:{identity.Gid}:65536",
         "--security-opt=label=type:container_init_t", "--security-opt=label=level:" + identity.Level
     ];
@@ -184,6 +203,25 @@ internal sealed class T3OsMachine(string root, CancellationToken stop) : IT3OsMa
 
     async Task<string?> Running(T3OsIdentity identity, string slot, CancellationToken? cancellation = null) =>
         await Inspect(identity, cancellation) is { Running: true } box && box.Root == SystemRoot(slot) ? box.Id : null;
+
+    internal static string[] ModelCommand(string id) =>
+        ["podman", "exec", "-i", ..UserArguments(id), "/usr/bin/python3", "-I", "-c", T3Setup.Helper];
+
+    public async Task<T3SetupState> SyncModels(T3OsIdentity identity, string slot, T3OpenCodeSetup catalog)
+    {
+        var id = await Running(identity, slot) ?? throw new T3OsException("Start t3os to use OpenCode.");
+        return await T3Setup.RunHelper(ModelCommand(id), new { action = "sync-models", catalog }, ModelResult, stop);
+    }
+
+    // Never relay a guest-supplied message, URL or credential to the manager.
+    internal static T3SetupState ModelResult(string output) =>
+        JsonSerializer.Deserialize<T3SetupState>(output, JsonSerializerOptions.Web)?.State switch
+        {
+            "MissingKey" => new("MissingKey", "OpenCode needs an inference key."),
+            "Missing" => new("Missing", "OpenCode is missing in t3os."),
+            "Succeeded" => new("Succeeded", "OpenCode model list updated."),
+            _ => new("Failed", "Check the OpenCode provider settings in t3os. Xur will retry automatically.")
+        };
 
     internal static string[] ScreenArguments(string id) =>
         ["exec", "-i", ..UserArguments(id), "/usr/bin/python3", "-I", "-u", "-c", T3OsScreens.Reader];

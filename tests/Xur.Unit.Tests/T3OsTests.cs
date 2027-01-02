@@ -58,6 +58,11 @@ static class T3OsTests
             Task.FromResult(slot != Live ? T3OsHealth.Stopped : Unavailable ? T3OsHealth.Unavailable : T3OsHealth.Ready);
         public Task<T3CodePairing> Pair(T3OsIdentity identity, string slot) =>
             Task.FromResult(new T3CodePairing("fixture-token", DateTimeOffset.UtcNow.AddMinutes(5)));
+        public Task<T3SetupState> SyncModels(T3OsIdentity identity, string slot, T3OpenCodeSetup catalog)
+        {
+            if (slot != Live || identity != TestIdentity) throw new Exception("Unverified t3os model destination");
+            return Task.FromResult(new T3SetupState("Succeeded", slot));
+        }
         public async Task<T3OsScreen[]> Screens(T3OsIdentity identity, string slot, T3OsScreenRequest request, CancellationToken cancellation)
         {
             if (slot != Live || identity != TestIdentity) throw new Exception("Unverified t3os screen source");
@@ -124,15 +129,41 @@ static class T3OsTests
 
         var runtime = new T3OsMachine("/test", default);
         var boot = runtime.BootArguments(Machine.TestIdentity, "a", true);
+        string Hostname(string server) => T3OsMachine.GuestHostname(server, Machine.TestIdentity);
+        check(Hostname("EPYC") == "epyc-t3os" && Hostname("h255") == "h255-t3os"
+            && Hostname("7700") == "7700-t3os" && Hostname("lab_one.example") == "lab-one-t3os",
+            "Default T3 Code names distinguish Xur hosts and their separate t3os guests");
+        var fallback = Hostname("localhost");
+        check(fallback.StartsWith("xur-") && fallback.EndsWith("-t3os") && Hostname("xur") == fallback
+            && fallback != T3OsMachine.GuestHostname("localhost", Machine.TestIdentity with { Owner = "other" }),
+            "Generic hostnames get a stable per-installation name");
+        var prefix = new string('a', 58);
+        check(Hostname(prefix) == prefix + "-t3os" && Hostname(prefix + "-one").Length <= 63
+            && Hostname(prefix + "-one").EndsWith("-t3os") && Hostname(prefix + "-one") != Hostname(prefix + "-two"),
+            "Long server names fit a single DNS label and retain a distinguishing suffix");
+        var hostname = "--hostname=" + Hostname(Environment.MachineName);
+        check(boot.Contains(hostname) && runtime.BootArguments(Machine.TestIdentity, "b", false).Contains(hostname)
+            && boot.Contains("--name=xur-t3os") && boot.Contains("--label=io.xur.t3os=" + Machine.TestIdentity.Owner),
+            "Both system slots use the host-specific name without changing Podman ownership");
         check(boot.Contains("--uidmap=0:150000:65536") && boot.Contains("--gidmap=0:300000:65536")
             && boot.Contains("--systemd=always") && boot[^1] == "/sbin/init" && boot.Contains("/test/system-a")
-            && !boot.Any(a => a.Contains("privileged") || a.Contains("=host") || a.Contains("volume") || a.Contains("docker"))
+            && !boot.Any(a => a != hostname && (a.Contains("privileged") || a.Contains("=host") || a.Contains("volume") || a.Contains("docker")))
             && boot.Where(a => a.StartsWith("--publish")).SequenceEqual(["--publish=3774:3773", "--publish=2223:22"])
             && runtime.BootArguments(Machine.TestIdentity, "b", false).Contains("--network=none")
             && !runtime.BootArguments(Machine.TestIdentity, "b", false).Any(a => a.StartsWith("--publish")),
             "t3os boots its own systemd and keeps VNC and staging ports private");
+        var command = T3OsMachine.ModelCommand("guest-id");
+        check(command is ["podman", "exec", "-i", "--user=1000:1000", .., "guest-id", "/usr/bin/python3", "-I", "-c", _]
+            && command.Contains("--env=HOME=/home/ubuntu") && command[^1].Contains("def sync_opencode")
+            && !command[^1].Contains("refresh_dotnet"), "OpenCode settings use the guest account and stdin without the host launcher");
+        var result = T3OsMachine.ModelResult("""{"state":"Succeeded","message":"private","url":"private","deviceCode":"private"}""");
+        check(result.State == "Succeeded" && !JsonSerializer.Serialize(result).Contains("private")
+            && T3OsMachine.ModelResult("""{"state":"other","message":"private"}""").State == "Failed",
+            "Only expected OpenCode setup states cross the guest boundary");
         foreach (var scope in new[] { "automation", "t3", "coding", "diagnostics", "testing" })
             check(!ApiKeys.Allows(scope, "POST", "/api/T3OS/PAIR/") && !ApiKeys.Allows(scope, "POST", "/api/t3os/update")
+                && !ApiKeys.Allows(scope, "POST", "/api/t3os/models") && !ApiKeys.Allows(scope, "POST", "/api/t3os/reconnect")
+                && !ApiKeys.Allows(scope, "POST", "/api/t3os/refresh")
                 && !ApiKeys.Allows(scope, "POST", "/api/t3os/screens"),
                 "t3os administrator actions reject " + scope + " keys");
 
@@ -146,9 +177,10 @@ static class T3OsTests
             T3OsService Create() => new(directory, machine, upstream, () => paused, default);
             var service = Create();
             Task<T3OsScreen[]> Preview() => service.Screens(new(new() { [99] = null }, null), default);
-            async Task Denied(Task<T3OsScreen[]> preview, string reason)
+            Task<T3SetupState> Sync() => service.SyncModels(new("https://xur.test","cert","id","fixture-secret",[],[]));
+            async Task Denied(Task operation, string reason)
             {
-                try { await preview; }
+                try { await operation; }
                 catch (T3OsException) { check(true, reason); return; }
                 throw new Exception(reason);
             }
@@ -157,17 +189,23 @@ static class T3OsTests
             await service.Reconcile();
             check(upstream.Requests == 0 && machine.Events.Count == 0, "t3os is opt-in");
             await Denied(Preview(), "Opening the dashboard cannot start an uninstalled guest");
+            await Denied(Sync(), "Model discovery cannot start an uninstalled guest");
             machine.Hold = new();
             var pending = service.Begin("install");
             await Denied(Preview(), "A staging system never supplies previews");
+            await Denied(Sync(), "A staging system cannot receive a model credential");
             Refuses(() => service.Begin("check"), "t3os operations are serialized");
             machine.Hold.SetResult();
             await pending;
             check(service.Status() is { Installed: "1.2.3", Running: true, Enabled: true } && machine.Live == "a",
                 "t3os first install starts an independently enabled service");
             check(await Preview() is [{ Display: 99 }], "Previews use the active system and registered identity");
+            check((await Sync()).Message == "a" && !File.ReadAllText(file).Contains("fixture-secret")
+                && !JsonSerializer.Serialize(service.Status()).Contains("fixture-secret"),
+                "Only the active guest receives the model credential and it stays out of host state");
             paused = true;
             await Denied(Preview(), "Maintenance suspends previews");
+            await Denied(Sync(), "Maintenance suspends guest model setup");
             paused = false;
             Refuses(() => service.Begin("install"), "a stale installation page cannot overwrite an existing guest");
             Refuses(() => service.Begin("start"), "a stale start request cannot close live sessions");
@@ -201,6 +239,7 @@ static class T3OsTests
             await service.Reconcile();
             check(machine.Live == "b" && service.Status().Running && upstream.Requests == requests,
                 "restart restores the installed release offline");
+            check((await Sync()).Message == "b", "OpenCode sync follows the active slot after a successful system update");
             machine.Unavailable = true;
             machine.Events.Clear();
             await service.Reconcile();
@@ -219,6 +258,7 @@ static class T3OsTests
             machine.Capturing.SetResult();
             await Denied(stale, "An in-flight preview cannot publish frames after stop");
             await Denied(Preview(), "Previews stay disabled on a stopped guest");
+            await Denied(Sync(), "A stopped guest cannot receive model credentials");
             upstream.Version = "1.5.0";
             await service.Begin("check");
             machine.Events.Clear();
