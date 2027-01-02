@@ -29,6 +29,7 @@ if(args is ["--moonlight" or "--streaming-clients"]){await StreamingClientTests.
 if(args is ["--nvml",var fixture]){await NvmlTests.Driver(fixture,Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="NVML",passed=results}));return;}
 if(args is ["--cuda",var driver]){GpuChecksTests.Driver(driver,Check);Console.WriteLine(string.Join("\n",results));return;}
 if(args is ["--gpu-checks"]){await GpuChecksTests.Run(Check);Console.WriteLine(string.Join("\n",results));return;}
+if(args is ["--video-lab"]){await VideoLabTests.Run(Check);Console.WriteLine(string.Join("\n",results));return;}
 if(args is ["--files"]){await FileEndpointTests.Run(Check);await FolderSizeCacheTests.Run(Check);ClientLibraryTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Files",passed=results}));return;}
 if(args is ["--update-schedule"]){await UpdateScheduleTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="UpdateSchedule",passed=results}));return;}
 if(args is ["--telemetry"]){await TelemetryTests.Run(Check);await ModelLabTests.Run(Check);await ModelLabApiTests.Run(Check);Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{suite="Telemetry",passed=results}));return;}
@@ -103,6 +104,7 @@ await SeatSessionTests.Run(Check);
 await HeadlessStationTests.Run(Check);
 await ModelLabTests.Run(Check);
 await ModelLabApiTests.Run(Check);
+await VideoLabTests.Run(Check);
 ApiKeyTests.Run(Check);
 await StationDeviceAccessTests.Run(Check);
 await StationRecoveryTests.Run(Check);

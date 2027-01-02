@@ -2,7 +2,7 @@
 @page "/models"
 @inject Appliance Device
 <PageTitle>Models · Xur</PageTitle>
-<StorageHeader Active="models"><a href="/model-lab" title="Benchmark and test chat">Model lab</a></StorageHeader>
+<StorageHeader Active="models"><a href="/model-lab" title="Benchmark, test chat or generate video">Model lab</a></StorageHeader>
 @if(Device.Installer) { <p>Models are available after installation.</p> }
 else if(status==null) { <p role="alert">Model storage is unavailable.</p> }
 else

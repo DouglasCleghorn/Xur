@@ -1,15 +1,21 @@
 @page "/model-lab"
 @inject Appliance Device
 <PageTitle>Model lab · Xur</PageTitle>
-<div class="page-heading"><div><h1>Model lab</h1><p class="secondary-text">Test a running LLM or measure its performance.</p></div><a class="button quiet" href="/models">Downloaded models</a></div>
+<div class="page-heading lab-heading"><div><h1>Model lab</h1><p class="secondary-text">Benchmark a model, test chat or generate video.</p></div><a class="button quiet" href="/models">Downloaded models</a></div>
 @if(Device.Installer) { <p>Model tools are available after installation.</p> }
 else
 {
 <div id="model-lab">
     <form id="lab-token" hidden><AntiforgeryToken /></form>
-    <div class="lab-toolbar"><label>Running model<select id="lab-target"><option value="">Loading models…</option></select></label><button type="button" id="lab-refresh" class="secondary">Refresh</button></div>
-    <p id="lab-target-info" class="secondary-text" role="status"></p>
-    <div class="lab-tabs" aria-label="Model tools"><button type="button" id="lab-bench-tab" aria-pressed="true">Benchmarks</button><button type="button" id="lab-chat-tab" aria-pressed="false" class="quiet">Test chat</button></div>
+    <div class="lab-tabs" aria-label="Model tools">
+        <button type="button" id="lab-bench-tab" aria-pressed="true" aria-controls="lab-bench">Benchmarks</button>
+        <button type="button" id="lab-chat-tab" aria-pressed="false" aria-controls="lab-chat" class="quiet">Test chat</button>
+        <button type="button" id="lab-video-tab" aria-pressed="false" aria-controls="lab-video" class="quiet">Video</button>
+    </div>
+    <div id="lab-text-controls">
+        <div class="lab-toolbar"><label>Running model<select id="lab-target"><option value="">Loading models…</option></select></label><button type="button" id="lab-refresh" class="secondary">Refresh</button></div>
+        <p id="lab-target-info" class="secondary-text" role="status"></p>
+    </div>
     <div id="lab-bench">
         <div class="lab-grid">
             <section class="panel"><h2>New benchmark</h2><form id="benchmark-form">
@@ -29,6 +35,8 @@ else
         <div id="chat-messages" class="lab-messages" role="log" aria-label="Conversation"></div>
         <form id="chat-form"><label>Message<textarea id="chat-prompt" rows="3" maxlength="16000" required placeholder="Ask the selected model a question…"></textarea></label><div class="actions"><button id="chat-send" disabled>Send</button><button type="button" id="chat-stop" class="secondary" hidden>Stop</button><span class="secondary-text">Ctrl + Enter to send</span></div></form><p id="chat-status" role="status"></p>
     </section>
+    <VideoLabPanel />
 </div>
 <script src="/model-lab.js" defer></script>
+<script src="/video-lab.js" defer></script>
 }

@@ -10,8 +10,20 @@
  async function loadTargets(){try{const previous=$('lab-target').value,oldInstance=target()?.instance.instanceId;targets=await api('/api/model-lab/targets');$('lab-target').replaceChildren(...targets.map(t=>new Option(t.workload.name+' · '+t.workload.recipe.name,t.workload.id)));if(targets.some(t=>t.workload.id===previous))$('lab-target').value=previous;if(previous&&(previous!==$('lab-target').value||oldInstance!==target()?.instance.instanceId))clearChat();targetInfo();}catch(e){$('lab-target-info').textContent=e.message;}}
  function clearChat(){$('chat-messages').replaceChildren();messages=[];$('chat-status').textContent='';}
  $('lab-target').onchange=()=>{clearChat();targetInfo();};$('lab-refresh').onclick=loadTargets;$('chat-clear').onclick=clearChat;
- function tab(chat){$('lab-chat').hidden=!chat;$('lab-bench').hidden=chat;for(const [id,on] of [['lab-chat-tab',chat],['lab-bench-tab',!chat]]){$(id).setAttribute('aria-pressed',on);$(id).classList.toggle('quiet',!on);}location.hash=chat?'chat':'benchmarks';}
- $('lab-chat-tab').onclick=()=>tab(true);$('lab-bench-tab').onclick=()=>tab(false);tab(location.hash==='#chat');
+ const tabs={bench:'benchmarks',chat:'chat',video:'video'};
+ let textLoaded=false;
+ function tab(){
+  const current=Object.keys(tabs).find(key=>'#'+tabs[key]===location.hash)||'bench';
+  $('lab-text-controls').hidden=current==='video';
+  if(current!=='video'&&!textLoaded){textLoaded=true;loadTargets();refresh();}
+  for(const key of Object.keys(tabs)){
+   const button=$('lab-'+key+'-tab'),active=key===current;
+   $('lab-'+key).hidden=!active;
+   button.setAttribute('aria-pressed',active);
+   button.classList.toggle('quiet',!active);
+  }
+ }
+ for(const [key,hash] of Object.entries(tabs))$('lab-'+key+'-tab').onclick=()=>{location.hash=hash;};
  async function loadHistory(items){history=items??await api('/api/benchmarks');
   if(history.some(r=>['Running','Cancelling'].includes(r.state))){
    const outage='Could not refresh benchmark progress. Retrying…';
@@ -76,5 +88,5 @@
   try{await loadHistory();if(!selectedRun&&history.length)await showRun(history[0].id);}
   catch(e){$('bench-status').textContent=e.message;}
  }
- loadTargets();refresh();
+ window.addEventListener('hashchange',tab);tab();
 })();

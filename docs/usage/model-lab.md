@@ -1,11 +1,52 @@
 # Model lab
 
-Included in application update 2026.09.18.3.
+Open **Model lab** in navigation or from **Models**. Choose **Benchmarks** or
+**Test chat** for a running llama.cpp, vLLM or [QEngine](model-catalog.md#qengine-on-nvidia-gpus)
+text model. Choose **Video** for MiniMax H3. Each tool offers the running
+workloads that have a published endpoint and support that task.
 
-Open **Models → Benchmark & test chat** or **Model lab** in navigation. Load a
-llama.cpp, vLLM or [QEngine](model-catalog.md#qengine-on-nvidia-gpus)
-text-chat workload first. Only running, published endpoints
-are offered; arbitrary URLs and unloaded downloads are not test targets.
+## Video
+
+Load a [MiniMax H3 profile](model-catalog.md#minimax-h3-video-with-audio).
+Select **Generate video** on the running workload to open **Model lab → Video**
+with that workload selected. The page uses your Xur sign-in and the existing
+vLLM-Omni service. If you load a profile in another tab, select **Refresh**.
+
+1. Describe the scene, movement and sound. **Guided prompt** formats a
+   single shot using [MiniMax's prompt sections](https://github.com/MiniMax-AI/MiniMax-H3/tree/main/skills/h3-prompt-writing).
+   Enter the soundscape and background music separately. Use **None** for
+   either field if appropriate. A plain prompt goes to the model as written.
+2. With **FL2VA** or **FL2VA from disk**, leave the frames empty for text
+   generation or add a first frame, a last frame, or both. Guided prompts
+   align the keyframes to the beginning and end of the selected duration.
+   With **Ref2VA**, attach at least one image or video. You can mix up to
+   nine images, three videos and three audio files, with twelve files in
+   total. Use the numbered labels beside each file to identify it in your
+   prompt. Changing between FL2VA and Ref2VA requires loading the matching
+   workload in Profiles.
+3. Start with 672 × 384, 5 seconds and 50 steps on four RTX 3090s. The
+   controls allow 4–15 seconds and 1–100 steps. Larger frames and longer
+   clips can require more memory. Leave **Seed** blank for a different
+   random seed on each submission, or choose a value to repeat it.
+4. Select **Generate video**. Keep the profile loaded while Xur renders.
+   You can close the tab and return later. The queue holds up to eight
+   jobs including the active one and runs one at a time across Model lab.
+   **Cancel** removes a waiting job or requests cancellation from Omni.
+   An active model step may take time to stop.
+
+The lab accepts JPEG, PNG and WebP images, MP4, WebM and MOV videos, and
+MP3, WAV and FLAC audio, up to 24 MiB combined per submission. Model-specific
+media limits still apply. Each render has a six-hour timeout and a 512 MiB
+output limit. If the workload changes before a queued job starts, Xur stops
+that job. Restarting Xur interrupts unfinished jobs.
+
+Select a result in **Video history** to play or download its MP4, inspect
+its settings, or delete it. **Reuse settings** fills in the prompt, settings
+and actual seed. Reattach any input files before submitting again. Xur keeps
+the uploads only while processing the job. Finished videos and job records
+including prompts remain in the server's private `/var/lib/xur/videos/`
+directory across profile changes and restarts until you delete them.
+Anyone with access to the Xur manager can view these results.
 
 ## Benchmarks
 
@@ -74,7 +115,9 @@ frontend and has no new browser dependency or CDN requirement.
 `bash eng/test-fast.sh` includes streamed fixture-engine tests, real HTTP model
 lab API tests, gateway route-pinning tests and desktop/mobile Playwright checks.
 Fixtures verify cancellation, restart recovery, partial/error results, unknown
-usage, context retention, output escaping and responsive controls. These are
+usage, context retention, output escaping and responsive controls. The video
+tests send multipart requests to a simulated Omni endpoint and exercise
+playback with a synthetic MP4. These are
 functional checks. A separate [September 20 live retest](../releases/live-model-retest-2026-09-20.md)
 records Qwen measurements with their limits; the automated
 fixtures are not physical-GPU benchmark evidence.

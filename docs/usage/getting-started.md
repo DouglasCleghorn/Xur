@@ -99,6 +99,8 @@ Only running language models with published routes are shown. A running containe
 alone does not establish endpoint readiness. If the page is empty, check the
 profile operation and workload logs. **Model lab** provides test chat and saved
 benchmarks, including model identity, running workloads, results and sampled VRAM.
+For MiniMax H3, open [Model lab → Video](model-lab.md#video) to generate
+clips with sound and browse saved results.
 
 ## Files, storage and time
 
