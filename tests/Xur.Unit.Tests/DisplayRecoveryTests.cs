@@ -5,6 +5,14 @@ static class DisplayRecoveryTests
     sealed class Clock:TimeProvider{public DateTimeOffset Now=DateTimeOffset.UtcNow;public long Tick;public override DateTimeOffset GetUtcNow()=>Now;public override long GetTimestamp()=>Tick;public override long TimestampFrequency=>TimeSpan.TicksPerSecond;}
     public static async Task Run(Action<bool,string> check)
     {
+        check(DisplayConsoles.FontSize(["1920x1080"])==32 && DisplayConsoles.FontSize(["3840x2160"])==64,
+            "1080p and 4K TVs both use a 120-column, 33-row console");
+        check(DisplayConsoles.FontSize(["1280x720"])==16 && DisplayConsoles.FontSize(["2560x1440"])==32 &&
+            DisplayConsoles.FontSize(["1920x2160"])==32 && DisplayConsoles.FontSize(["3840x1080"])==32,
+            "Both dimensions must fit the next whole Unifont step");
+        check(DisplayConsoles.FontSize(["3840x2160","1920x1080"])==32 && DisplayConsoles.FontSize(["1280x720","3840x2160"])==16 &&
+            DisplayConsoles.FontSize(["3840x2160","unknown"])==16 && DisplayConsoles.FontSize([])==16,
+            "Cloned displays use the smallest safe font while missing modes fall back to 16 pixels");
         var root=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../.build/evidence/display-recovery-"+Guid.NewGuid().ToString("N")));Directory.CreateDirectory(root);
         try
         {
@@ -21,7 +29,7 @@ static class DisplayRecoveryTests
             }
             var console=new DisplayConsoles(root+"/workloads",root,Run,()=>Task.FromResult(new[]{gpu}),runtime,root+"/sys",clock);
             await console.Refresh();check(starts==1,"Display console starts when a monitor is connected before its modes settle");
-            File.WriteAllText(connector+"/modes","1920x1080\n");await console.Refresh();check(starts==2&&stops==1,"Late HDMI modes restart the affected console even when the font size is unchanged");
+            File.WriteAllText(connector+"/modes","1280x720\n");await console.Refresh();check(starts==2&&stops==1,"Late HDMI modes restart the affected console even when the font size is unchanged");
             File.WriteAllText(connector+"/enabled","enabled");await console.Refresh();check(starts==2,"A healthy unchanged display does not restart");
             File.WriteAllBytes(connector+"/edid",[1,2,3]);await console.Refresh();check(starts==3,"A changed monitor identity refreshes the console even at the same resolution");
             File.WriteAllText(connector+"/enabled","disabled");await console.Refresh();check(starts==3,"Display recovery allows a modeset grace period");
@@ -66,13 +74,15 @@ static class DisplayRecoveryTests
             before=starts;await restartedFaults.Refresh();
             check(starts==before&&environment.Contains("XUR_CONSOLE_NO_DPMS=1"),"Safe idle behavior survives an agent restart without restarting a healthy console");
             kernel="amdgpu 0000:01:00.0: [drm] REG_WAIT timeout 1us * 100000 tries - optc314_disable_crtc line:146";
+            File.WriteAllText(connector+"/modes","3840x2160\n1920x1080\n");
             var bootRun=root+"/boot";
             var installer=new DisplayConsoles(root+"/workloads",bootRun,Run,()=>Task.FromResult(new[]{gpu}),runtime,root+"/sys",clock);
             await installer.Refresh();await installer.Refresh();before=starts;
+            check(environment.Contains("XUR_CONSOLE_FONT=64 "),"The preferred 4K mode starts with a 64-pixel console font");
             clock.Now=clock.Now.AddYears(-2);clock.Tick+=TimeSpan.FromSeconds(16).Ticks;
             await installer.Refresh();
             check(starts==before+1&&File.ReadAllText(connector+"/status").Trim()=="detect"&&installer.LastRecovery!=null,"AMD timeout triggers HDMI reprobe despite enabled/DPMS On, using monotonic time across clock correction");
-            check(environment.Contains("XUR_CONSOLE_MODE=1920x1080 ")&&environment.Contains("XUR_CONSOLE_FONT=16 "),"AMD recovery selects supported 1080p with a font that fits the fallback mode");
+            check(environment.Contains("XUR_CONSOLE_MODE=1920x1080 ")&&environment.Contains("XUR_CONSOLE_FONT=32 "),"AMD recovery selects supported 1080p with a font that fits the fallback mode");
             before=starts;clock.Tick+=TimeSpan.FromSeconds(60).Ticks;await installer.Refresh();
             var restarted=new DisplayConsoles(root+"/workloads",bootRun,Run,()=>Task.FromResult(new[]{gpu}),runtime,root+"/sys",clock);
             await restarted.Refresh();clock.Tick+=TimeSpan.FromSeconds(60).Ticks;await restarted.Refresh();

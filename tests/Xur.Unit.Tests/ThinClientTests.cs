@@ -208,6 +208,7 @@ static partial class StreamingClientTests
             builder.WebHost.ConfigureKestrel(k => k.ListenUnixSocket(socket));
             await using var app = builder.Build();
             app.MapGet("/local/status", () => new { installer = false });
+            app.MapGet("/local/console-home", () => "Server: tv-box");
             LinkedServer[] peers = [];
             var discovery = 0;
             string? requestedPeer = null;
@@ -226,8 +227,8 @@ static partial class StreamingClientTests
                 using var local = LocalClient.Create(socket);
                 var menu = new ConsoleMaintenance(agent, setupClient:local);
                 var index = Array.IndexOf(LocalConsole.RootOptions(),"Thin clients");
-                check(index > 0 && ConsoleMaintenance.RootView(LocalConsole.RootKey(index))=="thin-clients" &&
-                    LocalConsole.RootOptions()[index-1] == "Switch profile" && !LocalConsole.RootOptions(true).Contains("Thin clients"),
+                check(index == 0 && ConsoleMaintenance.RootView(LocalConsole.RootKey(index))=="thin-clients" &&
+                    LocalConsole.RootOptions()[index+1] == "Switch profile" && !LocalConsole.RootOptions(true).Contains("Thin clients"),
                     "The installed menu puts Thin clients beside Switch profile and omits it from the installer");
                 var installer = new ConsoleMaintenance(local, installer:true);
                 await installer.Open("thin-clients");

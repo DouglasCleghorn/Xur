@@ -9,6 +9,32 @@ static class ConsoleMaintenanceTests
     {
         using var handler=new Agent();using var client=new HttpClient(handler){BaseAddress=new Uri("http://console.test")};
         var menu=new ConsoleMaintenance(client);
+        check(LocalConsole.RootOptions().SequenceEqual(["Thin clients","Switch profile","Network & login","System","Power"]) &&
+            LocalConsole.RootOptions(true).SequenceEqual(["Setup and installation","Network settings","Hardware","Logs","Power"]),
+            "The five installed choices keep the original installer menu separate");
+        var appliance=new Appliance();using var agent=appliance.Agent;var auth=new Bootstrap();
+        LocalConsole.Status(appliance,auth);
+        LocalConsole.Navigate(ConsoleKeyAction.Four);
+        await menu.Open(ConsoleMaintenance.RootView(LocalConsole.Navigate(ConsoleKeyAction.Enter)!.Value)!);
+        LocalConsole.OpenMaintenance(menu.Screen);
+        check(menu.Screen.Options.Select(o=>o.Key).SequenceEqual(['u','m','h','l','0']),"System groups updates, name, hardware and logs");
+        await menu.Select(LocalConsole.Navigate(ConsoleKeyAction.Enter)!.Value);
+        check(menu.Screen.Id=="updates","Enter opens Updates from System");
+        await menu.Select('0');LocalConsole.OpenMaintenance(menu.Screen);
+        check(menu.Screen.Id=="system"&&!menu.Closed,"Back from Updates returns to System");
+        check(LocalConsole.SelectLine("4")=='l'&&menu.Screen.Options[3].Command=="logs","Logs is a full-screen System action");
+        LocalConsole.OpenLogs();
+        check(LocalConsole.ReturnToSection()&&LocalConsole.DiagnosticSnapshot() is {Screen:"system",Selected:3},"Back from Logs restores its System row");
+        await menu.Select('0');LocalConsole.Status(appliance,auth,restoreSelection:true);
+        check(menu.Closed&&LocalConsole.Navigate(ConsoleKeyAction.Enter)=='s',"Back to the menu restores focus on System");
+        await menu.Open(ConsoleMaintenance.RootView(LocalConsole.SelectLine("3")!.Value)!);
+        LocalConsole.OpenMaintenance(menu.Screen);
+        check(menu.Screen.Options.Select(o=>o.Key).SequenceEqual(['q','w','j','0'])&&menu.Screen.Options[0].Command=="qr","Network & login puts QR first");
+        LocalConsole.OpenQr(true);
+        check(LocalConsole.ReturnToSection()&&LocalConsole.DiagnosticSnapshot().Screen=="network-home","Back from QR restores Network & login");
+        await menu.Select('j');check(menu.Screen.Title=="Wired network"&&menu.Screen.Options.All(o=>o.Key!='w'),"Wired settings have their own screen");
+        await menu.Select('0');check(menu.Screen.Id=="network-home"&&!menu.Closed,"Back from wired settings returns to Network & login");
+        await menu.Select('0');LocalConsole.Status(appliance,auth);
         await menu.Open("updates");
         check(menu.Screen.Options[0] is {Key:'t',Label:"Update All",Enabled:true} && menu.Screen.Body.Contains("nightly"),"Updates opens with Update All and the selected channel");
         LocalConsole.OpenMaintenance(menu.Screen);
@@ -47,7 +73,7 @@ static class ConsoleMaintenanceTests
         check(handler.Posts.Last()=="/power/reboot" && menu.Screen.Id=="os","Only explicit confirmation sends reboot and then leaves confirmation");
         count=handler.Posts.Count;await menu.Select('y');check(handler.Posts.Count==count,"Repeated confirmation cannot repeat the power action");
         await menu.Open("power");
-        check(menu.Screen.Options.Take(3).Select(o=>o.Key).SequenceEqual(['r','s','d']),"CEC display power preserves the existing reboot and shutdown number shortcuts");
+        check(menu.Screen.Options.Take(3).Select(o=>o.Key).SequenceEqual(['d','r','s']),"Display power comes before disruptive host power actions");
         await menu.Select('s');await menu.Select('y');
         check(handler.Posts.Last()=="/power/poweroff","Shutdown uses the same explicit confirmation flow");
         handler.Reject=true;await menu.Open("updates");await menu.Select('h');await menu.Select('f');
@@ -68,7 +94,7 @@ static class ConsoleMaintenanceTests
         await menu.Open("updates");
         check(menu.Screen.Body.Contains("will be staged") && menu.Screen.Options.Any(o=>o.Key=='k'),"Console announces an available update and offers to skip that window");
         LocalConsole.UpdateWindow(handler.Os.Window);
-        check(LocalConsole.Clean(LocalConsole.ExportFrame(100,40)).Contains("Open Updates to skip"),"Physical console shows the upcoming update outside its update submenu");
+        check(LocalConsole.Clean(LocalConsole.ExportFrame(100,40)).Contains("Open System > Updates to skip"),"Physical console shows the upcoming update outside its update submenu");
         LocalConsole.UpdateWindow(null);
         await menu.Select('k');
         check(handler.LastUpdate is {Action:"skip",WindowId:"123"} && menu.Screen.Options.All(o=>o.Key!='k') && handler.Os.Automatic,"Console skip carries the announced window ID and leaves recurring updates enabled");
@@ -88,7 +114,7 @@ static class ConsoleMaintenanceTests
         count=handler.Reads;var installer=new ConsoleMaintenance(client,installer:true);await installer.Open("updates");
         check(handler.Reads==count && installer.Screen.Options.Length==1 && !LocalConsole.RootOptions(true).Contains("Updates"),"Installer hides updates and never reads installed update state");
         await installer.Open("power");await installer.Select('s');await installer.Select('0');
-        check(installer.Screen.Id=="power","Installer retains cancellable power controls");
+        check(installer.Screen.Id=="power"&&installer.Screen.Options.Take(3).Select(o=>o.Key).SequenceEqual(['r','s','d']),"Installer retains cancellable power controls and original shortcuts");
         string? command=null;
         await Xur.Cli.Commands.Invoke(["update-all","start"],()=>Task.CompletedTask,(action,_)=>{command=action;return Task.CompletedTask;});
         check(command=="update-all/start","Noninteractive CLI exposes Update All start");
@@ -126,7 +152,7 @@ static class ConsoleMaintenanceTests
             }
             Reads++;
             if(Offline)return new(HttpStatusCode.ServiceUnavailable);
-            object value=path.Replace("/local/","/") switch {"/update-all"=>All,"/updates"=>Os,"/application-updates"=>App,_=>throw new Exception(path)};
+            object value=path.Replace("/local/","/") switch {"/network/settings"=>new NetworkSettingsStatus([],null),"/update-all"=>All,"/updates"=>Os,"/application-updates"=>App,_=>throw new Exception(path)};
             return new(HttpStatusCode.OK){Content=JsonContent.Create(value)};
         }
     }

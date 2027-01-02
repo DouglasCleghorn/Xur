@@ -53,12 +53,13 @@ static class WifiTests
         }
         finally{Directory.Delete(root,true);}
         var handler=new Menu();using var client=new HttpClient(handler){BaseAddress=new Uri("http://local")};var menu=new ConsoleMaintenance(client);
-        await menu.Open("network");await menu.Select('w');
+        await menu.Open("network-login");await menu.Select('w');
         check(menu.Screen.Id=="wifi-networks","A single Wi-Fi adapter skips the adapter chooser");
         await menu.Select((char)256);check(menu.Screen.Secret&&menu.Screen.InputValue=="","Secured SSIDs open a masked password field");
         LocalConsole.OpenMaintenance(menu.Screen);foreach(var c in Secret)LocalConsole.EditText(c);
         var frame=LocalConsole.ExportFrame(120,33);check(!frame.Contains(Secret)&&frame.Contains(new string('*',Secret.Length)),"Physical and mirrored console frames contain only password masks");
         await menu.Submit(Secret);check(handler.Request?.Password==Secret&&!menu.Screen.Body.Contains(Secret)&&menu.Screen.Body.Contains("Connected"),"Wi-Fi menu preserves password spaces and reports connection success without echoing credentials");
+        await menu.Select('0');check(menu.Screen.Id=="network-home","Back from Wi-Fi returns to Network & login");
         var flow=new ConsoleNetwork(client,setup:true);await flow.Open();await flow.Select('w');await flow.Select((char)256);await flow.Submit(Secret);
         check(flow.Screen.Options[0].Key=='c',"Connected Wi-Fi offers Continue directly within the setup flow");
         await flow.Select((char)256);check(flow.Screen.Secret&&!flow.Screen.Options.Any(o=>o.Key=='c'),"Continue is hidden while editing another Wi-Fi password");await flow.Select('0');
@@ -83,8 +84,6 @@ static class WifiTests
         check(menu.Screen.Id=="wifi-unavailable"&&handler.Scanned==null&&menu.Screen.Body.Contains("supplicant"),"Unavailable adapter shows its cause without entering a misleading scanning screen");
         handler.Unavailable=false;await menu.Select('v');check(menu.Screen.Id=="wifi-networks"&&handler.Scanned=="wlan0","Refreshing a recovered adapter scans normally");
         handler.Adapters=0;await menu.Open("network");await menu.Select('w');check(menu.Screen.Body.Contains("No Wi-Fi adapters"),"Missing Wi-Fi hardware has a useful menu state");
-        check(DisplayConsoles.FontSize(["1280x720"])==16&&DisplayConsoles.FontSize(["1920x1080"])==16&&DisplayConsoles.FontSize(["2560x1440"])==32&&DisplayConsoles.FontSize(["3840x2160"])==48,"Console fonts scale to readable pixel sizes on HD, QHD and 4K displays");
-        check(DisplayConsoles.FontSize(["3840x2160","1280x720"])==16&&DisplayConsoles.FontSize(["unknown"])==16,"Cloned or unknown displays retain a font that fits the smallest screen");
         LocalConsole.Show("Cache test","Current");var first=LocalConsole.ExportFrame(120,33);
         check(ReferenceEquals(first,LocalConsole.ExportFrame(120,33)),"Unchanged console frames reuse the rendered output");
         LocalConsole.Show("Cache test","Changed");check(LocalConsole.ExportFrame(120,33)!=first,"Menu changes invalidate the console frame cache");

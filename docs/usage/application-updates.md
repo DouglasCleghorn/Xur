@@ -32,7 +32,7 @@ survive app/OS updates in `/etc/xur/application-updates.json`; the local key nev
 replaces `/etc/xur/application-update-key.pem`. Existing local configurations
 continue using the official key until an explicit custom key is saved.
 
-The terminal menu also offers **Updates → Xur application**. CLI equivalents:
+The terminal menu also offers **System → Updates → Xur application**. CLI equivalents:
 
 ```bash
 xur application-updates status --json
@@ -214,9 +214,9 @@ workstation active during the update tests. `--bootstrap` is limited to developm
 VMs created by `eng/test-vm-app.py`; release media tests use the updater installed
 by Anaconda.
 
-The terminal root menu groups both update paths under **Updates**. Choose
+The terminal menu groups both update paths under **System → Updates**. Choose
 **Xur application** or **Operating system**. Escape or the Back row returns to
-Updates, then to the root menu. The noninteractive `xur application-updates …`
+Updates, then System, then the main menu. The noninteractive `xur application-updates …`
 and `xur updates …` commands remain available.
 
 ## Release channels and GitHub approval

@@ -11,7 +11,7 @@ def key(name):
     qmp('send-key',{'keys':[{'type':'qcode','data':name}]});time.sleep(.3)
 def screen():return execute(a.name,['/usr/bin/cat','/dev/vcs3'])['output']
 def status():return json.loads(execute(a.name,['/var/lib/xur/app/current/host/os-update','status'])['output'])
-key('esc');key('6');key('ret');assert 'Operating system' in screen()
+key('esc');key('4');key('ret');key('1');key('ret');assert 'Operating system' in screen()
 key('3');key('ret')
 for _ in range(30):
     if 'Automatic updates: On' in screen():break
@@ -30,6 +30,7 @@ for _ in range(30):
     time.sleep(1)
 else:raise AssertionError('Terminal enable did not reach the OS updater')
 key('esc');time.sleep(6);assert 'Operating system' in screen() and 'Pause automatic updates' not in screen()
+key('esc');assert 'Server name' in screen()
 key('esc')
 assert 'Status and login' in screen() and 'Pause automatic updates' not in screen()
 receipt={'suite':'UpdatesConsole','result':'Passed','realVirtualKeyboard':True,'installedStatus':True,'pauseAndEnable':True,'escapeReturnsToRoot':True,'updatesSubmenu':True,'backReturnsToParent':True,'media':json.loads((vm/'vm-manifest.json').read_text())}

@@ -17,7 +17,7 @@ updated helper. While the picker is closed, a wake button can also reach a game.
 
 ## CEC power controls
 
-- In the console, choose **Power → Display power / CEC screen off**, select a
+- In the installed console, choose **Power → Display power (CEC)**, select a
   display, then **CEC screen off** or **CEC screen on**. This list contains only
   console displays.
 - In the workstation profile picker, choose **CEC screen off: display name**

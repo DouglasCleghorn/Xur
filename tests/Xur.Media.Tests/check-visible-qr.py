@@ -6,7 +6,8 @@ p=argparse.ArgumentParser();p.add_argument('name');a=p.parse_args();repo=pathlib
 qmp=repo/'tests/Xur.Media.Tests/qmp.py'
 def command(name,args):
  result=json.loads(subprocess.check_output(['python3',str(qmp),a.name,name,json.dumps(args)]));assert 'error' not in result
-for key in ['0','2','ret']:command('send-key',{'keys':[{'type':'qcode','data':key}]})
+for key in ['0','3','ret','1','ret']:
+ command('send-key',{'keys':[{'type':'qcode','data':key}]});time.sleep(.3)
 for _ in range(20):
  time.sleep(1);command('screendump',{'filename':str(vm/'display.private.ppm')})
  decoded=zxingcpp.read_barcodes(Image.open(vm/'display.private.ppm'),try_invert=True)

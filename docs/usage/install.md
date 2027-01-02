@@ -53,7 +53,7 @@ take a few seconds to restore its connection.
 
 ## Tailscale
 
-Tailscale is available after booting the installed system. Use **Tailscale QR**
+Tailscale is available after booting the installed system. Use **Network & login → Tailscale QR**
 on the console, or sign in to the web manager and open **Tailscale**.
 The saved server name is required before enrollment. Authorize this machine and
 use its HTTPS Serve address. The console token is still required to create the
@@ -109,7 +109,7 @@ The installed system uses Bazzite KDE Desktop, with desktop sessions stopped
 by default. Xur starts automatically from its separate application bundle.
 OS and NVIDIA updates come directly from Bazzite, independently of Xur releases.
 
-Open **Updates** in the web manager or **Updates → Operating system** in the terminal menu to
+Open **Updates** in the web manager or **System → Updates → Operating system** in the terminal menu to
 check, stage, pause automatic updates, or queue the previous OS version.
 Updates are staged automatically; reboot explicitly to activate them. Reboot
 interrupts all workloads. `xur updates status --json` and `xur updates check`
@@ -125,7 +125,7 @@ installed this way without another ISO or OS installation.
 The Updates page reconnects after activation and keeps the existing login
 session. Active requests drain before the manager restarts; model containers
 and workstations remain running. **Roll back Xur** restores the previous app.
-The terminal menu has **Updates → Xur application**. Details and authenticated API
+The terminal menu has **System → Updates → Xur application**. Details and authenticated API
 examples are in `docs/usage/application-updates.md` in the source archive.
 
 ## Release download verification

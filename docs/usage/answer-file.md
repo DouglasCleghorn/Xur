@@ -88,7 +88,7 @@ are copied, bound to the adapter's MAC, and persist across reboot and OS updates
 ## Change networking after boot
 
 Open **Settings → Manage Wi-Fi and IP settings**, or select
-**Network settings** in the local console / interactive `xur` menu. Select a
+**Network & login → Wired network** in the installed console or interactive `xur` menu. Select a
 wired adapter, edit IPv4 and IPv6, then apply the draft.
 
 Interactive changes have a **two-minute rollback window**. The browser may
@@ -115,7 +115,8 @@ the password field is cleared after submission.
 Successful connections are saved for automatic reconnection. Wi-Fi connection
 changes do not use the wired IP editor's two-minute rollback window. If you
 change the connection carrying your browser session, reconnect at the new
-address and refresh its status. Before installation, use
+address and refresh its status. On the installed console, choose
+**Network & login → Wi-Fi**. Before installation, use
 **Network settings → Wi-Fi setup** on the console. Answer YAML supports wired
 IP configuration only; see [console Wi-Fi](console-menu.md#wi-fi).
 

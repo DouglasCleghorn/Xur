@@ -39,6 +39,13 @@ public sealed partial class ProfileManager(ProfileStore store,IWorkloadRuntime r
     public async Task<StationDefinition[]> Stations()
     {await gate.WaitAsync();try{return store.List<StationDefinition>("station");}finally{gate.Release();}}
     public bool UpdateBusy => worker is {IsCompleted:false}||Transfer is {Busy:true};
+    internal async Task<string?> ConsoleProfileName(ProfileAccessSettings access)
+    {
+        // The console only needs the committed name. Avoid polling the workload runtime.
+        await gate.WaitAsync();
+        try{return access.ConsoleAllowed ? store.Get<Profile>("active","current")?.Name??"None" : null;}
+        finally{gate.Release();}
+    }
     public async Task<Profile[]> ExportProfiles()
     {
         await gate.WaitAsync();try{return store.List<Profile>("profile");}finally{gate.Release();}

@@ -103,6 +103,7 @@ with tempfile.TemporaryDirectory(prefix='',dir=runtime) as temp:
         check(request('/api/gpu-power')[0]==401,'Anonymous GPU power inventory denied')
         check(request('/api/gpu-power',{})[0]==401,'Anonymous GPU power mutation denied')
         check(request('/local/console-frame')[0]==404,'Console frames cannot be read over LAN')
+        check(request('/local/console-home')[0]==404,'Console login details cannot be read over LAN')
         check(request('/api/profiles')[0]==401,'Anonymous profile inventory denied')
         check('name="code"' in request('/settings')[1], 'Settings requires authentication')
         check(request('/install/approve',{})[0]==404,'Anonymous install mutation denied')
@@ -117,18 +118,18 @@ with tempfile.TemporaryDirectory(prefix='',dir=runtime) as temp:
             response=connection.getresponse();result=response.status,response.read().decode();connection.close();return result
         check(unix_request('control.sock','/local/login')[0]==200,'Private control socket serves local CLI requests')
         server_name='living-room'
-        proc.stdin.write(b'5\n');proc.stdin.flush()
-        for _ in range(100):
-            if 'Scroll logs' in unix_request('control.sock','/local/console-frame?columns=100&rows=40')[1]:break
-            time.sleep(.05)
+        def navigate(keys,expected):
+            proc.stdin.write(keys);proc.stdin.flush()
+            for _ in range(100):
+                if expected in unix_request('control.sock','/local/console-frame?columns=120&rows=33')[1]:return True
+                time.sleep(.05)
+            return False
+        check(navigate(b'4\n4\n','Scroll logs'),'System opens the full-screen console logs')
         check(request('/health')[0]==200,'Management remains reachable while the console displays logs')
-        proc.stdin.write(b'0\n');proc.stdin.flush()
-        for _ in range(100):
-            if 'Status and login' in unix_request('control.sock','/local/console-frame?columns=100&rows=40')[1]:break
-            time.sleep(.05)
-        check('Status and login' in unix_request('control.sock','/local/console-frame?columns=100&rows=40')[1],'Logs return to the menu without switching the input terminal')
+        check(navigate(b'0\n','> 4 Logs') and navigate(b'0\n','> 4 System'),'Back restores the selected rows in System and the main menu')
 
         check(unix_request('serve.sock','/local/console-frame')[0]==404,'Tailscale cannot expose console frames')
+        check(unix_request('serve.sock','/local/console-home')[0]==404,'Tailscale cannot expose the console home screen')
         check(unix_request('serve.sock','/local/login')[0]==404,'Tailscale proxy cannot expose local secret endpoints')
         check(unix_request('serve.sock','/local/setup/account')[0]==404,'Tailscale proxy cannot expose console account setup')
         check(unix_request('serve.sock','/network',{'Tailscale-User-Login':'test-admin@example.invalid'})[0]==302,'Account setup is required before tailnet access')
@@ -137,8 +138,8 @@ with tempfile.TemporaryDirectory(prefix='',dir=runtime) as temp:
         except urllib.error.HTTPError as error:spoof_status=error.code
         check(spoof_status==401,'Forged Tailscale header on TCP cannot authenticate')
         cli=subprocess.run([str(binary),'status','--json'],env=env,capture_output=True,check=True)
-        check(json.loads(cli.stdout)['diskWrites']=='ApprovalRequired','System.CommandLine status --json reaches the running host')
-        menu=subprocess.run([str(binary)],input=b'1\n',env=env,capture_output=True,check=True)
+        check(json.loads(cli.stdout)['diskWrites']=='ApprovalRequired' and code.encode() not in cli.stdout,'System.CommandLine status --json reaches the host without exposing the console code')
+        menu=subprocess.run([str(binary)],input=b'0\n',env=env,capture_output=True,check=True)
         check(code.encode() in menu.stdout and proc.poll() is None,'Second root-menu invocation reuses the host and bootstrap identity')
         status,body=request('/login')
         check(status==200 and code not in body,'Login page does not expose the code')
@@ -155,6 +156,8 @@ with tempfile.TemporaryDirectory(prefix='',dir=runtime) as temp:
         status,body=request('/auth/setup',{'username':'owner','password':password,'__RequestVerificationToken':csrf})
         check(status==200 and 'Control panel' in body,'Browser creates account and receives manager session')
         check('Access code:' not in unix_request('control.sock','/local/login')[1],'Local CLI hides token after account setup')
+        home=unix_request('control.sock','/local/console-home')[1]
+        check('Sign in as owner' in home and code not in home and password not in home,'The console home screen replaces the initial code with the username after account setup')
         check(unix_request('serve.sock','/network',{'Tailscale-User-Login':'test-admin@example.invalid'})[0]==200,'Confirmed tailnet identity works after account setup')
         check(password not in (run/'manager-account.json').read_text(),'Only a password hash is persisted')
         check((run/'manager-account.json').stat().st_mode & 0o777==0o600,'Account file permissions are private')
@@ -216,6 +219,8 @@ with tempfile.TemporaryDirectory(prefix='',dir=runtime) as temp:
         check('127.0.0.1' not in settings and '<code>::1</code>' not in settings, 'Settings excludes loopback addresses')
         check('http-equiv="refresh"' not in settings, 'Settings does not reset the timezone form while editing')
         server_name=None
+        check(navigate(b'3\n1\n','Choose the name shown on your network'),'Tailscale QR opens the server name prompt when required')
+        check(navigate(b'/cancel\n','> 1 Tailscale QR') and navigate(b'0\n','> 3 Network & login'),'Cancelling server naming restores Network & login and then the main menu')
         status,body=request('/tailscale'); token=re.search(r'name="__RequestVerificationToken" value="([^"]+)"',body).group(1)
         check('Save server name' in body and 'Sign in to Tailscale' not in body,'Web Tailscale setup requires a saved server name')
         rejected_enrollment=request('/tailscale/start',{'__RequestVerificationToken':token})[1]

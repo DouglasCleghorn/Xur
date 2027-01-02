@@ -291,7 +291,7 @@ public sealed class Appliance
         if(name is not {Configured:true} || string.IsNullOrWhiteSpace(name.Name))
         {
             EnrollmentError="Save the server name before setting up Tailscale.";
-            if(console)LocalConsole.Show("Server name required",EnrollmentError+"\nChoose Server name from the console menu, then return to Tailscale.");
+            if(console)LocalConsole.Show("Server name required",EnrollmentError+"\nChoose System > Server name, then return to Tailscale.");
             return false;
         }
         EnrollmentError="";StartEnrollment(console,name.Name);return true;

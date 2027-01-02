@@ -1,5 +1,15 @@
 # Screenshot and artwork register
 
+- 2027-01-01. Private TV console review based on `b6bb192`. The preview in
+  `.build/evidence/console-tv/index.html` and matching Chromium captures in
+  `.build/evidence/console-tv/{current,scaled,proposed}-{1920,3840,390}.png`
+  compare the original, larger text and proposed five-choice menu at 1080p,
+  4K and 48 columns. The review sheet under `.taste-skill/look/` in the
+  same directory uses these captures. These are simulated terminal frames
+  with synthetic server, network, profile and account details. The QR
+  encodes an example domain without credentials. Regenerate after changes
+  to display scaling, status or navigation.
+
 - 2027-01-01. Private t3os integration checks on `2fc692c` with the
   screen reader and dashboard changes. The grid and focus captures in
   `.build/evidence/t3os-screens/live/{grid,focus}-{1440,390}.png` check
