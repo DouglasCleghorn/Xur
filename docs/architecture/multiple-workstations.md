@@ -62,8 +62,11 @@ The primary receives unassigned input and built-in audio. Display audio follows
 its GPU's sibling PCI function, and USB audio follows its device or hub. A lone
 legacy station is implicitly primary; multiple stations require an explicit
 primary to receive unassigned devices. PipeWire defaults prefer available USB
-sinks, then display audio, then built-in audio. Existing streams are not moved
-between sinks forcibly.
+sinks, then display audio, then built-in audio. When Sunshine selects a virtual
+output for a Moonlight stream, Xur leaves it selected through controller
+changes and periodic device checks. Hardware preferences apply again when
+Sunshine restores the local output. Xur does not move existing audio streams
+between outputs.
 
 `/var/lib/xur/station-seats.json` stores the full profile's peripheral intent,
 including failed station starts. A two-second reconciliation loop rediscovers
@@ -71,6 +74,12 @@ nodes, refreshes exact cgroup permissions/ACLs and udev seat properties, and
 records allocations under `/run/xur/seats`. Device inode changes trigger ACL
 renewal after hotplug. Workstations and Diagnostics report allocation problems;
 `GET /api/station-allocations` is also available with monitoring API scope.
+
+When a controller connects, sleeps or wakes, Xur keeps existing grants for
+unchanged devices and applies the user slice's device list in one request.
+If only input or HID rules changed, Xur refreshes just those subsystems.
+This avoids briefly revoking Moonlight's HDMI access as a second player joins.
+Connecting a headset that adds an audio device still triggers an audio check.
 
 Physical input rules assign both `/dev/input/eventN` and its sysfs `inputN`
 parent to the same workstation seat: libinput reads the event node's seat while

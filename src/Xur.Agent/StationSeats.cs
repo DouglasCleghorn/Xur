@@ -9,8 +9,10 @@ public static class StationSeats
 {
     const string Intent="/var/lib/xur/station-seats.json",Root="/run/xur/seats",Rules="/run/udev/rules.d/72-xur-seats.rules";
     static readonly SemaphoreSlim gate=new(1,1);
-    static readonly Dictionary<string,string> applied=new();
+    static readonly Dictionary<string,(string Signature,string Audio)> applied=new();
     static readonly Dictionary<string,long> audioChecked=new();
+    static readonly string[] subsystems=["drm","input","sound","hidraw"];
+    static readonly HashSet<string> pendingRefresh=new();
     static volatile MoonlightPad[] moonlightPads=[];
     internal static MoonlightPad[] MoonlightPads=>moonlightPads;
     record Session(Workload Workload,int Uid,string[] Graphics);
@@ -151,9 +153,11 @@ public static class StationSeats
             try{await Task.Delay(2000,token);}catch(OperationCanceledException){break;}
         }
     }
+    static string? Subsystem(string node)=>node.StartsWith("/dev/dri/")?"drm":node.StartsWith("/dev/snd/")?"sound":
+        node.StartsWith("/dev/input/")?"input":node.StartsWith("/dev/hidraw")?"hidraw":null;
     static string? DevicePath(string node)
     {
-        var name=Path.GetFileName(node);var subsystem=node.StartsWith("/dev/dri/")?"drm":node.StartsWith("/dev/snd/")?"sound":node.StartsWith("/dev/input/")?"input":node.StartsWith("/dev/hidraw")?"hidraw":null;
+        var name=Path.GetFileName(node);var subsystem=Subsystem(node);
         if(subsystem==null)return null;var real=SysfsPaths.Resolve("/sys/class/"+subsystem+"/"+name);
         return real.StartsWith("/sys/devices/")?real[4..]:null;
     }
@@ -165,22 +169,35 @@ public static class StationSeats
         {
             var path=resolve(node);if(path==null)return;
             if(!Regex.IsMatch(path,@"^/devices/[a-zA-Z0-9_./:+-]+$"))throw new InvalidOperationException("Invalid peripheral sysfs path.");
-            lines.Add("DEVPATH==\""+path+"\", ENV{ID_SEAT}:=\""+seat+"\", TAG+=\"seat\", TAG+=\"uaccess\"");
+            var subsystem=Subsystem(node)??throw new InvalidOperationException("Unknown seat device.");
+            void Assign(string target)=>lines.Add("SUBSYSTEM==\""+subsystem+"\", DEVPATH==\""+target+"\", ENV{ID_SEAT}=\""+seat+"\", TAG+=\"seat\", TAG+=\"uaccess\"");
+            Assign(path);
             // libinput reads the event node's seat, but logind verifies access
             // against its inputN parent. Both must belong to the same station.
             var input=Regex.Match(path,@"^(.*/input\d+)/(?:event|js)\d+$");
-            if(node.StartsWith("/dev/input/")&&input.Success)
-                lines.Add("DEVPATH==\""+input.Groups[1].Value+"\", ENV{ID_SEAT}:=\""+seat+"\", TAG+=\"seat\", TAG+=\"uaccess\"");
+            if(subsystem=="input"&&input.Success)Assign(input.Groups[1].Value);
         }
         foreach(var w in desired)
         {
             var seat=Seat(w.Id);
-            lines.Add("SUBSYSTEM==\"input\", ATTRS{phys}==\""+Physical(w.Id)+"*\", ENV{ID_SEAT}:=\""+seat+"\", TAG+=\"seat\", TAG+=\"uaccess\"");
-            lines.Add("SUBSYSTEM==\"hidraw\", ATTRS{phys}==\""+Physical(w.Id)+"*\", ENV{ID_SEAT}:=\""+seat+"\", TAG+=\"seat\", TAG+=\"uaccess\"");
+            lines.Add("SUBSYSTEM==\"input\", ATTRS{phys}==\""+Physical(w.Id)+"*\", ENV{ID_SEAT}=\""+seat+"\", TAG+=\"seat\", TAG+=\"uaccess\"");
+            lines.Add("SUBSYSTEM==\"hidraw\", ATTRS{phys}==\""+Physical(w.Id)+"*\", ENV{ID_SEAT}=\""+seat+"\", TAG+=\"seat\", TAG+=\"uaccess\"");
             foreach(var gpu in gpus.Where(g=>w.Gpus.Contains(g.Pci)))foreach(var node in (gpu.Cards??[]).Concat(gpu.Nodes))Device(node,seat);
             foreach(var node in allocations.Single(a=>a.WorkloadId==w.Id).Nodes){Device(node,seat);var card=Regex.Match(node,@"^/dev/snd/(?:control|pcm|hw|midi)C(\d+)");if(card.Success)Device("/dev/snd/card"+card.Groups[1].Value,seat);}
         }
         return string.Join('\n',lines.Distinct())+"\n";
+    }
+    internal static string[] ChangedSubsystems(string? previous,string next)
+    {
+        if(previous==next)return [];
+        if(previous==null)return [..subsystems];
+        // Compare the ordered rules for each subsystem, including removed devices.
+        // Older rule files have unqualified paths and need one full refresh.
+        static string? Group(string line)=>subsystems.FirstOrDefault(s=>line.StartsWith("SUBSYSTEM==\""+s+"\",",StringComparison.Ordinal));
+        var before=previous.Split('\n').ToLookup(Group);
+        var after=next.Split('\n').ToLookup(Group);
+        if(!before[null].SequenceEqual(after[null]))return [..subsystems];
+        return subsystems.Where(s=>!before[s].SequenceEqual(after[s])).ToArray();
     }
     static void MarkControllers(Workload[] workloads)
     {
@@ -203,8 +220,9 @@ public static class StationSeats
             {
                 // udev retains properties in its database after a rule disappears.
                 await File.WriteAllTextAsync(Rules,"ENV{ID_SEAT}==\"seat-xur-*\", ENV{ID_SEAT}=\"\"\n");
-                await ReloadDevices();FileCleanup.DeleteIfPresent(Rules);await Run("udevadm",["control","--reload"]);
+                await ReloadDevices(subsystems);FileCleanup.DeleteIfPresent(Rules);await Run("udevadm",["control","--reload"]);
             }
+            pendingRefresh.Clear();
             return [];
         }
         var gpus=await GpuInventory.Observe(probeRuntime:false);var inventory=StationDeviceInventoryReader.Read(gpus);inventory=inventory with {Devices=inventory.Devices.Select(d=>d.Station==null?d:d with{Station=desired.SingleOrDefault(w=>(Physical(w.Id)==d.Station||d.Station.StartsWith(Physical(w.Id)+"/")))?.Id??"unassigned"}).ToArray()};var allocations=StationDevicePolicy.Plan(desired,inventory);
@@ -217,12 +235,13 @@ public static class StationSeats
             var nodes=allocation?.Nodes??[];
             var identities=nodes.Select(StationDeviceAccess.Identity).ToArray();
             var signature=Canonical.Hash(new{session.Graphics,session.Uid,nodes,identities,allocation?.Audio});
-            if(applied.GetValueOrDefault(session.Workload.Id)!=signature)
+            if(!applied.TryGetValue(session.Workload.Id,out var previous) || previous.Signature!=signature)
             {
-                audioChecked.Remove(session.Workload.Id);
+                var audio=AudioSignature(session.Uid,nodes,identities);
+                if(previous.Audio!=audio)audioChecked.Remove(session.Workload.Id);
                 await ApplyBoundary(session,session.Graphics.Concat(nodes).Distinct().ToArray());
                 await new StationDeviceAccess(root:"/var/lib/xur/station-peripheral-access").SetNodes(session.Workload.Id,session.Uid,nodes);
-                applied[session.Workload.Id]=signature;
+                applied[session.Workload.Id]=(signature,audio);
             }
             pads.AddRange(MoonlightPad.Assigned(session.Workload,inventory,nodes,identities));
             }
@@ -243,37 +262,55 @@ public static class StationSeats
             await AudioDefault(session,allocation?.Audio??[],inventory);
         }
         var rules=RulesText(desired,gpus,inventory,allocations,DevicePath);
-        if(!File.Exists(Rules)||File.ReadAllText(Rules)!=rules){Directory.CreateDirectory(Path.GetDirectoryName(Rules)!);await File.WriteAllTextAsync(Rules,rules);await ReloadDevices();}
+        // A successful write does not mean udev applied it. Retry failed
+        // triggers on the next pass, even if the file already matches.
+        pendingRefresh.UnionWith(ChangedSubsystems(File.Exists(Rules)?File.ReadAllText(Rules):null,rules));
+        if(pendingRefresh.Count>0)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Rules)!);
+            await File.WriteAllTextAsync(Rules,rules);
+            await ReloadDevices(subsystems.Where(pendingRefresh.Contains));
+            pendingRefresh.Clear();
+        }
         return pads.ToArray();
     }
     static async Task ApplyBoundary(Session session,string[] nodes)
     {
         var unit="user-"+session.Uid+".slice";
         var folder="/run/systemd/system/"+unit+".d";Directory.CreateDirectory(folder);
-        await File.WriteAllTextAsync(folder+"/50-xur.conf","[Slice]\nDevicePolicy=closed\nDeviceAllow=\n"+string.Join('\n',nodes.Select(d=>"DeviceAllow="+d+" rw"))+"\n");
+        var properties=DeviceProperties(nodes);
+        await File.WriteAllTextAsync(folder+"/50-xur.conf","[Slice]\n"+string.Join('\n',properties)+"\n");
         await Run("systemctl",["daemon-reload"]);
         if(await SystemServices.Active(unit))
-        {
-            await Run("systemctl",["set-property","--runtime",unit,"DevicePolicy=closed","DeviceAllow="]);
-            foreach(var node in nodes)await Run("systemctl",["set-property","--runtime",unit,"DeviceAllow="+node+" rw"]);
-        }
+            await Run("systemctl",["set-property","--runtime",unit,..properties]);
     }
-    static async Task ReloadDevices()
+    // Supply the reset and all retained devices in one systemd request. A
+    // separate reset would temporarily deny access to HDMI and the GPU.
+    internal static string[] DeviceProperties(string[] nodes)=>
+        ["DevicePolicy=closed","DeviceAllow=",..nodes.Select(node=>"DeviceAllow="+node+" rw")];
+    static async Task ReloadDevices(IEnumerable<string> changed)
     {
         await Run("udevadm",["control","--reload"]);
-        foreach(var subsystem in new[]{"drm","input","sound","hidraw"})await Run("udevadm",["trigger","--action=change","--subsystem-match="+subsystem]);
+        foreach(var subsystem in changed)await Run("udevadm",["trigger","--action=change","--subsystem-match="+subsystem]);
         await Run("udevadm",["settle","--timeout=10"]);
     }
+    internal static string AudioSignature(int uid,string[] nodes,string[] identities)=>
+        Canonical.Hash(new{uid,Audio=nodes.Select((node,i)=>new{node,identity=identities[i]}).Where(d=>Subsystem(d.node)=="sound")});
     static async Task AudioDefault(Session session,string[] audio,StationDeviceInventory inventory)
     {
-        var cards=audio.Select(p=>Regex.Match(p,@"^/dev/snd/(?:control|pcm|hw|midi)C(\d+)")).Where(m=>m.Success).Select(m=>m.Groups[1].Value).ToHashSet();
-        if(cards.Count==0)return;
         if(audioChecked.TryGetValue(session.Workload.Id,out var last) && Environment.TickCount64-last<30000)return;
-        string[] Args(params string[] args)=>["-u",StationAccounts.Username(session.Workload),"--","env","XDG_RUNTIME_DIR=/run/user/"+session.Uid,"pactl",..args];
-        var sinks=await Processes.Run("runuser",Args("--format=json","list","sinks"),5);if(sinks.ExitCode!=0)return;
+        Task<ProcessResult> Pactl(string[] args)=>Processes.Run("runuser",["-u",StationAccounts.Username(session.Workload),"--","env","XDG_RUNTIME_DIR=/run/user/"+session.Uid,"pactl",..args],5);
+        if(await EnsureAudioDefault(audio,inventory,Pactl))audioChecked[session.Workload.Id]=Environment.TickCount64;
+    }
+
+    internal static async Task<bool> EnsureAudioDefault(string[] audio,StationDeviceInventory inventory,Func<string[],Task<ProcessResult>> pactl)
+    {
+        var cards=audio.Select(p=>Regex.Match(p,@"^/dev/snd/(?:control|pcm|hw|midi)C(\d+)")).Where(m=>m.Success).Select(m=>m.Groups[1].Value).ToHashSet();
+        if(cards.Count==0)return false;
+        var sinks=await pactl(["--format=json","list","sinks"]);if(sinks.ExitCode!=0)return false;
         try
         {
-            using var doc=JsonDocument.Parse(sinks.Output);
+            using var doc=JsonDocument.Parse(sinks.StandardOutput);
             int Priority(JsonElement sink)
             {
                 var card=sink.GetProperty("properties").GetProperty("alsa.card").ToString();
@@ -281,11 +318,16 @@ public static class StationSeats
                 return device?.UsbId!=null?0:device?.Gpu!=null?1:2;
             }
             var allowed=doc.RootElement.EnumerateArray().Where(s=>!s.TryGetProperty("ports",out var ports)||ports.ValueKind!=JsonValueKind.Array||!ports.EnumerateArray().Any()||ports.EnumerateArray().Any(p=>!p.TryGetProperty("availability",out var a)||a.GetString() is not ("not available" or "no"))).Where(s=>s.TryGetProperty("properties",out var p)&&p.TryGetProperty("alsa.card",out var c)&&cards.Contains(c.ToString())).OrderBy(Priority).Select(s=>(Name:s.GetProperty("name").GetString()!,Rank:Priority(s))).ToArray();
-            if(allowed.Length==0)return;
-            var current=await Processes.Run("runuser",Args("get-default-sink"),5);
-            if(!allowed.Any(s=>s.Name==current.StandardOutput.Trim()&&s.Rank==allowed[0].Rank) &&
-               (await Processes.Run("runuser",Args("set-default-sink",allowed[0].Name),5)).ExitCode!=0)return;
-            audioChecked[session.Workload.Id]=Environment.TickCount64;
-        }catch(JsonException){}
+            if(allowed.Length==0)return false;
+            var current=await pactl(["get-default-sink"]);
+            if(current.ExitCode!=0 || string.IsNullOrWhiteSpace(current.StandardOutput))return false;
+            var name=current.StandardOutput.Trim();
+            // Sunshine selects a virtual output for the stream and restores the
+            // local one on disconnect. It has no ALSA card, so ranking hardware
+            // alone would redirect game audio on a gamepad hotplug or timer tick.
+            if(name is "sink-sunshine-stereo" or "sink-sunshine-surround51" or "sink-sunshine-surround71")return true;
+            if(allowed.Any(s=>s.Name==name&&s.Rank==allowed[0].Rank))return true;
+            return (await pactl(["set-default-sink",allowed[0].Name])).ExitCode==0;
+        }catch(JsonException){return false;}
     }
 }

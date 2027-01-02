@@ -129,7 +129,7 @@ await TimezoneTests.Run(Check);
 await NtpTests.Run(Check);
 await PrepSettingsTests.Run(Check);
 await RecoveryBackupTests.Run(Check);
-StationDeviceTests.Run(Check);
+await StationDeviceTests.Run(Check);
 ContainerTests.Run(Check);
 BootMediaTests.Run(Check);
 await HostFilesystemTests.Run(Check);
