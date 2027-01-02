@@ -194,10 +194,10 @@ Check(Xur.Agent.SystemMonitor.Managed("xur-workload-example.service") && !Xur.Ag
 var longOutput=string.Join('\n',Enumerable.Range(0,1000).Select(n=>$"Log line {n}"));
 var frame=LocalConsole.Frame("Status",longOutput,80,25);
 Check(frame.Contains('╭') && frame.Contains('╰'),"Spectre.Console renders the bounded menu panels");
-Check(frame.Contains("6 Updates") && frame.Contains("7 Power") && !frame.Contains('\n'),"Long output cannot scroll the fixed menu off screen");
+Check(frame.Contains("4 System") && frame.Contains("5 Power") && !frame.Contains('\n'),"Long output cannot scroll the fixed menu off screen");
 Check(LocalConsole.Frame("Status",longOutput,80,25,1)!=frame,"Console content supports bounded pagination");
 var highlighted=LocalConsole.Frame("Status","Access code: ABC-DEF",80,25,selectedOption:2);
-Check(highlighted.Contains("\x1b[7m") && System.Text.RegularExpressions.Regex.IsMatch(highlighted,@"\x1b\[7m[^\x1b]*> 3 Network settings[^\x1b]*\x1b\[0m"),"Entire selected row is highlighted");
+Check(highlighted.Contains("\x1b[7m") && System.Text.RegularExpressions.Regex.IsMatch(highlighted,@"\x1b\[7m[^\x1b]*> 3 Network & login[^\x1b]*\x1b\[0m"),"Entire selected row is highlighted");
 var terminalRows=System.Text.RegularExpressions.Regex.Split(highlighted,@"\x1b\[\d+;1H").Skip(1).Select(LocalConsole.Clean).ToArray();
 Check(terminalRows.Length==25 && terminalRows.All(row=>row.Length==80 && row.StartsWith("    ") && row.EndsWith("    ")) && terminalRows.Take(2).Concat(terminalRows.TakeLast(2)).All(row=>string.IsNullOrWhiteSpace(row)),"Console content leaves five-percent margins on all four edges");
 Check(LocalConsole.Clean("safe\x1b[2J\x1b[Htext")=="safetext","Log control sequences cannot erase the console window");

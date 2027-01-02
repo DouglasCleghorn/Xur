@@ -4,7 +4,7 @@ using Xur.Domain;
 
 namespace Xur.Control;
 
-public record ConsoleOption(char Key,string Label,bool Enabled=true)
+public record ConsoleOption(char Key,string Label,bool Enabled=true,string? Command=null)
 {
     public string Display => Label+(Enabled ? "" : " (unavailable)");
 }
@@ -14,7 +14,7 @@ public record ConsoleScreen(string Id,string Title,string Body,ConsoleOption[] O
 public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bool local=false,HttpClient? setupClient=null)
 {
     readonly SemaphoreSlim gate=new(1,1);
-    readonly ConsoleNetwork network=new(client,local);
+    readonly ConsoleNetwork network=new(client,local,overview:local?null:LocalConsole.NetworkText);
     readonly ConsoleComputerName computerName=new(client,local);
     readonly ConsoleSetup setup=new(setupClient??client,installer);
     readonly ConsoleProfiles profiles=new(setupClient??client);
@@ -22,13 +22,14 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
     public bool StartingClient=>view=="thin-clients" && thinClients.Starting;
     public static string? RootView(char key)=>key switch
     {
-        'f'=>"profiles",'c'=>"thin-clients",'u'=>"updates",'j'=>"network",
-        'm'=>"computer-name",'i'=>"setup",'w'=>"power",_=>null
+        'c'=>"thin-clients",'f'=>"profiles",'a'=>"network-login",'s'=>"system",
+        'j'=>"network",'i'=>"setup",'w'=>"power",_=>null
     };
     readonly ConsoleDisplays displays=new(client,local);
     readonly ConsoleUpdateSchedule schedule=new(client,local);
     public string ProfileTrigger {get=>profiles.Trigger;set=>profiles.Trigger=value;}
     string view="updates",notice="",power="",returnView="power";
+    string entry="",hardware="";
     ApplicationUpdateStatus? application;
     OsUpdateStatus? os;
     UpdateAllStatus? all;
@@ -44,6 +45,9 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
             if(view=="computer-name")return computerName.Screen;
             if(view=="setup")return setup.Screen;
             if(view=="network")return network.Screen;
+            if(view=="system")return new("system","System","Server: "+Environment.MachineName,
+                [new('u',"Updates"),new('m',"Server name"),new('h',"Hardware"),new('l',"Logs",Command:"logs"),new('0',"Back to menu")]);
+            if(view=="hardware")return new("hardware","Hardware",hardware,[new('0',"Back to System")]);
             if(view=="profiles")return profiles.Screen;
             if(view=="thin-clients")return thinClients.Screen;
             if(view=="displays")return displays.Screen;
@@ -54,7 +58,8 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
                 case "power":
                     title="Power";body="Rebooting or shutting down stops all running workstations and AI services.";
                     if(Busy)body+="\nWait for the current update to finish.";
-                    options.AddRange([new('r',"Reboot",!Busy),new('s',"Shut down",!Busy),new('d',"Display power / CEC screen off"),new('0',"Back to menu")]);
+                    options.AddRange([new('r',"Reboot",!Busy),new('s',"Shut down",!Busy),new('0',"Back to menu")]);
+                    options.Insert(installer?2:0,new('d',installer?"Display power / CEC screen off":"Display power (CEC)"));
                     break;
                 case "confirm":
                     title=power=="reboot" ? "Confirm reboot" : "Confirm shut down";
@@ -104,7 +109,7 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
                         if(RebootRequired)options.Add(new('r',"Reboot to finish",Ready));
                         options.Add(new('v',"Refresh status"));
                     }
-                    options.Add(new('0',"Back to menu"));
+                    options.Add(new('0',entry=="system"?"Back to System":"Back to menu"));
                     break;
             }
             if(view is "application" or "os" && Busy)body+="\nAn update is running. Actions will be available when it finishes.";
@@ -119,11 +124,13 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
     }
     string Channel => application==null?"Channel unavailable":application.Development?"Local build testing":application.Channel;
 
-    public async Task Open(string target)
+    public async Task Open(string target,string? parent=null)
     {
         await gate.WaitAsync();try
         {
-            view=target;Closed=false;notice="";
+            entry=parent??target;view=target;Closed=false;notice="";
+            if(view=="system")return;
+            if(view=="network-login"){view="network";await network.Open(includeLogin:true);return;}
             if(view=="computer-name"){await computerName.Open();return;}
             if(view=="setup"){await setup.Open();return;}
             if(view=="network"){await network.Open();return;}
@@ -142,7 +149,7 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
             if(Closed)return;
             await (view switch
             {
-                "computer-name"=>Task.CompletedTask,
+                "computer-name" or "system" or "hardware"=>Task.CompletedTask,
                 "setup"=>setup.Refresh(),
                 "network"=>network.Refresh(),
                 "profiles"=>profiles.Refresh(),
@@ -176,7 +183,30 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
         {
             if(Closed)return;
             if(view=="setup"){await setup.Select(key);Closed=setup.Closed;return;}
-            if(view=="computer-name"){computerName.Select(key);Closed=computerName.Closed;return;}
+            if(view=="computer-name")
+            {
+                computerName.Select(key);
+                if(computerName.Closed && entry=="system")view="system";
+                else if(computerName.Closed && entry=="network-login")view="network";
+                else Closed=computerName.Closed;
+                return;
+            }
+            if(view=="system")
+            {
+                switch(key)
+                {
+                    case '0':Closed=true;break;
+                    case 'u':view="updates";notice="";await ReadStatus();break;
+                    case 'm':view="computer-name";await computerName.Open();break;
+                    case 'h':
+                        view="hardware";
+                        var details=await Read<Hardware>("hardware");
+                        hardware=string.IsNullOrWhiteSpace(details?.Pci)?"Hardware details unavailable. Go back and try again.":LocalConsole.Clean(details.Pci);
+                        break;
+                }
+                return;
+            }
+            if(view=="hardware"){if(key=='0')view="system";return;}
             if(view=="network"){await network.Select(key);Closed=network.Closed;return;}
             if(view=="profiles")
             {
@@ -204,6 +234,7 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
             {
                 if(view=="confirm")view=returnView;
                 else if(view is "application" or "os")view="updates";
+                else if(view=="updates" && entry=="system")view="system";
                 else Closed=true;
                 return;
             }
@@ -252,4 +283,5 @@ public sealed class ConsoleMaintenance(HttpClient client,bool installer=false,bo
         }catch(JsonException){}
         return $"Action failed (HTTP {(int)response.StatusCode}). Refresh status or review the logs.";
     }
+    record Hardware(string Pci);
 }

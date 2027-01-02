@@ -10,7 +10,7 @@ public sealed class ConsoleComputerName(HttpClient client,bool local=false)
     bool saved;
     public bool Saved=>saved;
     public bool Closed {get;private set;}
-    public ConsoleScreen Screen=>new("computer-name"+(saved?"-saved":""),"Server name",message,[new('0',saved?"Back to menu":"Skip for now")],saved?null:current,InputLabel:"Server name");
+    public ConsoleScreen Screen=>new("computer-name"+(saved?"-saved":""),"Server name",message,[new('0',saved?"Back":"Skip for now")],saved?null:current,InputLabel:"Server name");
     public async Task Open()
     {
         Closed=false;saved=false;message=Prompt;

@@ -31,7 +31,8 @@ with tempfile.TemporaryDirectory(dir=evidence,prefix='console-') as temp:
                 if poll_reads>=2:
                     all_status['operation']={'id':'poll','stage':'Complete','message':'Background refresh observed','updated':0,'results':[]}
                     refreshed.set()
-            body={'/local/displays':display_status,'/local/computer-name':{'name':'xur','configured':False},'/local/network/wifi':wifi_status,'/local/network/settings':network_status,'/local/status':{'installer':installer},'/local/updates':os_status,'/local/application-updates':app_status,'/local/update-all':all_status}.get(self.path)
+            body={'/local/console-home':'Server: tv-box','/local/logs':'Console log fixture','/local/hardware':{'pci':'Hardware fixture\nSecond device'},
+                  '/local/displays':display_status,'/local/computer-name':{'name':'xur','configured':False},'/local/network/wifi':wifi_status,'/local/network/settings':network_status,'/local/status':{'installer':installer},'/local/updates':os_status,'/local/application-updates':app_status,'/local/update-all':all_status}.get(self.path)
             self.reply(200 if body is not None else 404,body or {})
         def do_POST(self):
             global network_payload,wifi_payload,server_name
@@ -86,17 +87,21 @@ with tempfile.TemporaryDirectory(dir=evidence,prefix='console-') as temp:
         finally:
             if process.poll() is None:process.kill();process.communicate()
     try:
-        output=run('6\n1\n0\n7\n1\n0\n2\n2\n0\n0\n')
+        output=run('3\n1\n0\n4\n3\n0\n4\n0\n0\n')
+        assert 'Server: tv-box' in output and '1. Thin clients' in output and '3. Network & login' in output and 'Local setup' not in output, output
+        assert posts==['/local/qr'] and 'Hardware fixture' in output and 'Console log fixture' in output, output
+        posts.clear()
+        output=run('4\n1\n1\n0\n0\n5\n2\n0\n3\n2\n0\n0\n')
         assert 'Update All' in output and 'nightly' in output and 'Update checks finished.' in output, output
         assert 'Confirm reboot' in output and 'Confirm shut down' in output, output
         assert posts==['/local/update-all/start','/local/poweroff'],posts
         posts.clear()
-        output=run('7\n3\n1\n1\n2\n0\n0\n0\n0\n')
+        output=run('5\n1\n1\n1\n2\n0\n0\n0\n0\n')
         assert 'Example TV' in output and 'CEC command acknowledged. Workloads keep running.' in output, output
         assert posts==['/local/displays/power','/local/displays/power'],posts
         assert [(p['id'],p['action'],p['consoleOnly']) for p in display_payloads]==[('console-tv','off',True),('console-tv','on',True)],display_payloads
         posts.clear()
-        output=run('6\n3\n3\n0\n2\n2\n0\n0\n0\n')
+        output=run('4\n1\n3\n3\n0\n2\n2\n0\n0\n0\n0\n')
         assert 'Enable automatic updates' in output and 'Signature verification failed.' in output, output
         assert posts==['/local/updates/disable','/local/application-updates/update'],posts
         output=run(args=('update-all','status','--json'));assert json.loads(output)['operation']['stage']=='Complete'
@@ -104,16 +109,16 @@ with tempfile.TemporaryDirectory(dir=evidence,prefix='console-') as temp:
         polling=True
         process=subprocess.Popen([sdk,str(binary)],env=dict(os.environ,XUR_RUN=temp),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
-            process.stdin.write('6\n');process.stdin.flush()
+            process.stdin.write('4\n1\n');process.stdin.flush()
             assert refreshed.wait(12),'Status did not refresh while the text menu waited for input'
-            output,error=process.communicate('0\n0\n',timeout=10)
+            output,error=process.communicate('0\n0\n0\n',timeout=10)
             assert process.returncode==0,error
             assert 'Background refresh observed' in output, output
         finally:
             if process.poll() is None:process.kill();process.communicate()
         polling=False
         posts.clear()
-        output=run('3\n1\n1\n2\n192.0.2.20/24\n0\n3\n1\n0\n0\n')
+        output=run('3\n3\n1\n1\n2\n192.0.2.20/24\n0\n3\n1\n0\n0\n0\n')
         assert posts==['/local/network/settings','/local/network/keep'],posts
         assert network_payload['interface']=='eno1' and network_payload['macAddress']=='02:00:00:00:00:10'
         assert network_payload['ipv4']['addresses']==['192.0.2.20/24'] and network_payload['ipv6']['method']=='auto'
@@ -126,7 +131,7 @@ with tempfile.TemporaryDirectory(dir=evidence,prefix='console-') as temp:
         wifi_status['adapters'].append(wifi_status['adapters'][0]|{'interface':'wlan1'})
         output=wifi_run('3\n2\n2\n','1\nfixture wifi password\n0\n0\n0\n0\n')
         assert wifi_payload['interface']=='wlan1' and 'Choose a Wi-Fi adapter' in output
-        output=run('8\nliving-room\n0\n0\n')
+        output=run('4\n2\nliving-room\n0\n0\n0\n')
         assert server_name=='living-room' and 'Server name saved' in output
         installer=True;posts.clear()
         output=run('5\n1\n0\n0\n0\n')

@@ -58,10 +58,11 @@ public sealed class DisplayConsoles(string directory,string runDirectory,
                 ? (w, h) : (0, 0);
         });
 
-    // Unifont scales in whole 16px steps. Retain at least 120 columns and 45 rows
-    // on larger displays; cloned outputs share the smallest connected screen.
+    // Scale 8x16 Unifont cells in whole steps. Keep at least 120x33 cells
+    // when enlarging the text, including on the smallest cloned output.
     public static int FontSize(IEnumerable<string> modes) => ModeSizes(modes)
-        .Select(size => 16 * Math.Clamp(Math.Min(size.Width/960, size.Height/720), 1, 8)).DefaultIfEmpty(16).Min();
+        .Select(size => 16 * Math.Clamp(Math.Min(size.Width / (8 * 120), size.Height / (16 * 33)), 1, 8))
+        .DefaultIfEmpty(16).Min();
     public static int DisplayFontSize(string card,IEnumerable<string> displays,string sysRoot="/sys") =>
         FontSize(PreferredModes(card, displays, sysRoot));
     internal static IEnumerable<string> PreferredModes(string card,IEnumerable<string> displays,string sysRoot)

@@ -1,14 +1,22 @@
 # Console menu
 
-The installed console offers **Status and login**, **Tailscale QR**, **Network settings**,
-**Hardware**, **Logs**, **Updates**, **Power**, **Server name**, **Local setup**,
-**Switch profile**, and **Thin clients**.
+The installed console and interactive `xur` command show the server name, web
+manager addresses and login details above five choices. The loaded profile
+appears when local profile access is enabled.
+
+| Key | Menu | Available actions |
+| --- | --- | --- |
+| 1 | **Thin clients** | Moonlight, Steam Link, Start on boot |
+| 2 | **Switch profile** | Choose a saved profile or unload all workloads |
+| 3 | **Network & login** | Tailscale QR, Wi-Fi, Wired network |
+| 4 | **System** | Updates, Server name, Hardware, Logs |
+| 5 | **Power** | Display power (CEC), Reboot, Shut down |
+
 The installer offers **Setup and installation**, **Network settings**, **Hardware**,
 **Logs**, and **Power**. Web management and Tailscale begin after installation.
-The physical/serial console and the interactive `xur` command share the update
-and power screens.
-Under **Power → Display power / CEC screen off**, choose a console display and
-send **CEC screen off** or **CEC screen on**. Workloads keep running; the first
+
+Under **Power → Display power (CEC)**, choose a console display and
+send **CEC screen off** or **CEC screen on**. Workloads keep running. The first
 controller action or key wakes a display put in standby through Xur. See
 [display sleep and HDMI-CEC](display-power.md) for adapter requirements.
 
@@ -130,7 +138,7 @@ or remove the link. Revoke manual pairings separately on the gaming PC.
 
 ## Updates
 
-**Updates** shows installed versions, the selected Xur channel, and the latest
+**System → Updates** shows installed versions, the selected Xur channel, and the latest
 Update All progress and results. Choose **Update All** to check and stage OS
 updates, then check and update Xur. Each component reports its own result, even
 if the other fails. The job survives manager restarts. It never reboots
@@ -171,14 +179,16 @@ interactive menus. Update All's local HTTP routes are `GET /local/update-all`
 and `POST /local/update-all/start`, available only through the root-private
 control socket. Update routes reject installer mode.
 
-**Network settings** edits wired IPv4/IPv6 addresses, gateway and DNS, with a
+## Wired network
+
+**Network & login → Wired network** edits IPv4/IPv6 addresses, gateway and DNS, with a
 two-minute keep/revert window. See [networking and answer YAML](answer-file.md).
 
 ## Initial server setup
 
 The initial setup boot prompts for the **server name**. Enter a hostname using
 letters, numbers and hyphens, then save. It persists through installation and
-later boots. Escape skips the prompt for now; **Server name** lets you set or
+later boots. Escape skips the prompt for now. **System → Server name** lets you set or
 change it later. Saving the name is required before disk approval. New Tailscale enrollment uses the saved name, and renaming an
 already-enrolled server updates its advertised Tailscale name when available.
 Disk installation still requires its own explicit approval.
@@ -195,7 +205,8 @@ you change the Wi-Fi connection used by your browser, reconnect at the new addre
 and refresh to check its status. Wi-Fi setup uses the same saved profiles and
 failure recovery as the console.
 
-Choose **Network settings → Wi-Fi setup**. With one adapter, Xur opens the nearby
+Choose **Network & login → Wi-Fi** after installation or **Network settings →
+Wi-Fi setup** on the installer. With one adapter, Xur opens the nearby
 network list directly. With multiple adapters, choose the interface first. If
 Wi-Fi is off, select **Enable Wi-Fi**; hardware airplane-mode switches must be
 unblocked on the machine.
@@ -216,17 +227,18 @@ for wired IP configuration; Wi-Fi credentials are entered in this menu.
 
 ## Display behavior
 
-The console uses larger text on high-resolution screens: 32-pixel glyphs at
-2560×1440 and 48-pixel glyphs at 3840×2160. Cloned displays on one GPU use the
-smallest screen's size so the menu and QR remain visible.
+The physical console uses 16-pixel text at 720p, 32-pixel text at 1080p and
+1440p, and 64-pixel text at 4K. Cloned displays on one GPU use a size that
+fits the smallest screen. Serial terminals keep their own font settings.
 
-The Serve login QR appears automatically when enrollment completes, without
-leaving and reopening the screen. Display clients check for changes every
-100 ms, reuse unchanged frames, and redraw only changed rows. Serial writes run
-outside the menu lock so a slow serial terminal does not hold up local input.
+When enrollment completes, the status screen shows the Serve login QR if
+there's room. Choose **Network & login → Tailscale QR** to open it on its own screen.
+Display clients check for changes every 100 ms, reuse unchanged frames, and
+redraw only changed rows. Serial writes run outside the menu lock so a slow
+serial terminal does not hold up local input.
 
-**Logs** stays on the menu's input terminal. Choose **Back to menu**, press Enter,
-or press Escape / 0 to return; PgUp/PgDn scroll the log. The separate Alt+F2 log
+**System → Logs** stays on the menu's input terminal. Press Enter, Escape or 0
+to return to **System**. PgUp/PgDn scroll the log. The separate Alt+F2 log
 terminal also accepts Enter or Escape to switch back to the menu.
 
 Tailscale connection and HTTPS proxy status are shown separately. Xur checks and

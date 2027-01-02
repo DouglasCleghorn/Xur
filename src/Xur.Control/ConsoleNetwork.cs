@@ -3,10 +3,10 @@ using System.Text.Json;
 using Xur.Domain;
 namespace Xur.Control;
 
-public sealed class ConsoleNetwork(HttpClient client,bool local=false,bool setup=false)
+public sealed class ConsoleNetwork(HttpClient client,bool local=false,bool setup=false,Func<string>? overview=null)
 {
     readonly ConsoleWifi wifi=new(client,local);
-    bool wifiOpen;
+    bool wifiOpen,includeLogin;
     NetworkSettingsStatus? status;
     NetworkConfiguration? draft;
     string view="list",editField="",notice="";
@@ -22,9 +22,18 @@ public sealed class ConsoleNetwork(HttpClient client,bool local=false,bool setup
         {
             if(wifiOpen)return setup&&wifi.Connected&&wifi.Screen.Id=="wifi-networks"?wifi.Screen with{Options=[new('c',"Continue to disk selection"),..wifi.Screen.Options]}:wifi.Screen;
             var options=new List<ConsoleOption>();string title,body;string? input=null;
+            if(view=="home")
+            {
+                var pending=status?.Pending?.Stage is "Applying" or "Confirm";
+                body=overview?.Invoke()??(status==null?"Wired network status unavailable.":string.Join('\n',status.Devices.Select(d=>d.Interface+": "+string.Join(", ",d.Addresses))));
+                if(pending)body="Open Wired network to keep or revert the pending change.\n\n"+body;
+                else if(body.Length==0)body="Use Tailscale QR to connect this server or open the web manager.";
+                return new("network-home","Network & login",body,
+                    [new('q',"Tailscale QR",Command:"qr"),new('w',"Wi-Fi",!pending),new('j',"Wired network"),new('0',"Back to menu")]);
+            }
             if(view=="list")
             {
-                title="Network settings";body=status==null?"Could not load wired adapters. Refresh to retry.":"Select a wired adapter. Settings persist after reboot and installation.\n"+string.Join('\n',status.Devices.Select(d=>d.Interface+": "+string.Join(", ",d.Addresses)));
+                title=includeLogin?"Wired network":"Network settings";body=status==null?"Could not load wired adapters. Refresh to retry.":"Select a wired adapter. Settings persist after reboot and installation.\n"+string.Join('\n',status.Devices.Select(d=>d.Interface+": "+string.Join(", ",d.Addresses)));
                 var busy=status?.Pending?.Stage is "Applying" or "Confirm";
                 if(status?.Pending is {} pending)
                 {
@@ -33,7 +42,8 @@ public sealed class ConsoleNetwork(HttpClient client,bool local=false,bool setup
                 }
                 if(status!=null)for(var i=0;i<status.Devices.Length;i++)options.Add(new((char)(256+i),status.Devices[i].Interface+" · "+status.Devices[i].MacAddress,status.Devices[i].Editable&&!busy));
                 if(setup)options.Insert(0,new('c',"Continue to disk selection",status!=null&&!busy));
-                options.AddRange([new('w',"Wi-Fi setup",!busy),new('v',"Refresh status"),new('0',setup?"Back to server name":"Back to menu")]);
+                if(!includeLogin)options.Add(new('w',"Wi-Fi setup",!busy));
+                options.AddRange([new('v',"Refresh status"),new('0',setup?"Back to server name":includeLogin?"Back to Network & login":"Back to menu")]);
             }
             else if(view=="adapter")
             {
@@ -58,7 +68,11 @@ public sealed class ConsoleNetwork(HttpClient client,bool local=false,bool setup
             return new("network-"+view+(view=="editField"?"-"+editField:""),title,body,options.ToArray(),input);
         }
     }
-    public async Task Open(){wifiOpen=false;Closed=false;Completed=false;view="list";notice="";await Refresh();}
+    public async Task Open(bool includeLogin=false)
+    {
+        this.includeLogin=includeLogin;
+        wifiOpen=false;Closed=false;Completed=false;view=includeLogin?"home":"list";notice="";await Refresh();
+    }
     public async Task Refresh()
     {
         if(wifiOpen){await wifi.Refresh();return;} // Complete a pending scan without reordering existing choices.
@@ -79,15 +93,21 @@ public sealed class ConsoleNetwork(HttpClient client,bool local=false,bool setup
         var option=Screen.Options.FirstOrDefault(o=>o.Key==key);if(option?.Enabled!=true)return;notice="";
         if(key=='0')
         {
-            if(view=="list")Closed=true;
+            if(view=="home" || (view=="list" && !includeLogin))Closed=true;
+            else if(view=="list")view="home";
             else if(view=="adapter")view="list";
             else if(view=="editField")view="family";
             else view="adapter";
             return;
         }
+        if(key=='w'){wifiOpen=true;await wifi.Open(includeLogin?"Back to Network & login":"Back to network settings");return;}
+        if(view=="home")
+        {
+            if(key=='j'){view="list";await Refresh();}
+            return;
+        }
         if(view=="list")
         {
-            if(key=='w'){wifiOpen=true;await wifi.Open();return;}
             if(key=='v'){await Refresh();return;}
             if(key is 'k' or 'r'){await Send("/network/"+(key=='k'?"keep":"revert"),new NetworkChangeRequest(status!.Pending!.Id));return;}
             var device=status!.Devices[key-256];draft=new(device.Interface,device.MacAddress,device.Ipv4,device.Ipv6);view="adapter";return;

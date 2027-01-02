@@ -57,8 +57,8 @@ static class ConsoleIdleTests
             check(Input('\r')=='y',"A second Enter can return the previously selected action after wake");
 
             LocalConsole.Status(appliance,auth);clock.Ticks+=TimeSpan.FromMinutes(10).Ticks;
-            Input('5');check(!Blank()&&LocalConsole.DiagnosticSnapshot().Selected==0,"The first option-number key wakes without selecting Logs");
-            Input('5');check(LocalConsole.DiagnosticSnapshot().Selected==4&&Input('\r')=='5',"The next option-number and Enter follow the normal Logs input path");
+            Input('5');check(!Blank()&&LocalConsole.DiagnosticSnapshot().Selected==0,"The first option-number key wakes without selecting Power");
+            Input('5');check(LocalConsole.DiagnosticSnapshot().Selected==4&&Input('\r')=='w',"The next option-number and Enter follow the normal Power input path");
             LocalConsole.OpenLogs();clock.Ticks+=TimeSpan.FromMinutes(10).Ticks;
             LocalConsole.UpdateLogs("Newest log while asleep");LocalConsole.Refresh();check(Blank(),"New log output cannot repaint an idle Logs screen");
             Input('\x1b');

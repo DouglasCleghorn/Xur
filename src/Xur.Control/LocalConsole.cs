@@ -33,7 +33,9 @@ public static class LocalConsole
     static bool serialLogs;
     static bool enrollmentView;
     static int page;
-    static int selection;
+    static int selection,rootSelection;
+    static readonly Dictionary<string,char> SectionSelections=[];
+    static string? loadedProfile;
     static ConsoleScreen? maintenance;
     static OsUpdateWindow? updateWindow;
     public static void UpdateWindow(OsUpdateWindow? window)
@@ -48,7 +50,7 @@ public static class LocalConsole
     {
         if(updateWindow==null)return text;
         var message=Components.UpdateWindowNotice.Message(updateWindow);
-        return text.Contains(message,StringComparison.Ordinal)?text:message+"\nOpen Updates to skip this window.\n\n"+text;
+        return text.Contains(message,StringComparison.Ordinal)?text:message+"\nOpen System > Updates to skip this window.\n\n"+text;
     }
     static string textBuffer="";static bool replaceText;
     static long textGeneration;
@@ -72,7 +74,7 @@ public static class LocalConsole
         lock(Sync)
         {
             var screen=view=="maintenance"?maintenance:null;
-            var options=screen?.Options ?? Options.Select((label,i)=>new ConsoleOption(RootKey(i,appliance?.Installer==true),label)).ToArray();
+            var options=screen?.Options ?? Root(appliance?.Installer==true);
             if(view is "logs" or "qr")options=[new('0',"Back to menu")];
             var snapshot=new ConsoleDiagnosticSnapshot("",screen?.Id??view,title,
                 (DiagnosticsActive?InstallerDiagnosticWarning.Banner+"\n":"")+Redaction.Logs(UpdateNotice(screen?.Body??(view=="logs"?logs:body))),
@@ -122,15 +124,17 @@ public static class LocalConsole
         else if(character is >= ' ' and <= '~' && textBuffer.Length<(maintenance?.Secret==true?64:1024)){textBuffer=(replaceText?"":textBuffer)+character;replaceText=false;return true;}
         return previous!=textBuffer;
     }
-    public static string[] RootOptions(bool installer=false) => installer
-        ? ["Setup and installation", "Network settings", "Hardware", "Logs", "Power"]
-        : ["Status and login", "Tailscale QR", "Network settings", "Hardware", "Logs", "Updates", "Power", "Server name", "Local setup", "Switch profile", "Thin clients"];
+    static readonly ConsoleOption[] InstalledMenu=[new('c',"Thin clients"),new('f',"Switch profile"),new('a',"Network & login"),new('s',"System"),new('w',"Power")];
+    static readonly ConsoleOption[] InstallerMenu=[new('i',"Setup and installation"),new('j',"Network settings"),new('4',"Hardware"),new('5',"Logs"),new('w',"Power")];
+    static ConsoleOption[] Root(bool installer)=>installer?InstallerMenu:InstalledMenu;
+    public static string[] RootOptions(bool installer=false)=>Root(installer).Select(o=>o.Label).ToArray();
+    public static bool IsRootKey(char key,bool installer)=>Root(installer).Any(o=>o.Key==key);
     static string[] Options => RootOptions(appliance?.Installer==true);
     static string[] CurrentOptions => view=="maintenance" ? maintenance!.Options.Select(o=>o.Display).ToArray() : Options;
     public static bool ViewingMaintenance { get {lock(Sync)return view=="maintenance";} }
     static bool Plain => Environment.GetEnvironmentVariable("XUR_CONSOLE") == "stdio";
     public static string Menu(bool installer=false) => "\n"+string.Join('\n',RootOptions(installer).Select((label,i)=>$"{i+1}. {label}"))+"\n0. Exit\nSelection: ";
-    public static char RootKey(int index,bool installer=false) => (installer ? "ij45w" : "12j45uwmifc")[index];
+    public static char RootKey(int index,bool installer=false)=>Root(installer)[index].Key;
 
     public static async Task Start(Appliance app, Bootstrap auth)
     {
@@ -153,13 +157,15 @@ public static class LocalConsole
             if(stations.ExitCode!=0 || string.IsNullOrWhiteSpace(stations.Output))await Processes.Run("chvt",["3"],3);
         } catch { }
     }
+    internal static void SetProfile(string? name){lock(Sync)loadedProfile=name==null?null:Clean(name).Replace('\n',' ');}
+    internal static string Home(){lock(Sync)return UpdateNotice(StatusText());}
     static string StatusText() => appliance==null || bootstrap==null ? "Starting" :
         appliance.Installer?"Set up this server locally. Choose Setup and installation, or run xur setup.\n\nWeb management and Tailscale become available after installation and reboot.\n\n"+InstallerAppStatus.Message(appliance.RunDirectory):
-        "Server: "+Environment.MachineName+"\n\n"+
-        (bootstrap.AccountConfigured ? "Sign in:\n  User: "+bootstrap.Username+"\n  Use your password in the web manager." : "Create the administrator account in the web manager.\n  Access code: "+bootstrap.DisplayCode)+
-        "\n\nWeb manager:\n"+WebAddresses(appliance.Urls())+
-        "\n\nTailscale: "+appliance.TailscaleState+(appliance.TailUrl.Length>0?"\n  "+appliance.TailUrl:"")+"\n"+appliance.TailServeStatus+
-        (appliance.Installer?"\n\n"+InstallerAppStatus.Message(appliance.RunDirectory):"");
+        "Server: "+Environment.MachineName+(loadedProfile==null?"":"\nLoaded profile: "+loadedProfile)+
+        (bootstrap.AccountConfigured?"":"\n\nCreate the administrator account in the web manager.\n  Access code: "+bootstrap.DisplayCode)+
+        "\n\nWeb manager\n"+WebAddresses(appliance.Urls())+(appliance.TailServeReady?"\n  "+appliance.TailUrl:"")+
+        (bootstrap.AccountConfigured?"\n\nSign in as "+bootstrap.Username+" with your password.":"")+
+        "\n\nTailscale: "+appliance.TailscaleState+"\n"+appliance.TailServeStatus;
     public static string WebAddresses(string[] urls) => urls.Length==0 ? "  Waiting for network addresses (DHCP / Tailscale)..." : string.Join('\n',urls.Select(u=>"  "+u));
     static string lastQrUrl="";static string[] serveQr=[];
     static string[] ServeQr()
@@ -169,12 +175,13 @@ public static class LocalConsole
     }
     static bool ConnectedQr=>appliance?.TailServeReady==true&&appliance.TailUrl.Length>0;
     static string QrText()=>ConnectedQr?string.Join('\n',ServeQr()):appliance?.TailscaleState=="Running"?appliance.TailServeStatus+"\nUse the LAN HTTPS address while this reconnects.":qr.Length==0?"Connecting to Tailscale…":qr;
-    static string NetworkText() => appliance==null ? "Starting" : string.Join("\n\n",appliance.Network().Select(n=>n.Name+" · "+n.State+"\n"+(n.Addresses.Length==0?"  Waiting for an address":string.Join('\n',n.Addresses.Select(a=>"  "+a)))))+"\n\nTailscale: "+appliance.TailscaleState+"\n"+appliance.TailUrl;
+    internal static string NetworkText() => appliance==null ? "Starting" : string.Join("\n\n",appliance.Network().Select(n=>n.Name+" · "+n.State+"\n"+(n.Addresses.Length==0?"  Waiting for an address":string.Join('\n',n.Addresses.Select(a=>"  "+a)))))+"\n\nTailscale: "+appliance.TailscaleState+"\n"+appliance.TailUrl;
     public static void OpenNetwork()
     { lock(Sync) {view="network";title="IP addresses · live";body=NetworkText();serialLogs=false;page=0;Render();} }
-    public static void Status(Appliance app, Bootstrap auth)
+    public static void Status(Appliance app, Bootstrap auth,bool restoreSelection=false)
     {
-        lock(Sync) { appliance=app; bootstrap=auth; view="status"; title="Status and login"; serialLogs=false; page=0; selection=0;
+        lock(Sync) { appliance=app; bootstrap=auth; view="status"; title="Status and login"; serialLogs=false; page=0;
+            selection=restoreSelection&&!app.Installer?rootSelection:0;maintenance=null;SectionSelections.Clear();
             body=StatusText(); Render(); }
     }
     public static void Refresh()
@@ -188,7 +195,7 @@ public static class LocalConsole
     static void RefreshLiveContent()
     {
         if(view=="qr"&&enrollmentView&&appliance?.TailscaleState=="Running")
-        {view="status";title="Status and login";serialLogs=false;page=0;selection=0;enrollmentView=false;qr="";}
+        {view="status";title="Status and login";serialLogs=false;page=0;selection=0;enrollmentView=false;qr="";maintenance=null;SectionSelections.Clear();}
         if(view=="status")body=StatusText();
         if(view=="network")body=NetworkText();
         if(view=="qr"&&ConnectedQr)title="Scan to open Xur";
@@ -210,13 +217,20 @@ public static class LocalConsole
             if(action==ConsoleKeyAction.Enter)
             {
                 if(view=="qr" || serialLogs)return '0';
-                if(view=="maintenance")return maintenance!.Options[selection].Enabled ? maintenance.Options[selection].Key : null;
+                if(view=="maintenance")
+                {
+                    var option=maintenance!.Options[selection];
+                    if(!option.Enabled)return null;
+                    if(maintenance.Id is "system" or "network-home" or "power")SectionSelections[maintenance.Id]=option.Key;
+                    return option.Key;
+                }
                 return RootKey(selection,appliance?.Installer==true);
             }
             if(action==ConsoleKeyAction.Back)return '0';
             if(view=="qr")return null; // Its single selectable action is Back to menu.
             if(action==ConsoleKeyAction.PageDown)return 'n';
             if(action==ConsoleKeyAction.PageUp)return 'p';
+            if(serialLogs)return null;
             if(action==ConsoleKeyAction.Up)selection=(selection+CurrentOptions.Length-1)%CurrentOptions.Length;
             else if(action==ConsoleKeyAction.Down)selection=(selection+1)%CurrentOptions.Length;
             else if(action>=ConsoleKeyAction.One && action<=ConsoleKeyAction.Nine)
@@ -236,7 +250,12 @@ public static class LocalConsole
             // leaving the physical console and diagnostic snapshot on Scanning.
             var scanCompleted=maintenance?.Id=="wifi-scanning" && screen.Id is "wifi-networks" or "wifi-scan-error";
             if(refreshOnly && (view!="maintenance" || (maintenance?.Id!=screen.Id && !scanCompleted)))return;
-            if(view!="maintenance" || maintenance?.Id!=screen.Id){selection=0;page=0;textBuffer=screen.InputValue??"";replaceText=true;textGeneration++;keyboardOverlay.Clear();}
+            if(view!="maintenance" || maintenance?.Id!=screen.Id)
+            {
+                if(view=="status")rootSelection=selection;
+                selection=SectionSelections.TryGetValue(screen.Id,out var saved)?Math.Max(0,Array.FindIndex(screen.Options,o=>o.Key==saved)):0;
+                page=0;textBuffer=screen.InputValue??"";replaceText=true;textGeneration++;keyboardOverlay.Clear();
+            }
             else if(maintenance!=null)
             {
                 var key=maintenance.Options[Math.Min(selection,maintenance.Options.Length-1)].Key;
@@ -244,6 +263,14 @@ public static class LocalConsole
                 selection=index<0?0:index;
             }
             maintenance=screen;view="maintenance";title=screen.Title;body=screen.InputValue!=null?InputBody():Clean(screen.Body);serialLogs=false;Render();
+        }
+    }
+    internal static bool ReturnToSection()
+    {
+        lock(Sync)
+        {
+            if((view,maintenance?.Id) is not (("qr","network-home") or ("logs","system")))return false;
+            OpenMaintenance(maintenance!);return true;
         }
     }
     public static char? SelectLine(string line)
@@ -304,7 +331,8 @@ public static class LocalConsole
             ? new[]{"> Back to menu","PgUp/PgDn / LB/RB: Scroll logs"}
             : options.Select((option,index)=>(index==selectedOption ? "> " : "  ")+(index+1)+" "+option).Skip(optionStart).Take(optionLimit).ToArray();
         var height=Math.Max(1,innerRows-footer.Length-(inputValue!=null?4:5));
-        var lines=Clean(text).Split('\n').SelectMany(line=>Wrap(line,width)).ToArray();
+        var original=Clean(text).Split('\n');
+        var lines=original.SelectMany(line=>Wrap(line,width)).ToArray();
         string? inputLine=null;string[] inputRows=[];
         if(inputValue!=null)
         {
@@ -324,13 +352,22 @@ public static class LocalConsole
             var qrWidth=statusQr.Max(l=>l.Length);var leftWidth=width-qrWidth-2;
             if(statusQr.Length<=height&&leftWidth>=24)
             {
-                var left=Clean(text).Split('\n').SelectMany(line=>Wrap(line,leftWidth)).ToArray();
+                var left=original.SelectMany(line=>Wrap(line,leftWidth)).ToArray();
                 lines=Enumerable.Range(0,Math.Max(left.Length,statusQr.Length)).Select(n=>(n<left.Length?left[n]:"").PadRight(leftWidth)+"  "+(n<statusQr.Length?statusQr[n]:new string(' ',qrWidth))).ToArray();
             }
-            else lines=[..lines,"Select Tailscale QR to scan the login link."];
+            else if(qrWidth<=width && lines.Length+1+statusQr.Length<=height)lines=[..lines,"",..statusQr];
+            else lines=[..lines,..Wrap("Open Network & login > Tailscale QR.",width)];
         }
-        if(qrView && (lines.Length>height || Clean(text).Split('\n').Any(line=>line.Length>width)))
-            lines=["Enlarge this terminal window to view the complete QR.","The web setup remains available. 0 returns to the menu."];
+        if(qrView && (lines.Length>height || original.Any(line=>line.Length>width)))
+        {
+            // A notice or tailscale's instructions can overflow even when the entire code fits.
+            static bool Modules(string line)=>line.AsSpan().ContainsAny('█','▀','▄');
+            var first=Array.FindIndex(original,Modules);
+            var last=Array.FindLastIndex(original,Modules);
+            lines=first>=0 && last-first+1<=height && original[first..(last+1)].All(line=>line.Length<=width)
+                ? original[first..(last+1)]
+                : ["Enlarge this terminal window to view the complete QR.","The web setup remains available. 0 returns to the menu."];
+        }
         var pages=Math.Max(1,(lines.Length+height-1)/height);
         var selected=Math.Min(requestedPage,pages-1);
         if(logWindow && requestedPage==0) lines=lines.TakeLast(height).ToArray();
@@ -340,7 +377,10 @@ public static class LocalConsole
         var console=AnsiConsole.Create(new AnsiConsoleSettings { Out=new AnsiConsoleOutput(writer), Ansi=AnsiSupport.No, ColorSystem=ColorSystemSupport.NoColors });
         console.Profile.Width=innerColumns; console.Profile.Height=innerRows; console.Profile.Capabilities.Unicode=true;
         var content=new Panel(new Text(string.Join('\n',lines))).Header("Xur setup | "+Markup.Escape(heading)).RoundedBorder().Expand();
-        var controls=new Panel(new Text(string.Join('\n',footer)+(inputValue!=null?"":"\n"+(qrView ? "Enter/A: Open | Esc/B/0: Menu | Alt+F2: Logs" : "Up/Down: Select | Enter/A: Open | Esc/B/0: Back"+(pages>1?$" | PgUp/PgDn/LB/RB: {selected+1}/{pages}":""))))).RoundedBorder().Expand();
+        var hint=qrView?"Enter / A / Esc / B   Back":"Up/Down: Select | Enter/A: Open | Esc/B/0: Back"+(pages>1?$" | PgUp/PgDn/LB/RB: {selected+1}/{pages}":"");
+        if(hint.Length>width)hint=pages>1?$"A Open  B Back  PgUp/PgDn {selected+1}/{pages}":"Up/Down  Enter/A Open  Esc/B Back";
+        if(hint.Length>width)hint=pages>1?$"A Open  B Back  LB/RB {selected+1}/{pages}":"Up/Down  A Open  B Back";
+        var controls=new Panel(new Text(string.Join('\n',footer)+(inputValue!=null?"":"\n"+hint))).RoundedBorder().Expand();
         console.Write(new Layout("root").SplitRows(new Layout("content").Update(content),new Layout("controls").Size(footer.Length+(inputValue!=null?2:3)).Update(controls)));
         var frame=writer.ToString().Replace("\r","").TrimEnd('\n').Split('\n');
         var output=new StringBuilder("\x1b%G\x1b[0m\x1b[r\x1b[?25l\x1b[?7l\x1b[H");
@@ -416,7 +456,8 @@ public static class LocalConsole
     {
         if(Plain)
         {
-            var text=UpdateNotice(view=="qr"?QrText():body)+(view=="status"&&ConnectedQr?"\n"+string.Join('\n',ServeQr()):"")+"\n"+string.Join('\n',CurrentOptions.Select((o,i)=>$"{i+1}. {o}"))+"\n0. Back";
+            var text=UpdateNotice(view=="qr"?QrText():serialLogs?logs:body)+(view=="status"&&ConnectedQr?"\n"+string.Join('\n',ServeQr()):"")+
+                (view=="qr"||serialLogs?"":"\n"+string.Join('\n',CurrentOptions.Select((o,i)=>$"{i+1}. {o}")))+"\n0. Back";
             if(DiagnosticsActive)text=InstallerDiagnosticWarning.Banner+"\n"+text;
             if(LastFrames.GetValueOrDefault("stdio")==text)return;
             LastFrames["stdio"]=text;Console.WriteLine("Xur setup\n"+text);return;

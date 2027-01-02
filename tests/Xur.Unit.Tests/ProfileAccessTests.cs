@@ -63,6 +63,10 @@ static class ProfileAccessTests
             access.Save(ProfileAccessSettings.Workstations);revokeInEntry=true;await Denied(()=>broker.Handle(1000,new("apply",plan.Id,plan.Digest,"controller")),check,"Desktop approval rechecks policy after entering maintenance");revokeInEntry=false;
             check(events.Count==0&&runtime.Instances.Count==0,"Rejected approvals never start workloads or log accepted switches");access.Save(ProfileAccessSettings.Workstations);
             await broker.Handle(1000,new("apply",plan.Id,plan.Digest,"controller"));await manager.Wait();
+            check(await manager.ConsoleProfileName(access)=="Desk and models","The console can show the loaded profile name");
+            access.Save(ProfileAccessSettings.Web);
+            check(await manager.ConsoleProfileName(access)==null,"Web-only access hides the loaded name from the console");
+            access.Save(ProfileAccessSettings.Workstations);
             check(events.Select(e=>e.Result).SequenceEqual(["accepted","complete"])&&events.All(e=>e.Origin==new ProfileSwitchOrigin("controller","local-user",1000,"desk-a","seat-a")),"Accepted and completed desktop switches record their Linux user, workstation and trigger");
             check(store.Get<Journal>("journal","current")?.Origin==events[0].Origin&&exits==enters-1,"Switch provenance persists in the transition journal and maintenance exits balance successful entries");
             var unload=await Preview(broker,true);await broker.Handle(1000,new("apply",unload.Id,unload.Digest,"keyboard"));await manager.Wait();
@@ -73,7 +77,7 @@ static class ProfileAccessTests
             await Framing(broker,root,check);
             await Console(manager,access,events,check);
             await Replacing(manager,broker,runtime,access,recipe,check);
-            LocalConsole.Show("Status","");check(LocalConsole.SelectLine("10")=='f',"Serial console option ten opens profile switching");
+            LocalConsole.Show("Status","");check(LocalConsole.SelectLine("2")=='f',"Serial console option two opens profile switching");
         }
         finally{Environment.SetEnvironmentVariable("XUR_MODE",oldMode);Directory.Delete(root,true);}
     }

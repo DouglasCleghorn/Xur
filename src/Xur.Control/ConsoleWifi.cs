@@ -7,7 +7,7 @@ public sealed class ConsoleWifi(HttpClient client,bool local=false)
 {
     string Prefix=>local?"/local":"";
     WifiStatus? status;WifiAdapter? adapter;WifiNetwork[] networks=[];WifiNetwork? selected;
-    string view="adapters",notice="";
+    string view="adapters",notice="",back="Back to network settings";
     Task<(WifiNetwork[]? Networks,string Error)>? scanTask;
     public bool Connected {get;private set;}
     public bool Closed {get;private set;}
@@ -20,7 +20,7 @@ public sealed class ConsoleWifi(HttpClient client,bool local=false)
             if(view=="unavailable")
             {
                 body=Describe(adapter!)+"\n"+adapter!.UnavailableMessage+"\nCheck the Wi-Fi radio switch and NetworkManager/wpa_supplicant messages in Logs. Refresh after the adapter becomes ready, or use Ethernet.";
-                options.AddRange([new('v',"Refresh adapter"),new('0',status?.Adapters.Length>1?"Back to adapters":"Back to network settings")]);
+                options.AddRange([new('v',"Refresh adapter"),new('0',status?.Adapters.Length>1?"Back to adapters":back)]);
             }
             else if(view is "scanning" or "scan-error")
             {
@@ -41,19 +41,19 @@ public sealed class ConsoleWifi(HttpClient client,bool local=false)
                     var n=networks[i];options.Add(new((char)(256+i),$"{LocalConsole.Clean(n.Ssid)} · {n.Signal}% · {(n.KeyManagement=="open"?"Open":n.Security)}",n.Supported));
                 }
                 if(networks.Any(n=>!n.Supported))body+="\nEnterprise and WEP networks require separate configuration.";
-                options.AddRange([new('v',"Scan again"),new('0',status?.Adapters.Length>1?"Back to adapters":"Back to network settings")]);
+                options.AddRange([new('v',"Scan again"),new('0',status?.Adapters.Length>1?"Back to adapters":back)]);
             }
             else
             {
                 body=status==null?"Could not read Wi-Fi adapters. Refresh to retry.":status.Adapters.Length==0?"No Wi-Fi adapters found. Check the adapter and driver.":!status.HardwareEnabled?"Wi-Fi is blocked by a hardware switch or airplane mode. Unblock it and refresh.":!status.Enabled?"Wi-Fi is turned off.":"Choose a Wi-Fi adapter.";
                 if(status is {HardwareEnabled:true,Enabled:false})options.Add(new('e',"Enable Wi-Fi"));
                 if(status!=null)for(var i=0;i<status.Adapters.Length;i++)options.Add(new((char)(256+i),$"{status.Adapters[i].Interface} · {status.Adapters[i].Model} · {status.Adapters[i].Driver} · {status.Adapters[i].State}",status.Enabled&&status.HardwareEnabled));
-                options.AddRange([new('v',"Refresh adapters"),new('0',"Back to network settings")]);
+                options.AddRange([new('v',"Refresh adapters"),new('0',back)]);
             }
             return new("wifi-"+view,"Wi-Fi setup",LocalConsole.Clean((notice.Length>0?notice+"\n\n":"")+body),options.ToArray(),input,secret,InputLabel:"Password",InputAction:"Connect");
         }
     }
-    public async Task Open(){Closed=false;Connected=false;notice="";scanTask=null;view="adapters";await LoadAdapters();}
+    public async Task Open(string backLabel="Back to network settings"){back=backLabel;Closed=false;Connected=false;notice="";scanTask=null;view="adapters";await LoadAdapters();}
     async Task LoadAdapters()
     {
         try

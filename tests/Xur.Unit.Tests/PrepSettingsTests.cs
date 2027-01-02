@@ -43,6 +43,20 @@ static class PrepSettingsTests
             check(ConsoleQr.LoginUrl("https://xur.example.ts.net/",false,"Invalid code")=="https://xur.example.ts.net/login","Invalid bootstrap messages never enter QR credentials");
             var rows=ConsoleQr.Rows(link);check(rows.All(r=>r.Length==rows[0].Length)&&rows[0].All(c=>c=='█'),"Terminal QR retains rectangular modules and a light quiet zone");
             var frame=LocalConsole.Clean(LocalConsole.Frame("Status","Ready",120,45,statusQr:rows));check(rows.All(frame.Contains),"Status dashboard includes the complete QR without wrapping its rows");
+            var tv=LocalConsole.Frame("Status","Ready",120,33,statusQr:rows,optionList:LocalConsole.RootOptions());
+            check((rows.All(tv.Contains) || tv.Contains("Network & login > Tailscale QR")) && tv.Contains("Enter/A: Open"),
+                "The TV console keeps login QR access and controller hints visible");
+            var login=ConsoleQr.Rows("https://den.example.net/login");
+            var narrow=LocalConsole.Frame("Status","Server: living-room\nLoaded profile: Gaming desk",48,52,statusQr:login);
+            check(login.All(narrow.Contains)&&narrow.Contains("Esc/B Back")&&narrow.Contains("5 Power"),
+                "Narrow terminals stack a complete login QR above the controls");
+            var fullQr=LocalConsole.Frame("Scan to open Xur",string.Join('\n',rows),120,33,qrView:true);
+            check(rows.All(fullQr.Contains) && fullQr.Contains("> Back to menu"),
+                "The dedicated TV view shows the complete setup QR and Back action");
+            var withNotice=LocalConsole.Frame("QR","Upcoming update\nOpen System > Updates to skip this window.\n\nTo authenticate, visit:\nhttps://example.net/\n\n"+string.Join('\n',rows)+"\n",120,33,qrView:true);
+            check(rows.All(withNotice.Contains)&&!withNotice.Contains("Enlarge this terminal"),"Enrollment instructions and update notices cannot crowd a complete QR off the TV");
+            var tooWide=LocalConsole.Frame("QR",string.Join('\n',rows),40,52,qrView:true);
+            check(tooWide.Contains("Enlarge this terminal")&&!tooWide.Contains('█'),"Narrow frames never wrap QR modules into a distorted code");
             await Trim(root,check);
         }
         finally{Directory.Delete(root,true);}

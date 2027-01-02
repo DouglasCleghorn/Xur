@@ -134,11 +134,12 @@ unchanged console PIDs on the other card, and three load/unload cycles. In that
 VM a console used approximately 16 MiB of systemd-accounted memory and two
 1280×800 32-bit scanout buffers. Actual display modes and drivers affect usage.
 
-Font size follows the preferred mode of connected outputs: Unifont's 16-pixel
-steps preserve at least 45 rows on larger screens, using 32 pixels at 1440p and
-48 pixels at 4K. Cloned outputs use the smallest connected mode. A changed font
-size restarts only the affected unassigned display console. Serial terminals
-continue to use their own font settings.
+The agent scales Unifont's 8×16 pixel cells in whole steps, keeping at least
+120 columns and 33 rows when enlarging the text. Both 1080p and 4K give a
+120×33 console, including the margins for TV overscan. Cloned outputs share
+the largest step that fits every preferred mode. Missing modes use the base
+font. A changed font size restarts only the affected unassigned display
+console. Serial terminals continue to use their own font settings.
 
 Console reconciliation also compares the connected outputs, complete mode list
 and a hash of EDID. A late mode list or monitor replacement restarts only the

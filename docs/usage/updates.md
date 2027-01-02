@@ -49,7 +49,7 @@ Existing installations keep their saved On/Paused setting and any saved
 schedule. Installations without a saved schedule use this Sunday default.
 
 Set the time, days and 5–120 minutes of advance notice under **Updates →
-Automatic OS updates → Edit schedule**, or **Console → Updates → Operating system →
+Automatic OS updates → Edit schedule**, or **Console → System → Updates → Operating system →
 Set automatic update schedule**. Saving a schedule preserves On/Paused.
 Turning off automatic updates cancels an announced window and disables future windows.
 Reboot remains an explicit operator action.
@@ -61,7 +61,7 @@ running workstation. The banner appears in the initial page HTML. Visible tabs
 share a server-side notice check every five seconds. Hidden tabs resume when
 you return. **Skip this window** cancels that one
 window for the whole host and leaves the recurring schedule enabled. On the
-console, open Updates and choose Skip this window; the CLI equivalent is
+console, choose **System → Updates → Skip this window**. The CLI equivalent is
 `xur updates skip`. Workstation notifications run as the desktop user inside
 their existing device-restricted slice; their Skip action grants no administrator
 credentials or general management access.

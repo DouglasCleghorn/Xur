@@ -25,14 +25,14 @@ async Task Root()
     var menu=new ConsoleMaintenance(menuClient,installer,local:true);
     while(true)
     {
+        if(!installer)Console.WriteLine(await menuClient.GetStringAsync("/local/console-home"));
         Console.Write(LocalConsole.Menu(installer));
         var choice=Console.ReadLine()?.Trim();if(choice is null or "0")return;
         if(!int.TryParse(choice,out var selected) || selected<1 || selected>LocalConsole.RootOptions(installer).Length)continue;
         var key=LocalConsole.RootKey(selected-1,installer);
         if(ConsoleMaintenance.RootView(key) is {} view){await InteractiveMaintenance(menu,view);continue;}
-        var action=key switch { '1'=>"status", '2'=>"qr", '3'=>"network", '4'=>"hardware", '5'=>"logs", _=>"" };
+        var action=key switch { '4'=>"hardware", '5'=>"logs", _=>"" };
         if(action.Length>0)await RunCommand(action,false);
-        if(key=='1')await RunCommand("login",false);
     }
 }
 
@@ -52,7 +52,12 @@ async Task InteractiveMaintenance(ConsoleMaintenance menu,string view)
         if(screen.InputValue!=null){if(choice=="/cancel")await menu.Select('0');else await menu.Submit(choice);continue;}
         if(choice=="0"){await menu.Select('0');continue;}
         if(int.TryParse(choice,out var selected) && selected>=1 && selected<=screen.Options.Length)
-            await menu.Select(screen.Options[selected-1].Key);
+        {
+            var option=screen.Options[selected-1];
+            if(!option.Enabled)continue;
+            if(option.Command is {} command)await RunCommand(command,false);
+            else await menu.Select(option.Key);
+        }
     }
 }
 
@@ -306,7 +311,7 @@ async Task StartHost()
         linkRegistry == null ? null : (stop, id) => linkRegistry.Directory(stop, onlyId:id));
     app.MapDiagnosticAccess(appliance);
     app.MapPost("/settings/profile-access",async Task<IResult>(HttpContext context)=> {
-        try {var form=await context.Request.ReadFormAsync();profileAccess.Save(form["mode"].ToString());return Results.Redirect("/settings?profileAccessSaved=true");}
+        try {var form=await context.Request.ReadFormAsync();profileAccess.Save(form["mode"].ToString());await RefreshConsoleProfile();return Results.Redirect("/settings?profileAccessSaved=true");}
         catch(InvalidOperationException e){return Results.Redirect("/settings?profileAccessError="+Uri.EscapeDataString(e.Message));}
     });
     app.UseProtectedCompression(Path.Combine(identityDirectory,"response-spool"));
@@ -505,6 +510,7 @@ async Task StartHost()
         return Results.Text(frame,"text/plain; charset=utf-8");
     });
     app.MapGet("/local/status",()=>Results.Text(JsonSerializer.Serialize(new { urls=appliance.Urls(),tailscale=appliance.TailscaleState, diskWrites="ApprovalRequired",installer=appliance.Installer })));
+    app.MapGet("/local/console-home",()=>Results.Text(LocalConsole.Home()));
     app.MapGet("/local/network",()=>Results.Json(appliance.Network()));
     app.MapGet("/local/login",()=>Results.Text(appliance.Installer ? "Complete device installation with xur setup. Account creation follows reboot." : auth.AccountConfigured ? "User: "+auth.Username+"\nSign in with your username and password." : "Access code: "+auth.DisplayCode+"\nOpen the web manager to create the required administrator account."));
     app.MapGet("/local/tailscale",()=>Results.Json(new { state=appliance.TailscaleState, url=appliance.TailUrl }));
@@ -556,7 +562,13 @@ async Task StartHost()
     if(!appliance.Installer){var tokenPath=Path.Combine(identityDirectory,"bootstrap-token");auth.Initialize(!auth.AccountConfigured&&File.Exists(tokenPath)?File.ReadAllText(tokenPath).Trim():null);}
     using var setupClient=LocalClient.Create(socket);
     var consoleMenu=new ConsoleMaintenance(appliance.Agent,appliance.Installer,setupClient:setupClient);
-    void ShowConsoleMenu(){if(consoleMenu.Closed)LocalConsole.Status(appliance,auth);else LocalConsole.OpenMaintenance(consoleMenu.Screen);}
+    void ShowConsoleMenu(){if(consoleMenu.Closed)LocalConsole.Status(appliance,auth,restoreSelection:true);else LocalConsole.OpenMaintenance(consoleMenu.Screen);}
+    async Task RefreshConsoleProfile()
+    {
+        if(appliance.Installer)return;
+        try{LocalConsole.SetProfile(await profileManager.ConsoleProfileName(profileAccess));}
+        catch{LocalConsole.SetProfile(null);}
+    }
     var networkRefreshGate=new SemaphoreSlim(1,1);
     bool consoleReady=false;
     app.MapGet("/local/diagnostics/console",async Task<IResult>()=>{
@@ -600,6 +612,7 @@ async Task StartHost()
     if(!appliance.Installer)_=Task.Run(()=>profileManager.WatchModels(app.Lifetime.ApplicationStopping));
     File.SetUnixFileMode(socket,UnixFileMode.UserRead|UnixFileMode.UserWrite);
     if(!appliance.Installer){File.SetUnixFileMode(serveSocket,UnixFileMode.UserRead|UnixFileMode.UserWrite);File.SetUnixFileMode(unslothSocket,UnixFileMode.UserRead|UnixFileMode.UserWrite);}
+    await RefreshConsoleProfile();
     await LocalConsole.Start(appliance,auth);
     app.Lifetime.ApplicationStopping.Register(LocalConsole.Stop);
     if(appliance.Installer){await consoleMenu.Open("setup");ShowConsoleMenu();}
@@ -627,18 +640,25 @@ async Task StartHost()
     });
     async Task DispatchConsoleKey(char key)
     {
-        if(LocalConsole.ViewingMaintenance && key is not ('n' or 'p'))
-        {await consoleMenu.Select(key);ShowConsoleMenu();return;}
+        if(LocalConsole.ViewingMaintenance)
+        {
+            switch(consoleMenu.Screen.Options.FirstOrDefault(o=>o.Enabled&&o.Key==key)?.Command)
+            {
+                case "logs":LocalConsole.UpdateLogs(await diagnosticLogs.Read(console:true));LocalConsole.OpenLogs();return;
+                case "qr":
+                    if(!await appliance.StartQr()){await consoleMenu.Open("computer-name",parent:"network-login");ShowConsoleMenu();}
+                    return;
+                default:await consoleMenu.Select(key);ShowConsoleMenu();return;
+            }
+        }
+        if(key=='0'){if(!LocalConsole.ReturnToSection())LocalConsole.Status(appliance,auth);return;}
+        if(!LocalConsole.IsRootKey(key,appliance.Installer))return;
         if(ConsoleMaintenance.RootView(key) is {} view)
         {await consoleMenu.Open(view);ShowConsoleMenu();return;}
         switch(key)
         {
-            case '0': case '1':LocalConsole.Status(appliance,auth);break;
-            case '2':if(!await appliance.StartQr()){await consoleMenu.Open("computer-name");ShowConsoleMenu();}break;
             case '4':LocalConsole.Show("Hardware",await appliance.Agent.GetStringAsync("/hardware"));break;
             case '5':LocalConsole.UpdateLogs(await diagnosticLogs.Read(console:true));LocalConsole.OpenLogs();break;
-            case 'n':LocalConsole.Page(1);break;
-            case 'p':LocalConsole.Page(-1);break;
         }
     }
     // Call while holding the same gate for keyboard, serial and gamepad input.
@@ -684,7 +704,10 @@ async Task StartHost()
                 if(action==ConsoleKeyAction.None)return;
                 key=LocalConsole.Navigate(action);
             }
-            if(key.HasValue)await DispatchConsoleKey(key.Value);
+            // Page keys are distinct from selecting an option whose internal key is n or p.
+            if(action is ConsoleKeyAction.PageDown or ConsoleKeyAction.PageUp || (plain && LocalConsole.Command(line!) is 'n' or 'p'))
+                LocalConsole.Page(key=='n'?1:-1);
+            else if(key.HasValue)await DispatchConsoleKey(key.Value);
         }
         catch{LocalConsole.Show("Action unavailable","Press Esc / B / 0 to return to the menu and retry.");}
     }
@@ -771,6 +794,7 @@ async Task StartHost()
         while(!app.Lifetime.ApplicationStopping.IsCancellationRequested)
         {
             await Task.Delay(5000);
+            await RefreshConsoleProfile();
             if(!await networkRefreshGate.WaitAsync(0))continue;
             try{if(LocalConsole.ViewingMaintenance)
             {

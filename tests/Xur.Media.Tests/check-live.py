@@ -82,9 +82,9 @@ if (vm/'data.raw').exists():
             time.sleep(1)
         check(True,'Same browser cookie retains progress and API access throughout Anaconda startup')
 if a.qr:
-    subprocess.run(['python3',str(repo/'tests/Xur.Media.Tests/qmp.py'),a.name,'send-key',json.dumps({'keys':[{'type':'qcode','data':'0'}]})],check=True,capture_output=True)
-    subprocess.run(['python3',str(repo/'tests/Xur.Media.Tests/qmp.py'),a.name,'send-key',json.dumps({'keys':[{'type':'qcode','data':'2'}]})],check=True,capture_output=True)
-    subprocess.run(['python3',str(repo/'tests/Xur.Media.Tests/qmp.py'),a.name,'send-key',json.dumps({'keys':[{'type':'qcode','data':'ret'}]})],check=True,capture_output=True)
+    for key in ['0','3','ret','1','ret']:
+        subprocess.run(['python3',str(repo/'tests/Xur.Media.Tests/qmp.py'),a.name,'send-key',json.dumps({'keys':[{'type':'qcode','data':key}]})],check=True,capture_output=True)
+        time.sleep(.3)
     page=request('/tailscale')[1]
     found=False
     for _ in range(30):
